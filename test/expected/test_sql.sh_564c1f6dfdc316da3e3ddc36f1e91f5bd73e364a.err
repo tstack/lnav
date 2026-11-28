@@ -1,0 +1,4 @@
+[1m[31m✘[0m [1m[31merror[0m: SQL statement failed
+ [1m[31mreason[0m: json_value_stats: the limit must be a positive integer or NULL for none
+[36m --> [0m[1mcommand-option[0m:1
+[36m | [0m[37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_value_stats[0m[37m[40m([0m[37m[40mvalue[0m[37m[40m, [0m[1m[37m[40m0[0m[37m[40m) [0m[1m[36m[40mFROM[0m[37m[40m [0m[1m[37m[40mgenerate_series[0m[37m[40m([0m[1m[37m[40m1[0m[37m[40m, [0m[1m[37m[40m3[0m[37m[40m)[0m

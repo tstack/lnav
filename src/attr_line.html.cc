@@ -221,13 +221,18 @@ struct html_style {
     const std::string* hs_opid{nullptr};
     /** The thread ID the text shows (SA_THREAD_ID_VALUE), or nullptr. */
     const std::string* hs_thread{nullptr};
+    /** The level the text shows (SA_LEVEL_VALUE), or nullptr. */
+    const std::string* hs_level{nullptr};
+    /** The source location the text shows (SA_SRC_LOC_VALUE), or nullptr. */
+    const std::string* hs_src{nullptr};
     std::vector<std::string> hs_notes;
 
     /** @return True if the text is a part of something a client can act on. */
     bool has_target() const
     {
         return this->hs_href != nullptr || this->hs_frame != nullptr
-            || this->hs_opid != nullptr || this->hs_thread != nullptr;
+            || this->hs_opid != nullptr || this->hs_thread != nullptr
+            || this->hs_level != nullptr || this->hs_src != nullptr;
     }
 
     bool same_target(const html_style& other) const
@@ -235,7 +240,9 @@ struct html_style {
         return lnav::render::same_str(this->hs_href, other.hs_href)
             && lnav::render::same_str(this->hs_frame, other.hs_frame)
             && lnav::render::same_str(this->hs_opid, other.hs_opid)
-            && lnav::render::same_str(this->hs_thread, other.hs_thread);
+            && lnav::render::same_str(this->hs_thread, other.hs_thread)
+            && lnav::render::same_str(this->hs_level, other.hs_level)
+            && lnav::render::same_str(this->hs_src, other.hs_src);
     }
 
     void add_class(const intern_string_t& cls)
@@ -367,6 +374,8 @@ to_html_style(const lnav::render::styled_run& sr, html_style& out)
     out.hs_frame = sr.sr_frame;
     out.hs_opid = sr.sr_opid;
     out.hs_thread = sr.sr_thread;
+    out.hs_level = sr.sr_level;
+    out.hs_src = sr.sr_src;
     out.hs_notes = sr.sr_notes;
 }
 
@@ -494,6 +503,23 @@ to_html(const attr_line_t& al)
                         retval.append(" data-lnav-thread=\"");
                         append_escaped_attr(
                             retval, string_fragment::from_str(*next.hs_thread));
+                        retval.append("\"");
+                    }
+                    // The level's text, by lnav's name for the level, so a
+                    // client that shows the level another way can leave it
+                    // out.
+                    if (next.hs_level != nullptr) {
+                        retval.append(" data-lnav-level=\"");
+                        append_escaped_attr(
+                            retval, string_fragment::from_str(*next.hs_level));
+                        retval.append("\"");
+                    }
+                    // Likewise the source location the message says it
+                    // was logged from.
+                    if (next.hs_src != nullptr) {
+                        retval.append(" data-lnav-src=\"");
+                        append_escaped_attr(
+                            retval, string_fragment::from_str(*next.hs_src));
                         retval.append("\"");
                     }
                     retval.append(">");

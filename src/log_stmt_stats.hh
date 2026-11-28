@@ -63,6 +63,13 @@ bool map_levels_headless();
  */
 int register_frame_rows(sqlite3* db);
 
+/**
+ * Creates the log_msg_schema_rows() table-valued function: the LOG view rows
+ * of a log statement's messages, numbered, from the same map.
+ */
+int register_schema_rows(sqlite3* db);
+
+
 }  // namespace lnav::stmt_stats
 
 #endif

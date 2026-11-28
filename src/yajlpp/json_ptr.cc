@@ -360,6 +360,12 @@ json_ptr::at_key(int32_t depth, const char* component, ssize_t len)
             return true;
         }
     }
+    // The key is this component only if the component ends where the key
+    // does: a key that's a prefix of it ("b" for "/big") isn't, or jget()
+    // would take its value's path and find nothing.
+    if (this->jp_pos[lpc] != '\0' && this->jp_pos[lpc] != '/') {
+        return true;
+    }
 
     this->jp_pos += lpc;
     this->jp_state = match_state_t::VALUE;

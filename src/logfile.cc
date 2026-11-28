@@ -66,6 +66,7 @@
 #include "file_options.hh"
 #include "hasher.hh"
 #include "lnav.exec-phase.hh"
+#include "lnav_ffi.hh"
 #include "lnav_util.hh"
 #include "log.watch.hh"
 #include "log_format.hh"
@@ -345,6 +346,7 @@ logfile::stmt_ids::counters::merge(const counters& rhs)
 {
     this->mc_lines += rhs.mc_lines;
     this->mc_continued += rhs.mc_continued;
+    this->mc_invalid_utf += rhs.mc_invalid_utf;
     this->mc_no_format += rhs.mc_no_format;
     this->mc_frames_only += rhs.mc_frames_only;
     this->mc_no_body += rhs.mc_no_body;
@@ -3460,8 +3462,7 @@ logfile::find_line_number(size_t line_number) const
 void
 logfile::read_full_message(const_iterator ll,
                            shared_buffer_ref& msg_out,
-                           line_buffer::scan_direction dir,
-                           read_format_t format)
+                           read_message_options opts)
 {
     require(!ll->is_sub_line());
 
@@ -3480,7 +3481,7 @@ logfile::read_full_message(const_iterator ll,
         if (truncated) {
             range_for_line.fr_size = line_buffer::MAX_LINE_BUFFER_SIZE;
         }
-        if (format == read_format_t::plain && mlr.mlr_line_count > 1
+        if (opts.rmo_format == read_format_t::plain && mlr.mlr_line_count > 1
             && this->lf_line_buffer.is_piper())
         {
             this->lf_plain_msg_shared.invalidate_refs();
@@ -3490,7 +3491,7 @@ logfile::read_full_message(const_iterator ll,
             do {
                 const auto curr_range = this->get_file_range(curr_ll, false);
                 auto read_result
-                    = this->lf_line_buffer.read_range(curr_range, dir);
+                    = this->lf_line_buffer.read_range(curr_range, opts.rmo_direction);
 
                 if (curr_ll != ll) {
                     this->lf_plain_msg_buffer.push_back('\n');
@@ -3522,7 +3523,8 @@ logfile::read_full_message(const_iterator ll,
             msg_out.get_metadata() = range_for_line.fr_metadata;
         } else {
             auto read_result
-                = this->lf_line_buffer.read_range(range_for_line, dir);
+                = this->lf_line_buffer.read_range(range_for_line,
+                                                 opts.rmo_direction);
 
             if (read_result.isErr()) {
                 auto errmsg = read_result.unwrapErr();
@@ -3548,8 +3550,16 @@ logfile::read_full_message(const_iterator ll,
             }
         }
         if (this->lf_format.get() != nullptr) {
+            subline_options sub_opts;
+            sub_opts.full_message = true;
+            sub_opts.erase_ansi = opts.rmo_erase_ansi;
             this->lf_format->get_subline(
-                this->get_format_file_state(), *ll, 0, msg_out, {true});
+                this->get_format_file_state(), *ll, 0, msg_out, sub_opts);
+        }
+        // A rendering format erased them along with its attrs, which leaves
+        // m_has_ansi unset, so this is for the text formats.
+        if (opts.rmo_erase_ansi) {
+            msg_out.erase_ansi();
         }
     } catch (const line_buffer::error& e) {
         log_error("failed to read line");
@@ -4010,8 +4020,8 @@ logfile::message_byte_length(const_iterator ll, bool include_continues)
 
     do {
         line_count += 1;
-        meta.m_has_ansi = meta.m_has_ansi || next_line->has_ansi();
         meta.m_valid_utf = meta.m_valid_utf && next_line->is_valid_utf();
+        meta.m_has_ansi = meta.m_has_ansi || next_line->has_ansi();
         ++next_line;
     } while ((next_line != this->end())
              && ((ll->get_offset() == next_line->get_offset())

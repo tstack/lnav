@@ -78,6 +78,21 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT * FROM generate_series(1)" \
     ${test_dir}/logfile_access_log.0
 
+# json_value_stats() counts the values, and with a limit keeps ten times that
+# many: exact while there are no more distinct values than that (the states),
+# else, by Filtered Space-Saving, only the values known to be seen more often
+# than min_count, each count at most its error too high (the ids, where only
+# the three "hot" ones are returned among 2,000 others).  Keys nest.
+VALUE_STATS_ROWS="(SELECT value AS i, CASE WHEN value % 100 = 0 THEN 'Failed' WHEN value % 10 = 0 THEN 'Stopped' ELSE 'Completed' END AS state, CASE WHEN value % 7 = 0 THEN 'hot-' || (value % 3) ELSE 'id-' || value END AS id, value / 1000 AS k, 'h' || (value % 2) AS host FROM generate_series(1, 2000))"
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT json_value_stats(state, NULL, k, host) AS exact, json_value_stats(state, 2, k) AS few, json_value_stats(id, 3) AS many FROM ${VALUE_STATS_ROWS}" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_access_log.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT json_value_stats(value, 0) FROM generate_series(1, 3)" \
+    ${test_dir}/logfile_access_log.0
+
 run_cap_test ${lnav_test} -n \
     -c ";SELECT 1 AS inum, NULL AS nul, 2.0 AS fnum, 'abc' AS str" \
     -c ";SELECT \$inum, \$nul, \$fnum, \$str, raise_error('oops!')" \

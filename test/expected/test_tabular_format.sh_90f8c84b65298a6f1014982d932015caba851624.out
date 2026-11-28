@@ -1,0 +1,19 @@
+log_line,log_body,log_text
+0,red alert,"10/22/2018 04:13:27 AM  docker  red alert
+  LevelDisplayName: Information
+  Id: 1001
+  ActivityId: op1
+  ThreadId: 42
+"
+5,plain then underline done,"10/22/2018 04:13:28 AM  docker  plain then underline done
+  LevelDisplayName: Warning
+  Id: 1002
+  ActivityId: op1
+  ThreadId: 43
+"
+10,no escapes here,"10/22/2018 04:13:29 AM  docker  no escapes here
+  LevelDisplayName: Information
+  Id: 1003
+  ActivityId: op2
+  ThreadId: 44
+"

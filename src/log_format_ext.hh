@@ -37,6 +37,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "base/ansi_scrubber.hh"
 #include "base/separated_string.hh"
 #include "hasher.hh"
 #include "log_format.hh"
@@ -714,11 +715,15 @@ public:
      * this is what its buffers say.
      */
     bool jlf_cached_valid_utf{true};
+    /** Whether the cached rendering still has its ANSI escapes. */
+    bool jlf_cached_has_ansi{false};
     line_range jlf_cached_sub_range;
     subline_options jlf_cached_opts{};
     std::vector<off_t> jlf_line_offsets;
     std::vector<bool> jlf_used_values;
     attr_line_t jlf_attr_line;
+    /** erase_rendered_ansi()'s list, kept for its capacity. */
+    ansi_erasures jlf_ansi_erasures;
     std::shared_ptr<yajlpp_parse_context> jlf_parse_context;
     std::shared_ptr<yajl_handle_t> jlf_yajl_handle;
     shared_buffer jlf_share_manager;
@@ -797,6 +802,12 @@ private:
                                  subline_options opts);
 
     void compute_subline_offsets();
+
+    /**
+     * Erases the ANSI escapes from jlf_attr_line, moving its attrs and the
+     * origins of jlf_line_values to match.
+     */
+    void erase_rendered_ansi();
 
     void share_rewritten_subline(const logline& ll,
                                  size_t sub_line,

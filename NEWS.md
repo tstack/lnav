@@ -252,7 +252,10 @@ Features:
   values.  The `lnav_format_value_stats` table has the same
   statistics combined across the visible files for each
   format.  Added the `lnav_format_values` SQL table, which
-  lists the values defined by the loaded formats.
+  lists the values defined by the loaded formats.  Its
+  `hidden` column is 1 for the values the format hides,
+  which aren't shown in the LOG view or included in
+  `all_logs.log_format_values`.
   The two tables can be joined on the `format` and `name`
   columns.
 * The `options` column of the `lnav_views` table now has
@@ -306,7 +309,13 @@ Features:
   server, which is linked from the pages it renders.
   In the `html` output, and in that of `:write-html-to`,
   the file a line came from, its log format, and why it
-  is invalid are shown as tooltips.
+  is invalid are shown as tooltips.  The text of a
+  message's level is in a `<span>` with a
+  `data-lnav-level` attribute that has lnav's name for the
+  level (e.g. `error`), and the source location the
+  message says it was logged from (e.g. `lnav.cc:7`) in
+  one with a `data-lnav-src` attribute, so a client that
+  shows them another way can find or leave out that text.
 * A script sent to the external-access server's `/api/exec`
   can put its SQL results in the regular DB view, instead of
   a view of its own, with an `X-Lnav-Db-View: shared`
@@ -333,6 +342,26 @@ Features:
   mapped, `all_logs` reads `log_msg_src` and `log_msg_schema`
   from that map instead of matching each message again, unless
   the query also needs `log_msg_format` or `log_msg_values`.
+* Added the `log_msg_schema_rows(schema)` table-valued
+  function, which lists the LOG view rows of a statement's
+  messages in order, with each row's `msg_index` among
+  them, from 0.  Constraints on `log_line` and `msg_index`
+  are answered by a search instead of by reading the
+  messages, so getting a page of a statement's messages,
+  or finding where a row falls among them, costs the same
+  anywhere in the log.  It fails as busy while the
+  messages are still being mapped to statements.
+* Each log format's table (e.g. `syslog_log`) now has the
+  statement columns from `all_logs` as hidden columns:
+  `log_msg_format`, `log_msg_schema`, `log_msg_values`,
+  `log_msg_src`, and `log_msg_schema_kind`.  So the messages of
+  a statement logged in one format can be read along with that
+  format's own fields, e.g. `SELECT pid, log_msg_values FROM
+  syslog_log WHERE log_msg_schema = ?`.  The new `format`
+  column of `log_stmt_stats` says which format a statement's
+  messages are in (`NULL` when they are in more than one).
+  These names are now reserved, so a format can't define
+  values with them.
 * Added the `:filter-in-statement` and `:filter-out-statement`
   commands to filter the messages logged by one log statement.
   They take the source file and line (e.g.
@@ -399,6 +428,21 @@ Features:
   and `measure_unit()` the base unit (`s`, `B`, or an empty
   string for a plain number), so values with mixed units can
   be compared, aggregated, and grouped into ranges in SQL.
+* Added the `json_value_stats()` SQL aggregate function to
+  count the values seen in a column and return the most
+  common ones as a JSON object: the `total` number of
+  values, how many were `distinct`, and a `top` array with
+  each value's `count`.  The optional `limit` argument
+  caps how many values are returned, and the memory used:
+  at most ten times that many are kept, so the counts are
+  exact until there are more distinct values than that,
+  and then `exact` is false and the counts are estimates
+  with an `error` bound.  Extra `key` arguments, like a
+  time bucket, also break down the total and each top
+  value's count by those keys, for example
+  `json_value_stats(log_level, 3, strftime('%H', log_time))`
+  for the three most common levels and their counts by
+  hour.
 * The `source_log_stmt()` table-valued function has a new
   `schema` column with the `log_msg_schema` of the messages
   logged by each statement, so they can be found with a

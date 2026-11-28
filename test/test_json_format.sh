@@ -267,3 +267,14 @@ run_cap_test ${lnav_test} -n \
 run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     ${test_dir}/logfile_json_default.json
+
+# ANSI escapes in a field: the format renders the message itself, and the
+# SQL tables ask for the rendering without the escapes.  The body's range
+# and the values' origins are for the rendering, so they have to move with
+# the text when the escapes come out, or log_body picks up bytes from past
+# the end of the erased text.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT log_line, log_body, log_text FROM all_logs WHERE log_line < 6 ORDER BY log_line" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_json.json

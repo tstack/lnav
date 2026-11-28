@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <type_traits>
 
 #include <sys/types.h>
 
@@ -156,11 +158,50 @@ private:
     T c_max;
 };
 
+/** The decimal digits in [n], not counting a minus sign. */
 template<typename T>
 std::enable_if_t<std::is_integral_v<T>, size_t>
 count_digits(T n)
 {
-    return n == 0 ? 1 : 1 + std::floor(std::log10(std::abs(n)));
+    static_assert(sizeof(T) <= sizeof(uint64_t));
+    static constexpr uint64_t POW10[] = {
+        1ULL,
+        10ULL,
+        100ULL,
+        1000ULL,
+        10000ULL,
+        100000ULL,
+        1000000ULL,
+        10000000ULL,
+        100000000ULL,
+        1000000000ULL,
+        10000000000ULL,
+        100000000000ULL,
+        1000000000000ULL,
+        10000000000000ULL,
+        100000000000000ULL,
+        1000000000000000ULL,
+        10000000000000000ULL,
+        100000000000000000ULL,
+        1000000000000000000ULL,
+        10000000000000000000ULL,
+    };
+
+    using U = std::make_unsigned_t<T>;
+    auto u = static_cast<U>(n);
+    if constexpr (std::is_signed_v<T>) {
+        if (n < 0) {
+            u = U{0} - u;
+        }
+    }
+    // Setting the low bit doesn't change the digits, since the powers of
+    // ten past 1 are even, and keeps clz's argument nonzero.
+    const auto v = static_cast<uint64_t>(u) | 1;
+    const auto bits = 64 - __builtin_clzll(v);
+    // 1233 / 4096 is just over log10(2), so this is the digits in v or
+    // one less; the table says which.
+    const auto approx = static_cast<size_t>(bits * 1233) >> 12;
+    return approx + (v >= POW10[approx] ? 1 : 0);
 }
 
 namespace lnav::math {

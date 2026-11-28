@@ -45,6 +45,7 @@
 #include <unistd.h>
 
 #include "fmt/format.h"
+#include "line_range.hh"
 
 using free_func_t = void (*)(void*);
 
@@ -376,6 +377,30 @@ public:
         return retval;
     }
 
+    class start_of_mark {
+    public:
+        explicit start_of_mark(auto_buffer* ab)
+            : ab(ab), offset(static_cast<int>(ab->size()))
+        {
+        }
+
+        size_t size() const { return this->ab->size() - this->offset; }
+
+        line_range to_line_range() const
+        {
+            return line_range{
+                this->offset,
+                static_cast<int>(this->ab->size()),
+            };
+        }
+
+    private:
+        auto_buffer* ab;
+        int offset;
+    };
+
+    start_of_mark mark() { return start_of_mark{this}; }
+
     size_t size() const { return this->ab_size; }
 
     size_t bitmap_size() const { return this->ab_size * 8; }
@@ -405,8 +430,7 @@ public:
 
     auto_buffer& resize(size_t new_size)
     {
-        assert(new_size <= this->ab_capacity);
-
+        this->expand_to(new_size);
         this->ab_size = new_size;
         return *this;
     }

@@ -1,0 +1,121 @@
+[
+    {
+        "exact": {
+            "total": 2000,
+            "exact": true,
+            "distinct": 3,
+            "keys": {
+                "0": {
+                    "h0": 499,
+                    "h1": 500
+                },
+                "1": {
+                    "h0": 500,
+                    "h1": 500
+                },
+                "2": {
+                    "h0": 1
+                }
+            },
+            "top": [
+                {
+                    "value": "Completed",
+                    "count": 1800,
+                    "error": 0,
+                    "keys": {
+                        "0": {
+                            "h0": 400,
+                            "h1": 500
+                        },
+                        "1": {
+                            "h0": 400,
+                            "h1": 500
+                        }
+                    }
+                },
+                {
+                    "value": "Stopped",
+                    "count": 180,
+                    "error": 0,
+                    "keys": {
+                        "0": {
+                            "h0": 90
+                        },
+                        "1": {
+                            "h0": 90
+                        }
+                    }
+                },
+                {
+                    "value": "Failed",
+                    "count": 20,
+                    "error": 0,
+                    "keys": {
+                        "0": {
+                            "h0": 9
+                        },
+                        "1": {
+                            "h0": 10
+                        },
+                        "2": {
+                            "h0": 1
+                        }
+                    }
+                }
+            ]
+        },
+        "few": {
+            "total": 2000,
+            "exact": true,
+            "distinct": 3,
+            "keys": {
+                "0": 999,
+                "1": 1000,
+                "2": 1
+            },
+            "top": [
+                {
+                    "value": "Completed",
+                    "count": 1800,
+                    "error": 0,
+                    "keys": {
+                        "0": 900,
+                        "1": 900
+                    }
+                },
+                {
+                    "value": "Stopped",
+                    "count": 180,
+                    "error": 0,
+                    "keys": {
+                        "0": 90,
+                        "1": 90
+                    }
+                }
+            ]
+        },
+        "many": {
+            "total": 2000,
+            "exact": false,
+            "distinct": 1745,
+            "min_count": 4,
+            "top": [
+                {
+                    "value": "hot-0",
+                    "count": 95,
+                    "error": 0
+                },
+                {
+                    "value": "hot-1",
+                    "count": 95,
+                    "error": 0
+                },
+                {
+                    "value": "hot-2",
+                    "count": 95,
+                    "error": 0
+                }
+            ]
+        }
+    }
+]

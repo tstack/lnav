@@ -2052,6 +2052,7 @@ logfile_sub_source::rebuild_index(std::optional<ui_clock::time_point> deadline)
             "merge deferred (files=%d; lines=%zu)", file_count, total_lines);
         retval.rr_change = rebuild_change::none;
         retval.rr_merge_complete = false;
+        this->lss_merge_complete = false;
         return retval;
     }
     if (this->lss_index.reserve(total_lines + est_remaining_lines)) {
@@ -2162,8 +2163,11 @@ logfile_sub_source::rebuild_index(std::optional<ui_clock::time_point> deadline)
         this->update_regions(this->lss_filtered_index.size());
         retval.rr_change = rebuild_change::append;
         retval.rr_merge_complete = false;
+        this->lss_merge_complete = false;
         return retval;
     }
+    // The rest of this call merges every file's new lines.
+    this->lss_merge_complete = true;
 
     if (retval.rr_change != rebuild_change::none || force) {
         size_t index_size = 0, start_size = this->lss_index.size();
@@ -3546,8 +3550,9 @@ logfile_sub_source::eval_sql_filter(sqlite3_stmt* stmt,
     shared_buffer_ref raw_sbr;
     logline_value_vector values;
     auto& sbr = values.lvv_sbr;
-    lf->read_full_message(ll, sbr);
-    sbr.erase_ansi();
+    lf->read_full_message(ll,
+                          sbr,
+                          logfile::read_message_options::erasing_ansi());
     auto format = lf->get_format();
     string_attrs_t sa;
     auto line_number = std::distance(lf->cbegin(), ll);
@@ -5678,8 +5683,18 @@ logfile_sub_source::add_id_values()
     auto& al = this->lss_token_al;
     const auto& values = this->lss_token_values;
     auto ids = std::vector<string_attr>{};
+    std::optional<line_range> src_loc;
+    std::optional<line_range> src_file;
+    std::optional<line_range> src_line;
 
     for (const auto& sa : al.al_attrs) {
+        if (sa.sa_type == &SA_SRC_LOC) {
+            src_loc = sa.sa_range;
+        } else if (sa.sa_type == &SA_SRC_FILE) {
+            src_file = sa.sa_range;
+        } else if (sa.sa_type == &SA_SRC_LINE) {
+            src_line = sa.sa_range;
+        }
         if (sa.sa_type == &L_OPID && values.lvv_opid_value
             && !values.lvv_opid_value->empty())
         {
@@ -5692,7 +5707,33 @@ logfile_sub_source::add_id_values()
             ids.emplace_back(sa.sa_range,
                              SA_THREAD_ID_VALUE.value(
                                  values.lvv_thread_id_value->to_string()));
+        } else if (sa.sa_type == &L_LEVEL && sa.sa_range.is_valid()
+                   && !sa.sa_range.empty())
+        {
+            ids.emplace_back(
+                sa.sa_range,
+                SA_LEVEL_VALUE.value(
+                    level_names[this->lss_token_line->get_msg_level()]
+                        .to_string()));
         }
+    }
+    // The source location, from the file through the line number: a JSON
+    // format's one field for both, or the file and line when they are next to
+    // each other, as in "file.cc:42".  Not when something else is between
+    // them, which the mark would take along.
+    auto loc = src_loc;
+    if (!loc && src_file && src_line && src_file->is_valid()
+        && src_line->is_valid() && src_file->lr_end <= src_line->lr_start
+        && src_line->lr_start - src_file->lr_end <= 1)
+    {
+        loc = line_range{src_file->lr_start, src_line->lr_end};
+    }
+    if (loc && loc->is_valid() && !loc->empty() && loc->lr_end > 0
+        && (size_t) loc->lr_end <= al.al_string.size())
+    {
+        ids.emplace_back(*loc,
+                         SA_SRC_LOC_VALUE.value(al.al_string.substr(
+                             loc->lr_start, loc->length())));
     }
     for (auto& id : ids) {
         al.al_attrs.emplace_back(std::move(id));

@@ -38,6 +38,7 @@
 
 #include "base/fs_util.hh"
 #include "base/humanize.hh"
+#include "base/ansi_scrubber.hh"
 #include "base/humanize.time.hh"
 #include "base/intern_string.hh"
 #include "base/is_utf8.hh"
@@ -3878,6 +3879,10 @@ external_log_format::rewrite_tabular_subline(const log_format_file_state& lffs,
                                              subline_options opts)
 {
     auto line_frag = sbr.to_string_fragment();
+    // The row as read: a CSV row can go on over several lines, so not just
+    // the first line's flags.
+    const auto valid_utf = sbr.get_metadata().m_valid_utf && ll.is_valid_utf();
+    const auto has_ansi = sbr.get_metadata().m_has_ansi || ll.has_ansi();
 
     this->jlf_share_manager.invalidate_refs();
     this->jlf_attr_line.clear();
@@ -3923,6 +3928,12 @@ external_log_format::rewrite_tabular_subline(const log_format_file_state& lffs,
 
     this->emit_detail_block(this->jlf_used_values, sub_offset);
 
+    // The escapes are only matched in valid UTF-8, as erase_ansi() does.
+    this->jlf_cached_has_ansi = has_ansi;
+    if (opts.erase_ansi && has_ansi && valid_utf) {
+        this->erase_rendered_ansi();
+        this->jlf_cached_has_ansi = false;
+    }
     this->compute_subline_offsets();
 }
 
@@ -3944,6 +3955,28 @@ external_log_format::compute_subline_offsets()
         curr = nl + 1;
     }
     this->jlf_line_offsets.push_back(len);
+}
+
+void
+external_log_format::erase_rendered_ansi()
+{
+    auto& al = this->jlf_attr_line;
+    auto& erasures = this->jlf_ansi_erasures;
+    erasures.clear();
+    const auto new_len = erase_ansi_escapes(
+        string_fragment::from_bytes(al.al_string.data(), al.al_string.size()),
+        &erasures);
+    al.al_string.resize(new_len);
+    erasures.map(al.al_attrs);
+    if (erasures.empty()) {
+        return;
+    }
+    for (auto& lv : this->jlf_line_values.lvv_values) {
+        if (lv.lv_origin.lr_start < 0) {
+            continue;
+        }
+        erasures.map(lv.lv_origin);
+    }
 }
 
 void
@@ -3982,7 +4015,7 @@ external_log_format::share_rewritten_subline(const logline& ll,
     // share() reset the metadata.  Not ll.is_valid_utf(): that's the
     // message's first line, and a CSV row can go on over several.
     sbr.get_metadata().m_valid_utf = this->jlf_cached_valid_utf;
-    sbr.get_metadata().m_has_ansi = ll.has_ansi();
+    sbr.get_metadata().m_has_ansi = this->jlf_cached_has_ansi;
     this->jlf_cached_sub_range.lr_start = this_off;
     this->jlf_cached_sub_range.lr_end = next_off;
     this->jlf_line_values.lvv_sbr = sbr.clone();
@@ -4558,10 +4591,15 @@ external_log_format::get_subline(const log_format_file_state& lffs,
             = sbr.get_metadata().m_valid_utf && ll.is_valid_utf();
 
         if (!line_frag.startswith("{")) {
-            const auto in_meta = sbr.get_metadata();
+            auto in_meta = sbr.get_metadata();
             this->jlf_attr_line.al_string.assign(line_frag.data(),
                                                  line_frag.length());
             this->jlf_line_values.clear();
+            if (opts.erase_ansi && in_meta.m_has_ansi && in_meta.m_valid_utf)
+            {
+                this->erase_rendered_ansi();
+                in_meta.m_has_ansi = false;
+            }
             sbr.share(this->jlf_share_manager,
                       this->jlf_attr_line.al_string.data(),
                       this->jlf_attr_line.al_string.size());
@@ -4717,6 +4755,12 @@ external_log_format::get_subline(const log_format_file_state& lffs,
             this->emit_detail_block(this->jlf_used_values, sub_offset);
         }
 
+        // The escapes are only matched in valid UTF-8, as erase_ansi() does.
+        this->jlf_cached_has_ansi = ll.has_ansi();
+        if (opts.erase_ansi && this->jlf_cached_has_ansi && valid_utf) {
+            this->erase_rendered_ansi();
+            this->jlf_cached_has_ansi = false;
+        }
         this->compute_subline_offsets();
         this->jlf_cached_offset = ll.get_offset();
         this->jlf_cached_opts = opts;
@@ -6508,7 +6552,7 @@ public:
     {
     }
 
-    void get_columns(std::vector<vtab_column>& cols) const override
+    void get_format_columns(std::vector<vtab_column>& cols) const override
     {
         const auto& elf = this->elt_format;
 
@@ -6570,11 +6614,11 @@ public:
         return false;
     }
 
-    void extract(const log_cursor::extract_context& ec,
-                 logfile* lf,
-                 uint64_t line_number,
-                 string_attrs_t& sa,
-                 logline_value_vector& values) override
+    void extract_format(const log_cursor::extract_context& ec,
+                        logfile* lf,
+                        uint64_t line_number,
+                        string_attrs_t& sa,
+                        logline_value_vector& values) override
     {
         auto format = lf->get_format();
         // The extra-column count is worked out from this file's header, so

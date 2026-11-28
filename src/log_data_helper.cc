@@ -253,14 +253,10 @@ log_data_helper::parse_body()
     }
     auto body_sf = sbr.to_string_fragment(body);
 #ifdef HAVE_RUST_DEPS
-    auto file_rust_str = rust::Str();
+    auto file_rust_str
+        = lnav_rs_ext::to_rust_str(this->ldh_line_values.lvv_src_file_value);
     auto lineno = 0UL;
-    auto body_rust_str = rust::Str(body_sf.data(), body_sf.length());
-    if (this->ldh_line_values.lvv_src_file_value) {
-        file_rust_str
-            = rust::Str(this->ldh_line_values.lvv_src_file_value->data(),
-                        this->ldh_line_values.lvv_src_file_value->length());
-    }
+    auto body_rust_str = lnav_rs_ext::to_rust_str(body_sf);
     if (this->ldh_line_values.lvv_src_line_value) {
         auto scan_res = scn::scan_int<decltype(lineno)>(
             this->ldh_line_values.lvv_src_line_value->to_string_view());

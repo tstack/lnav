@@ -575,7 +575,8 @@ check(filter_stack& fs)
     if (status.status == lnav_rs_ext::Status::working) {
         return retval;
     }
-    const auto rescanned = status.version != last_version;
+    const auto stmts_version = lnav_rs_ext::statements_version();
+    const auto rescanned = stmts_version != last_version;
     auto busy = false;
 
     for (auto& tf : fs) {
@@ -607,7 +608,7 @@ check(filter_stack& fs)
     }
     // Something wrote log2src's statements after all; try again next time.
     if (!busy) {
-        last_version = status.version;
+        last_version = stmts_version;
     }
 #endif
 

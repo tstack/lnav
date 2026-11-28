@@ -103,7 +103,8 @@ private:
     /** ldt_schema_id as text, as the statement map keeps it. */
     std::string ldt_schema_str;
     data_parser::element_list_t ldt_pairs;
-    std::shared_ptr<log_vtab_impl> ldt_format_impl;
+    /** The format's table, for the format's own columns. */
+    std::shared_ptr<log_format_vtab_impl> ldt_format_impl;
     std::vector<vtab_column> ldt_cols;
     std::vector<logline_value_meta> ldt_value_metas;
 };

@@ -89,6 +89,10 @@ struct styled_run {
     const std::string* sr_opid{nullptr};
     /** The thread ID the run shows (SA_THREAD_ID_VALUE), or nullptr. */
     const std::string* sr_thread{nullptr};
+    /** The level the run shows, by lnav's name (SA_LEVEL_VALUE), or nullptr. */
+    const std::string* sr_level{nullptr};
+    /** The source location the run shows (SA_SRC_LOC_VALUE), or nullptr. */
+    const std::string* sr_src{nullptr};
     /**
      * Notes from the attributes that are not drawn, like the file a line
      * came from, but only the ones that do not cover the whole line.  Those

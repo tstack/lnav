@@ -27,9 +27,47 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <cstddef>
+#include <optional>
+
+#include "ArenaAlloc/arenaalloc.h"
+#include "base/intern_string.hh"
 #include "rust/cxx.h"
 
+// The Rust side mirrors string_fragment as arena::StringFragment.
+static_assert(sizeof(string_fragment)
+              == sizeof(const char*) + 2 * sizeof(int32_t));
+static_assert(offsetof(string_fragment, sf_string) == 0);
+static_assert(offsetof(string_fragment, sf_begin) == sizeof(const char*));
+static_assert(offsetof(string_fragment, sf_end)
+              == sizeof(const char*) + sizeof(int32_t));
+
 namespace lnav_rs_ext {
+
+using char_arena = ArenaAlloc::Alloc<char>;
+
+inline string_fragment
+arena_copy(char_arena& arena, ::rust::Str s)
+{
+    return string_fragment::from_bytes(s.data(), s.size()).to_owned(arena);
+}
+
+/** A view of [sf]; an invalid fragment is empty.  Throws if not UTF-8. */
+inline ::rust::Str
+to_rust_str(const string_fragment& sf)
+{
+    if (!sf.is_valid()) {
+        return {};
+    }
+    return {sf.data(), (size_t) sf.length()};
+}
+
+/** A view of [sf]; nullopt is empty. */
+inline ::rust::Str
+to_rust_str(const std::optional<string_fragment>& sf)
+{
+    return sf ? to_rust_str(*sf) : ::rust::Str{};
+}
 
 struct ExecResult;
 struct PollInput;

@@ -63,6 +63,34 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
+# A format's table has all_logs' statement columns too, hidden, with the same
+# values for its messages, and log_msg_schema finds a statement's rows there
+# as in all_logs.  log_stmt_stats' format says which table has a statement's
+# messages; the other formats' tables have none of them.
+FORMAT_STMT_CHECK=";SELECT count(*) AS n, sum(j.log_msg_format IS a.log_msg_format AND j.log_msg_values IS a.log_msg_values AND j.log_msg_src IS a.log_msg_src AND j.log_msg_schema IS a.log_msg_schema AND j.log_msg_schema_kind IS a.log_msg_schema_kind) AS same FROM java_log j JOIN all_logs a USING (log_line)"
+FORMAT_SCHEMA_CHECK=";SELECT s.format, count(*) AS stmts, sum(s.hits = (SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema AND log_format = s.format)) AS one_format, sum((SELECT count(*) FROM java_log WHERE log_msg_schema = s.schema) = iif(s.format = 'java_log', s.hits, 0)) AS java_rows FROM log_stmt_stats s GROUP BY 1 ORDER BY 1"
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ":add-source-path ${test_dir}/log2src/python" \
+    -c "${FORMAT_SCHEMA_CHECK}" \
+    -c ":write-csv-to -" \
+    -c "${FORMAT_STMT_CHECK}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0 \
+    ${test_dir}/log2src/python/python-example.0
+
+# log_stmt_stats' times are log_time_usecs, to the microsecond: first_time and
+# last_time are the statement's first and last messages', and each bucket key is
+# a message's log_time_usecs >> 22, merged (aligned to 1 << bucket_shift) so
+# there are at most 32.  java-spread.0's statements log over two hours, with
+# messages in the same millisecond, so their buckets are merged.
+STMT_TIMES_CHECK=";SELECT count(*) AS stmts, sum(s.bucket_shift > 0) AS merged, sum(s.first_time = a.lo) AS same_first, sum(s.last_time = a.hi) AS same_last, sum(json(s.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (log_time_usecs >> (22 + s.bucket_shift)) << s.bucket_shift AS k, count(*) AS n FROM all_logs WHERE log_msg_schema = s.schema GROUP BY k ORDER BY k))) AS same_buckets FROM log_stmt_stats s JOIN (SELECT log_msg_schema AS schema, min(log_time_usecs) AS lo, max(log_time_usecs) AS hi FROM all_logs WHERE log_msg_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c "${STMT_TIMES_CHECK}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-spread.0
+
 # source_log_stmt() gives each statement's log_msg_schema, so a statement's
 # messages can be found through it.
 run_cap_test ${lnav_test} -n \
@@ -70,6 +98,68 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT count(*) AS stmts, sum((SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema) = (SELECT count(*) FROM all_logs WHERE jget(log_msg_src, '/begin_line') = s.begin_line AND jget(log_msg_src, '/file') = s.path)) AS same_count, sum((SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema) > 0) AS logged FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s" \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
+
+# log_msg_schema_rows() lists a statement's rows, numbered, as reading them
+# from all_logs does (the unary + keeps the map out of that): all of them, a
+# range of numbers, where a row falls among them, and the last one, after a
+# filter too.  A schema no message was mapped to has no rows.
+SCHEMA_ROWS_TVF_CHECK=";SELECT count(*) AS stmts, sum((SELECT group_concat(log_line || ':' || msg_index) FROM log_msg_schema_rows(s.schema)) IS (SELECT group_concat(log_line || ':' || (rn - 1)) FROM (SELECT log_line, row_number() OVER (ORDER BY log_line) AS rn FROM all_logs WHERE +log_msg_schema = s.schema))) AS same_rows, sum((SELECT group_concat(log_line) FROM log_msg_schema_rows(s.schema) WHERE msg_index BETWEEN 1 AND 2) IS (SELECT group_concat(log_line) FROM (SELECT log_line FROM all_logs WHERE +log_msg_schema = s.schema ORDER BY log_line LIMIT 2 OFFSET 1))) AS same_page, sum((SELECT count(*) FROM (SELECT log_line AS at FROM all_logs WHERE log_line % 7 = 3) p WHERE coalesce((SELECT msg_index FROM log_msg_schema_rows(s.schema) WHERE log_line >= p.at LIMIT 1), (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema)) = (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema AND log_line < p.at)) = (SELECT count(*) FROM all_logs WHERE log_line % 7 = 3)) AS same_before, sum((SELECT msg_index + 1 FROM log_msg_schema_rows(s.schema) ORDER BY log_line DESC LIMIT 1) = (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema)) AS same_total, sum((SELECT count(*) FROM log_msg_schema_rows('nope')) = 0) AS unknown_empty FROM log_stmt_stats s WHERE s.hits > 0"
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";SELECT count(*) FROM log_stmt_stats" \
+    -c "${SCHEMA_ROWS_TVF_CHECK}" \
+    -c ":write-csv-to -" \
+    -c ":switch-to-view log" \
+    -c ":filter-out is slow" \
+    -c "${SCHEMA_ROWS_TVF_CHECK}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0
+
+# SQLite can merge the OR branches by rowid.  Both messages have msg_index
+# zero in their own schemas and must have distinct rowids.
+run_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ';WITH picked AS (
+            SELECT schema FROM log_stmt_stats WHERE hits > 0
+            ORDER BY schema LIMIT 2
+        )
+        SELECT count(*) AS matches, count(CASE WHEN rowid = log_line THEN 1 END) AS matching_rowids
+        FROM log_msg_schema_rows
+        WHERE (schema = (SELECT min(schema) FROM picked) AND msg_index = 0)
+           OR (schema = (SELECT max(schema) FROM picked) AND log_line >= 0)' \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0
+
+check_output "log_msg_schema_rows row IDs must be unique across schemas" <<EOF
+matches,matching_rowids
+2,2
+EOF
+
+# Compare pushed bounds with SQLite's own comparisons, including values
+# outside the signed 64-bit range and fractional boundaries.
+run_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ';WITH bounds(value) AS (
+            VALUES (-9223372036854775808), (9223372036854775807),
+                   (-1e100), (1e100), (-1e999), (1e999), (-0.5), (0), (0.5)
+        )
+        SELECT count(*) AS cases,
+               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE msg_index < b.value)
+                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +msg_index < b.value)) AS index_upper,
+               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE msg_index > b.value)
+                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +msg_index > b.value)) AS index_lower,
+               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE log_line <= b.value)
+                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +log_line <= b.value)) AS line_upper,
+               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE log_line >= b.value)
+                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +log_line >= b.value)) AS line_lower
+        FROM log_stmt_stats s CROSS JOIN bounds b WHERE s.hits > 0' \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0
+
+check_output "log_msg_schema_rows must handle large and fractional bounds" <<EOF
+cases,index_upper,index_lower,line_upper,line_lower
+36,36,36,36,36
+EOF
 
 # Once the statement map is running (querying log_stmt_stats starts it),
 # all_logs finds a statement's messages through it for log_msg_schema
@@ -289,6 +379,14 @@ run_cap_test ${lnav_test} -W -n \
 # without a line, like "Unknown Source" and "Native Method", aren't counted.
 run_cap_test ${lnav_test} -n \
     -c ";SELECT path, line, hits, src_path FROM log_stack_frames ORDER BY path, line" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_stack_frames.0
+
+# log_stack_frames' times are log_time_usecs too, as log_stmt_stats': each
+# location's first and last messages' and their buckets, from its rows.
+FRAME_TIMES_CHECK=";SELECT count(*) AS frames, sum(f.first_time = (SELECT min(a.log_time_usecs) FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line)) AS same_first, sum(f.last_time = (SELECT max(a.log_time_usecs) FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line)) AS same_last, sum(json(f.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (a.log_time_usecs >> (22 + f.bucket_shift)) << f.bucket_shift AS k, count(*) AS n FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line GROUP BY k ORDER BY k))) AS same_buckets FROM log_stack_frames f"
+run_cap_test ${lnav_test} -n \
+    -c "${FRAME_TIMES_CHECK}" \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_stack_frames.0
 

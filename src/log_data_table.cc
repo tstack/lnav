@@ -47,7 +47,8 @@ log_data_table::log_data_table(logfile_sub_source& lss,
     auto format = lf->get_format();
 
     this->vi_supports_indexes = false;
-    this->ldt_format_impl = lvm.lookup_impl(format->get_name());
+    this->ldt_format_impl = std::dynamic_pointer_cast<log_format_vtab_impl>(
+        lvm.lookup_impl(format->get_name()));
     this->get_columns_int();
 }
 
@@ -77,10 +78,11 @@ log_data_table::get_columns_int()
     auto format = lf->get_format();
 
     if (this->ldt_format_impl != nullptr) {
-        this->ldt_format_impl->get_columns(cols);
+        this->ldt_format_impl->get_format_columns(cols);
     }
-    lf->read_full_message(lf->begin() + cl_copy, line_values.lvv_sbr);
-    line_values.lvv_sbr.erase_ansi();
+    lf->read_full_message(lf->begin() + cl_copy,
+                          line_values.lvv_sbr,
+                          logfile::read_message_options::erasing_ansi());
     format->annotate(lf.get(), cl_copy, sa, line_values);
     body = find_string_attr_range(sa, &SA_BODY);
     if (body.lr_end == -1) {
@@ -162,8 +164,9 @@ log_data_table::next(log_cursor& lc, logfile_sub_source& lss)
     line_range body;
     logline_value_vector line_values;
 
-    lf->read_full_message(lf_iter, line_values.lvv_sbr);
-    line_values.lvv_sbr.erase_ansi();
+    lf->read_full_message(lf_iter,
+                          line_values.lvv_sbr,
+                          logfile::read_message_options::erasing_ansi());
     lf->get_format()->annotate(lf, cl, sa, line_values);
     body = find_string_attr_range(sa, &SA_BODY);
     if (body.lr_end == -1) {
@@ -194,7 +197,7 @@ log_data_table::extract(const log_cursor::extract_context& ec,
     auto& line = values.lvv_sbr;
     auto meta_iter = this->ldt_value_metas.begin();
 
-    this->ldt_format_impl->extract(ec, lf, line_number, sa, values);
+    this->ldt_format_impl->extract_format(ec, lf, line_number, sa, values);
     for (const auto& ldt_pair : this->ldt_pairs) {
         const auto& pvalue = ldt_pair.get_pair_value();
         auto lr = line_range{

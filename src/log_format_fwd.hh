@@ -849,7 +849,8 @@ struct subline_options {
     {
         return lhs.full_message == rhs.full_message
             && lhs.hash_hack == rhs.hash_hack
-            && lhs.scrub_invalid_utf8 == rhs.scrub_invalid_utf8;
+            && lhs.scrub_invalid_utf8 == rhs.scrub_invalid_utf8
+            && lhs.erase_ansi == rhs.erase_ansi;
     }
 
     friend bool operator!=(const subline_options& lhs,
@@ -861,6 +862,11 @@ struct subline_options {
     bool full_message{false};
     bool hash_hack{false};
     bool scrub_invalid_utf8{true};
+    /**
+     * Take the ANSI escapes out of the rendering, moving the attrs and the
+     * values' origins along with the text.
+     */
+    bool erase_ansi{false};
 };
 
 enum class value_kind_t : int {

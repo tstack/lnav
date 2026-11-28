@@ -263,6 +263,13 @@ public:
 
     bool is_merge_deferred() const { return this->lss_merge_deferred; }
 
+    /**
+     * False when the last rebuild_index() returned before merging the
+     * files' new lines, so a file can have lines after its last row in the
+     * index that aren't rows yet.
+     */
+    bool is_merge_complete() const { return this->lss_merge_complete; }
+
     bool list_input_handle_key(listview_curses& lv, const ncinput& ch);
 
     void set_marked_only(bool val)
@@ -1217,6 +1224,7 @@ private:
     /** Set by set_levels_changed(), cleared by text_filters_changed(). */
     bool lss_levels_changed{false};
     bool lss_merge_deferred{false};
+    bool lss_merge_complete{true};
     std::vector<std::unique_ptr<logfile_data>> lss_files;
     unsigned int lss_all_timestamp_flags{0};
 
@@ -1275,7 +1283,9 @@ private:
     /**
      * Put the operation and thread IDs that lnav indexed for the line being
      * rendered on the text that shows them (SA_OPID_VALUE, SA_THREAD_ID_VALUE),
-     * since the text can differ: an unescaped CSV cell, a hidden field.
+     * since the text can differ: an unescaped CSV cell, a hidden field.  The
+     * level's text is marked with lnav's name for it (SA_LEVEL_VALUE), and the
+     * source location's, file through line, with its text (SA_SRC_LOC_VALUE).
      */
     void add_id_values();
 

@@ -58,14 +58,60 @@ ansi_regex()
     return retval;
 }
 
+int32_t
+ansi_erasures::map(int32_t in_off) const
+{
+    // The first sequence that ends after the offset.
+    auto iter = std::upper_bound(
+        this->ae_edits.begin(),
+        this->ae_edits.end(),
+        in_off,
+        [](int32_t off, const ansi_erasure& edit) {
+            return off < edit.ae_in_end;
+        });
+    if (iter == this->ae_edits.end()) {
+        if (this->ae_edits.empty()) {
+            return in_off;
+        }
+        const auto& last = this->ae_edits.back();
+        return in_off - last.ae_in_end + last.ae_out_start + last.ae_out_len;
+    }
+    if (in_off <= iter->ae_in_start) {
+        return in_off - iter->ae_in_start + iter->ae_out_start;
+    }
+    return iter->ae_out_start
+        + std::min(in_off - iter->ae_in_start, iter->ae_out_len);
+}
+
+void
+ansi_erasures::map(line_range& lr) const
+{
+    lr.lr_start = this->map(lr.lr_start);
+    if (lr.lr_end != -1) {
+        lr.lr_end = this->map(lr.lr_end);
+    }
+}
+
+void
+ansi_erasures::map(string_attrs_t& sa) const
+{
+    if (this->ae_edits.empty()) {
+        return;
+    }
+    for (auto& attr : sa) {
+        this->map(attr.sa_range);
+    }
+}
+
 size_t
-erase_ansi_escapes(string_fragment input)
+erase_ansi_escapes(string_fragment input, ansi_erasures* erasures)
 {
     thread_local auto md = lnav::pcre2pp::match_data::unitialized();
 
     const auto& regex = ansi_regex();
-    std::optional<int> move_start;
-    size_t fill_index = 0;
+    // The input up to copy_from has been moved down to fill_index.
+    int32_t copy_from = 0;
+    int32_t fill_index = 0;
 
     auto matcher = regex.capture_from(input).into(md);
     while (true) {
@@ -80,28 +126,21 @@ erase_ansi_escapes(string_fragment input)
         }
 
         auto sf = md[0].value();
+        const auto sf_begin = sf.sf_begin - input.sf_begin;
+        const auto sf_end = sf.sf_end - input.sf_begin;
 
+        memmove(input.writable_data(fill_index),
+                input.data() + copy_from,
+                sf_begin - copy_from);
+        fill_index += sf_begin - copy_from;
+
+        const auto out_start = fill_index;
+        auto bs_index_res = sf.codepoint_to_byte_index(1);
         if (sf == "\x00"_frag) {
             *input.writable_data(fill_index) = ' ';
-            move_start = sf.sf_end;
             fill_index += 1;
-            continue;
-        }
-
-        auto bs_index_res = sf.codepoint_to_byte_index(1);
-
-        if (move_start) {
-            auto move_len = sf.sf_begin - move_start.value();
-            memmove(input.writable_data(fill_index),
-                    input.data() + move_start.value(),
-                    move_len);
-            fill_index += move_len;
-        } else {
-            fill_index = sf.sf_begin;
-        }
-
-        if (sf.length() >= 3 && bs_index_res.isOk()
-            && sf[bs_index_res.unwrap()] == '\b')
+        } else if (sf.length() >= 3 && bs_index_res.isOk()
+                   && sf[bs_index_res.unwrap()] == '\b')
         {
             static const auto OVERSTRIKE_RE
                 = lnav::pcre2pp::code::from_const(R"((\X)\x08(\X))");
@@ -109,27 +148,31 @@ erase_ansi_escapes(string_fragment input)
             auto loop_res = OVERSTRIKE_RE.capture_from(sf).for_each(
                 [&fill_index, &input](lnav::pcre2pp::match_data& over_md) {
                     auto lhs = over_md[1].value();
-                    if (lhs == "_") {
-                        auto rhs = over_md[2].value();
-                        memmove(input.writable_data(fill_index),
-                                rhs.data(),
-                                rhs.length());
-                        fill_index += rhs.length();
-                    } else {
-                        memmove(input.writable_data(fill_index),
-                                lhs.data(),
-                                lhs.length());
-                        fill_index += lhs.length();
-                    }
+                    auto glyph = lhs == "_" ? over_md[2].value() : lhs;
+                    memmove(input.writable_data(fill_index),
+                            glyph.data(),
+                            glyph.length());
+                    fill_index += glyph.length();
                 });
+            if (loop_res.isErr()) {
+                log_error("overstrike regex failure");
+            }
         }
-        move_start = md.remaining().sf_begin;
+        if (erasures != nullptr) {
+            erasures->push_back(ansi_erasure{
+                sf_begin,
+                sf_end,
+                out_start,
+                fill_index - out_start,
+            });
+        }
+        copy_from = sf_end;
     }
 
     memmove(input.writable_data(fill_index),
-            md.remaining().data(),
-            md.remaining().length());
-    fill_index += md.remaining().length();
+            input.data() + copy_from,
+            input.length() - copy_from);
+    fill_index += input.length() - copy_from;
 
     return fill_index;
 }

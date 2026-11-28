@@ -156,8 +156,10 @@ for_each_metric_row_value(logfile_sub_source& lss,
             }
             auto line_iter = sib_lf->begin() + sib.get_file_line_number();
             logline_value_vector values;
-            sib_lf->read_full_message(line_iter, values.lvv_sbr);
-            values.lvv_sbr.erase_ansi();
+            sib_lf->read_full_message(
+                line_iter,
+                values.lvv_sbr,
+                logfile::read_message_options::erasing_ansi());
             string_attrs_t sa;
             sib_lf->get_format_ptr()->annotate(
                 sib_lf, sib.get_file_line_number(), sa, values);
@@ -517,8 +519,10 @@ log_spectro_value_source::spectro_mark(textview_curses& tc,
                 });
         } else {
             values.clear();
-            lf->read_full_message(ll, values.lvv_sbr);
-            values.lvv_sbr.erase_ansi();
+            lf->read_full_message(
+                ll,
+                values.lvv_sbr,
+                logfile::read_message_options::erasing_ansi());
             sa.clear();
             format->annotate(lf.get(), cl, sa, values);
 

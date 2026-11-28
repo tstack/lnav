@@ -298,6 +298,16 @@ public:
 
     struct stats consume_stats() { return std::exchange(this->lb_stats, {}); }
 
+    /**
+     * @return True if reads have to decompress the file, which is when the
+     * buffers are allowed to grow to MAX_COMPRESSED_BUFFER_SIZE.  Once the
+     * file is in the cache, reads are plain preads of the cache file.
+     */
+    bool is_decompressing() const
+    {
+        return this->lb_compressed && !this->lb_cached_fd;
+    }
+
     size_t get_buffer_size() const { return this->lb_buffer.size(); }
 
     size_t get_buffer_capacity() const { return this->lb_buffer.capacity(); }
@@ -339,10 +349,7 @@ public:
      * @return True if enable_cache() would decompress this file into the
      * cache.
      */
-    bool needs_cache() const
-    {
-        return this->lb_compressed && !this->lb_cached_fd;
-    }
+    bool needs_cache() const { return this->is_decompressing(); }
 
     void enable_cache(const cache_progress_cb& on_progress = {});
 
@@ -388,6 +395,12 @@ public:
     [[nodiscard]] static std::future<void> cleanup_cache();
 
 private:
+    /**
+     * Drop the buffered data and go back to a DEFAULT_LINE_BUFFER_SIZE
+     * buffer with no spare, waiting for any preload first.
+     */
+    void release_buffers();
+
     /**
      * @param off The file offset to check for in the buffer.
      * @return True if the given offset is cached in the buffer.

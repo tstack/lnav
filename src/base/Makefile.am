@@ -90,7 +90,8 @@ noinst_HEADERS = \
     strnatcmp.h \
     text_format_enum.hh \
     time_util.hh \
-    types.hh
+    types.hh \
+    widening_histogram.hh
 
 libbase_a_SOURCES = \
     ansi_scrubber.cc \
@@ -137,6 +138,7 @@ check_PROGRAMS = \
     test_base
 
 test_base_SOURCES = \
+    ansi_scrubber.tests.cc \
     arena_alloc.tests.cc \
     attr_line.tests.cc \
     cell_container.tests.cc \
@@ -160,6 +162,7 @@ test_base_SOURCES = \
     parallel_for.tests.cc \
     string_util.tests.cc \
     time_util.tests.cc \
+    widening_histogram.tests.cc \
     test_base.cc
 
 test_base_LDADD = \

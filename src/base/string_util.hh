@@ -321,8 +321,8 @@ private:
 namespace fmt {
 template<>
 struct formatter<lnav::tainted_string> : formatter<string_view> {
-    auto format(const lnav::tainted_string& ts, format_context& ctx)
-        const -> decltype(ctx.out());
+    auto format(const lnav::tainted_string& ts, format_context& ctx) const
+        -> decltype(ctx.out());
 };
 }  // namespace fmt
 
@@ -342,6 +342,13 @@ inline string_fragment
 to_string_fragment(const auto_buffer& buf)
 {
     return string_fragment::from_bytes(buf.begin(), buf.size());
+}
+
+inline string_fragment
+to_string_fragment(const auto_buffer& buf, const line_range& lr)
+{
+    return string_fragment::from_byte_range(
+        buf.begin(), lr.lr_start, lr.lr_end);
 }
 
 inline bool

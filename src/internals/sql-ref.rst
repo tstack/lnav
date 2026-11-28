@@ -1896,7 +1896,7 @@ jget(*json*, *ptr*, *\[default\]*)
       Hello
 
   **See Also**
-    :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -1959,7 +1959,7 @@ json(*X*)
     * **X\*** --- The string to interpret as JSON.
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`yaml_to_json`
 
 ----
 
@@ -1990,7 +1990,7 @@ json_array(*X*)
       []
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2022,7 +2022,7 @@ json_array_length(*X*, *\[P\]*)
       3
 
   **See Also**
-    :ref:`jget`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2063,7 +2063,7 @@ json_concat(*json*, *value*)
       [1,2,3,4,5]
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2097,7 +2097,7 @@ json_contains(*json*, *value*)
       1
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2126,7 +2126,7 @@ json_each(*X*, *\[P\]*)
         3 {"three":4.5} object  <NULL>  9 <NULL> $[3]    $    
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2165,7 +2165,7 @@ json_extract(*X*, *P*)
       {"sub":1}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2198,7 +2198,7 @@ json_group_array(*value*)
       [1,2,3]
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2232,7 +2232,7 @@ json_group_object(*name*, *value*)
       {"a":1,"b":2}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2279,7 +2279,7 @@ json_insert(*X*, *P*, *Y*)
       {"a":1,"b":2,"c":3}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2311,7 +2311,7 @@ json_object(*N*, *V*)
       {}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2383,7 +2383,7 @@ json_quote(*X*)
       "Hello, World!"
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2415,7 +2415,7 @@ json_remove(*X*, *P*)
       {"a":1}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2448,7 +2448,7 @@ json_replace(*X*, *P*, *Y*)
       {"a":2}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2481,7 +2481,7 @@ json_set(*X*, *P*, *Y*)
       {"a":2,"b":3}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2512,7 +2512,7 @@ json_tree(*X*, *\[P\]*)
        three             4.5 real       4.5 $[3].three $[3] 
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2551,7 +2551,7 @@ json_type(*X*, *\[P\]*)
       text
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2582,7 +2582,42 @@ json_valid(*X*)
       1
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json`, :ref:`yaml_to_json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_value_stats`, :ref:`json`, :ref:`yaml_to_json`
+
+----
+
+
+.. _json_value_stats:
+
+json_value_stats(*value*, *\[limit\]*, *key*)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  Count the values seen, and the most common ones, as a JSON object, optionally by keys
+
+  **PRQL Name**: json.value_stats
+
+  **Parameters**
+    * **value\*** --- The value to count
+    * **limit** --- How many of the most common values to return.  At most ten times this many are kept while counting, so the counts are exact unless there are more distinct values than that.  Then exact is false, distinct is an estimate, each value's count is at most its error too high, and only values seen more often than min_count, the most a value not returned was seen, are returned.  NULL or none for every value, counted exactly.
+    * **key** --- Keys to count the values by, such as a time bucket: a level of nested objects each in the result's keys, for all the values and for each returned one
+
+  **Examples**
+    To count the levels of the messages, exactly:
+
+    .. code-block::  custsqlite
+
+      ;SELECT json_value_stats(log_level) FROM lnav_example_log
+      {"total":4,"exact":true,"distinct":4,"top":[{"value":"debug","count":1,"error":0},{"value":"error","count":1,"error":0},{"value":"info","count":1,"error":0},{"value":"warn","count":1,"error":0}]}
+
+    To get the three most common levels and their counts by hour:
+
+    .. code-block::  custsqlite
+
+      ;SELECT json_value_stats(log_level, 3, strftime('%H', log_time)) FROM lnav_example_log
+      {"total":4,"exact":true,"distinct":4,"keys":{"04":4},"top":[{"value":"debug","count":1,"error":0,"keys":{"04":1}},{"value":"error","count":1,"error":0,"keys":{"04":1}},{"value":"info","count":1,"error":0,"keys":{"04":1}}]}
+
+  **See Also**
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`, :ref:`yaml_to_json`
 
 ----
 
@@ -2909,7 +2944,7 @@ lnav_theme_css()
       .-lnav_log-level-styles_fatal { color: #dc322f; }
 
   **See Also**
-    :ref:`lnav_view_lines`, :ref:`log_stack_frame_rows`
+    :ref:`lnav_view_lines`, :ref:`log_msg_schema_rows`, :ref:`log_stack_frame_rows`
 
 ----
 
@@ -2963,7 +2998,7 @@ lnav_view_lines(*view_name*, *\[first_line\]*, *\[last_line\]*, *\[format\]*, *\
       content 
 
   **See Also**
-    :ref:`lnav_theme_css`, :ref:`log_stack_frame_rows`
+    :ref:`lnav_theme_css`, :ref:`log_msg_schema_rows`, :ref:`log_stack_frame_rows`
 
 ----
 
@@ -3043,6 +3078,37 @@ log_msg_line()
 ----
 
 
+.. _log_msg_schema_rows:
+
+log_msg_schema_rows(*schema*)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  A table-valued function that lists the LOG view rows of the messages mapped to a log statement, in order and numbered from 0.  Constraints on log_line and msg_index are found by a search, not by reading the messages, so a page of a statement's messages, or where a row falls among them, costs the same anywhere in the log.  While the messages are still being mapped to statements, it fails as busy: find them in all_logs with log_msg_schema then.
+
+  **Parameters**
+    * **schema\*** --- The statement's schema, as log_msg_schema has it.
+
+  **Examples**
+    To get the third page of 25 of a statement's messages:
+
+    .. code-block::  custsqlite
+
+      ;SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_msg_schema_rows('0123456789abcdef0123456789abcdef') WHERE msg_index BETWEEN 50 AND 74)
+      log_line log_body 
+
+    To find how many of a statement's messages are before the focused one:
+
+    .. code-block::  custsqlite
+
+      ;SELECT msg_index FROM log_msg_schema_rows('0123456789abcdef0123456789abcdef') WHERE log_line >= log_msg_line() LIMIT 1
+      msg_index 
+
+  **See Also**
+    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_stack_frame_rows`
+
+----
+
+
 .. _log_stack_frame_rows:
 
 log_stack_frame_rows(*src_path*, *\[line\]*, *\[frame\]*)
@@ -3064,7 +3130,7 @@ log_stack_frame_rows(*src_path*, *\[line\]*, *\[frame\]*)
       log_line log_body 
 
   **See Also**
-    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`
+    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_msg_schema_rows`
 
 ----
 
@@ -5161,7 +5227,7 @@ yaml_to_json(*yaml*)
       {"abc": "def"}
 
   **See Also**
-    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json`
+    :ref:`jget`, :ref:`json_array_length`, :ref:`json_array`, :ref:`json_concat`, :ref:`json_contains`, :ref:`json_each`, :ref:`json_extract`, :ref:`json_group_array`, :ref:`json_group_object`, :ref:`json_insert`, :ref:`json_object`, :ref:`json_quote`, :ref:`json_remove`, :ref:`json_replace`, :ref:`json_set`, :ref:`json_tree`, :ref:`json_type`, :ref:`json_valid`, :ref:`json_value_stats`, :ref:`json`
 
 ----
 

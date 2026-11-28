@@ -204,8 +204,9 @@ log_search_table::next(log_cursor& lc, logfile_sub_source& lss)
     }
 
     auto& sbr = this->lst_line_values_cache.lvv_sbr;
-    lf->read_full_message(lf_iter, sbr);
-    sbr.erase_ansi();
+    lf->read_full_message(lf_iter,
+                          sbr,
+                          logfile::read_message_options::erasing_ansi());
 
     // Annotating a structured message replaces the buffer with its rendered
     // form, and that is the text the regex has to match.  A plain text

@@ -367,6 +367,10 @@ have messages.  The following columns are available in this table:
   not in :code:`value`, does not appear in this table.
 :description: What the value is, from the :code:`description` property of
   the value in the format file, or NULL if it has none.
+:hidden: 1 when the format hides the value (its :code:`hidden` property):
+  it isn't shown in the LOG view or included in
+  :code:`all_logs.log_format_values`.  Hiding a field with
+  :code:`:hide-fields` doesn't change it.
 
 .. _table_lnav_format_metrics:
 

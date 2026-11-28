@@ -119,8 +119,7 @@ tm* secs2tm(lnav::time64_t tim, tm* res);
 time_t tm2sec(const tm* t);
 void secs2wday(const timeval& tv, tm* res);
 
-time_t
-convert_log_time_to_local(time_t value);
+time_t convert_log_time_to_local(time_t value);
 
 constexpr lnav::time64_t MAX_TIME_T = 4000000000LL;
 
@@ -316,6 +315,14 @@ struct time_range {
         return {
             std::chrono::microseconds::zero(),
             std::chrono::microseconds::max(),
+        };
+    }
+
+    static constexpr time_range invalid()
+    {
+        return {
+            std::chrono::microseconds::max(),
+            std::chrono::microseconds::zero(),
         };
     }
 

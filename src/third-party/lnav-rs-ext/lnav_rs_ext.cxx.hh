@@ -819,6 +819,7 @@ namespace lnav_rs_ext {
   struct ExecResult;
   enum class StmtLevel : ::std::uint8_t;
   enum class LnavLogLevel : ::std::uint8_t;
+  using char_arena = ::lnav_rs_ext::char_arena;
   struct StartExtResult;
   struct SourceLanguageExtension;
 }
@@ -1159,6 +1160,11 @@ void discover_srcs() noexcept;
 
 ::lnav_rs_ext::ExtProgress get_status() noexcept;
 
+// Changes only when a source scan changed the statements or the files under the
+// roots; read it, not `ExtProgress::version`, to know whether to redo what comes
+// from them.  Read it once the scan is no longer working.
+::std::uint64_t statements_version() noexcept;
+
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
 ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) noexcept;
@@ -1174,10 +1180,13 @@ void discover_srcs() noexcept;
 // scan runs.
 ::rust::Vec<::lnav_rs_ext::FindLogResult> try_get_log_statements_for(::rust::Str file, bool &busy) noexcept;
 
-::rust::String find_src_file(::rust::Str path) noexcept;
-
-// Like find_src_file(), but empty with `busy` set while a source scan runs.
+// Find a file under the source roots, like one named in a stack trace.  The
+// result is empty if the file could not be found, or with `busy` set while a
+// source scan runs.
 ::rust::String try_find_src_file(::rust::Str path, bool &busy) noexcept;
+
+// Like try_find_src_file(), but the path is copied into `arena`.
+::string_fragment try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
 
 ::rust::Vec<::rust::String> source_languages() noexcept;
 

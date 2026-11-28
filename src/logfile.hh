@@ -367,6 +367,7 @@ public:
             /** Lines looked at, and the ones skipped early. */
             uint64_t mc_lines{0};
             uint64_t mc_continued{0};
+            uint64_t mc_invalid_utf{0};
             uint64_t mc_no_format{0};
             /** Lines only looked at for their frames, after a re-scan. */
             uint64_t mc_frames_only{0};
@@ -782,6 +783,21 @@ public:
 
     Result<read_file_result, std::string> read_file(read_format_t format);
 
+    struct read_message_options {
+        line_buffer::scan_direction rmo_direction{
+            line_buffer::scan_direction::forward};
+        read_format_t rmo_format{read_format_t::plain};
+        /** Erase the ANSI escapes from the message, as erase_ansi() does. */
+        bool rmo_erase_ansi{false};
+
+        static read_message_options erasing_ansi()
+        {
+            read_message_options retval;
+            retval.rmo_erase_ansi = true;
+            return retval;
+        }
+    };
+
     Result<shared_buffer_ref, std::string> read_range(const file_range& fr);
 
     /** The first of the lines a message was rendered into. */
@@ -881,9 +897,12 @@ public:
 
     void read_full_message(const_iterator ll,
                            shared_buffer_ref& msg_out,
-                           line_buffer::scan_direction dir
-                           = line_buffer::scan_direction::forward,
-                           read_format_t format = read_format_t::plain);
+                           read_message_options opts);
+
+    void read_full_message(const_iterator ll, shared_buffer_ref& msg_out)
+    {
+        this->read_full_message(ll, msg_out, read_message_options{});
+    }
 
     Result<shared_buffer_ref, std::string> read_raw_message(const_iterator ll);
 

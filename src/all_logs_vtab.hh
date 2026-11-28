@@ -49,6 +49,8 @@ enum class StmtLevel : std::uint8_t;
 }
 #endif
 
+class log_stmt_columns;
+
 /**
  * A virtual table that provides access to all log messages from all formats.
  *
@@ -57,6 +59,7 @@ enum class StmtLevel : std::uint8_t;
 class all_logs_vtab : public log_vtab_impl {
 public:
     all_logs_vtab();
+    ~all_logs_vtab() override;
 
     void get_columns(std::vector<vtab_column>& cols) const override;
 
@@ -238,12 +241,74 @@ private:
                                     logfile::const_iterator ll,
                                     bool is_src);
 
-    logline_value_meta alv_msg_meta;
-    logline_value_meta alv_schema_meta;
-    logline_value_meta alv_values_meta;
-    logline_value_meta alv_src_meta;
+    std::unique_ptr<log_stmt_columns> alv_stmt_columns;
     logline_value_meta alv_format_values_meta;
-    logline_value_meta alv_schema_kind_meta;
+};
+
+/**
+ * The columns that describe the log statement a message came from:
+ * log_msg_format, log_msg_schema, log_msg_values, log_msg_src, and
+ * log_msg_schema_kind, in that order, from a table's column [first] on.
+ * all_logs has them, and so does each format's table, hidden there, so a
+ * statement logged in one format can be read along with that format's own
+ * fields.  The names are in log_vtab_impl::RESERVED_COLUMNS, so a format's
+ * values can't take them.
+ */
+class log_stmt_columns {
+public:
+    static constexpr size_t COUNT = 5;
+
+    /**
+     * With [all_hidden], every column is hidden; else log_msg_schema and
+     * log_msg_schema_kind are, as all_logs has them.
+     */
+    log_stmt_columns(size_t first, bool all_hidden);
+
+    /** Moves the columns to start at the table's column [first]. */
+    void set_first(size_t first);
+
+    void get_columns(std::vector<log_vtab_impl::vtab_column>& cols) const;
+
+    /**
+     * Appends the columns the query uses for the message to values.  The sa
+     * and msg_values are what the format's annotate() gave for the message
+     * (msg_values may be values itself).
+     */
+    void extract(const log_cursor::extract_context& ec,
+                 logfile* lf,
+                 uint64_t line_number,
+                 const string_attrs_t& sa,
+                 const logline_value_vector& msg_values,
+                 logline_value_vector& values) const;
+
+    /** Like log_vtab_impl::cached_column(), from the statement map. */
+    bool cached_column(int col,
+                       logfile* lf,
+                       uint64_t line_number,
+                       sqlite3_context* ctx) const;
+
+    /** Whether col is log_msg_schema and the statement map can answer. */
+    bool knows_lines_for(int col) const;
+
+    /** Like log_vtab_impl::lines_for_values(), from the statement map. */
+    void lines_for_values(int col,
+                          const std::vector<std::string>& values,
+                          logfile_sub_source& lss,
+                          std::vector<vis_line_t>& lines_out,
+                          std::vector<std::string>& unknown_out) const;
+
+    /** For a table's filter(): see all_logs_vtab::alv_scan_started. */
+    static void scan_started();
+
+private:
+    int table_col(const logline_value_meta& lvm) const;
+
+    bool lsc_all_hidden;
+    logline_value_meta lsc_msg_meta;
+    logline_value_meta lsc_schema_meta;
+    logline_value_meta lsc_values_meta;
+    logline_value_meta lsc_src_meta;
+    logline_value_meta lsc_schema_kind_meta;
 };
 
 #endif  // LNAV_ALL_LOGS_VTAB_HH

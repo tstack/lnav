@@ -720,7 +720,8 @@ CREATE TABLE lnav_db.lnav_format_values (
     unit_divisor real,   -- What the raw value is divided by to get the base unit implied by the suffix.
     identifier integer,  -- 1 when the value names something, like an ID, so grouping by it makes sense.
     roles text,          -- A JSON array of what the format uses the value for, e.g. ["opid"]: timestamp, start-timestamp, subsecond, time, level, body, opid, subid, thread-id, src-file, src-line, src-location, duration, metric-name, metric-value, or metric-kind.  The opid and thread-id ones are also all_logs.log_opid and log_thread_id.  The metric ones are the fields that a format whose metrics are named in the data takes the samples in all_metrics from.
-    description text     -- What the value is, as the format describes it, or NULL.
+    description text,    -- What the value is, as the format describes it, or NULL.
+    hidden integer       -- 1 when the format hides the value ("hidden": true): it isn't shown in the LOG view, or in all_logs.log_format_values.
 );
 )";
 
@@ -862,6 +863,11 @@ CREATE TABLE lnav_db.lnav_format_values (
                 } else {
                     to_sqlite(ctx, *vr.vr_description);
                 }
+                break;
+            case 8:
+                // The format's own setting, not :hide-fields, which only
+                // changes what the LOG view shows.
+                to_sqlite(ctx, meta.lvm_hidden);
                 break;
             default:
                 ensure(0);

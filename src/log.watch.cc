@@ -300,8 +300,9 @@ eval_impl(logfile& lf,
     char timestamp_buffer[64] = "";
     shared_buffer_ref raw_sbr;
     logline_value_vector values;
-    lf.read_full_message(ll, values.lvv_sbr);
-    values.lvv_sbr.erase_ansi();
+    lf.read_full_message(ll,
+                         values.lvv_sbr,
+                         logfile::read_message_options::erasing_ansi());
     auto format = lf.get_format();
     string_attrs_t sa;
     auto line_number = std::distance(lf.begin(), ll);

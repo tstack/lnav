@@ -27,6 +27,9 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <cstdint>
+#include <limits>
+
 #include "math_util.hh"
 
 #include "doctest/doctest.h"
@@ -37,6 +40,28 @@ TEST_CASE("count_digits")
 
     auto width = count_digits(v);
     CHECK(width == 3);
+    CHECK(count_digits(0) == 1);
+    CHECK(count_digits(9) == 1);
+    CHECK(count_digits(10) == 2);
+    CHECK(count_digits(-10) == 2);
+    CHECK(count_digits(int64_t{999999999999999999}) == 18);
+    CHECK(count_digits(int64_t{1000000000000000000}) == 19);
+    CHECK(count_digits(std::numeric_limits<int64_t>::min()) == 19);
+    CHECK(count_digits(std::numeric_limits<uint64_t>::max()) == 20);
+    CHECK(count_digits(int8_t{-128}) == 3);
+    CHECK(count_digits(uint8_t{255}) == 3);
+
+    // Each side of every power of ten.
+    uint64_t pow10 = 1;
+    for (size_t digits = 1; digits <= 20; digits++) {
+        CHECK(count_digits(pow10) == digits);
+        if (digits > 1) {
+            CHECK(count_digits(pow10 - 1) == digits - 1);
+        }
+        if (digits < 20) {
+            pow10 *= 10;
+        }
+    }
 }
 
 TEST_CASE("nearest_rank")

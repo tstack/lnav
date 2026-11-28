@@ -471,6 +471,19 @@ extern const string_attr_type<std::string> SA_STACK_FRAME_HREF;
 extern const string_attr_type<std::string> SA_OPID_VALUE;
 /** The thread ID of the message, as lnav indexes it, on the text showing it. */
 extern const string_attr_type<std::string> SA_THREAD_ID_VALUE;
+/**
+ * The level of the message, by lnav's name for it (log_level), on the text
+ * that shows it.  The HTML output carries it so a client that shows the level
+ * elsewhere can leave the text out.
+ */
+extern const string_attr_type<std::string> SA_LEVEL_VALUE;
+/**
+ * The source location the message says it was logged from, as it shows it
+ * ("file:line"), on the text from the file through the line number.  The
+ * HTML output carries it so a client that shows the source elsewhere can
+ * leave the text out.
+ */
+extern const string_attr_type<std::string> SA_SRC_LOC_VALUE;
 
 extern const string_attr_type<std::string> VC_ANCHOR;
 extern const string_attr_type<role_t> VC_ROLE;

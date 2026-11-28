@@ -452,6 +452,91 @@ execute_search(const std::string& search_cmd)
     tc->execute_search(search_term);
 }
 
+namespace {
+
+/**
+ * What SQLite used while running a script's statements, logged with the time
+ * they took: the heap's peak over where it started (SQLite's allocations only,
+ * not lnav's, like the log tables' scans), the statements' own counters, and
+ * the connection's page cache.  The cache counts only the databases' pages:
+ * sorting and materialized subqueries use their own temporary storage, in
+ * files with the default temp_store, so their size shows only as a heap peak
+ * when temp_store is MEMORY (a 1.23M-row GROUP BY: +7 MB with files, +135 MB
+ * in memory, and about as fast).
+ */
+struct sql_resource_usage {
+    sqlite3_int64 sru_heap_start{0};
+    int64_t sru_vm_steps{0};
+    int64_t sru_sorts{0};
+    int64_t sru_fullscan_steps{0};
+    int64_t sru_autoindexes{0};
+    int sru_stmt_mem{0};
+
+    void start(sqlite3* db)
+    {
+        sqlite3_int64 peak = 0;
+        int cur = 0;
+        int hi = 0;
+
+        // Resetting makes the high-water mark the current use.
+        sqlite3_status64(
+            SQLITE_STATUS_MEMORY_USED, &this->sru_heap_start, &peak, 1);
+        for (auto op : {SQLITE_DBSTATUS_CACHE_MISS,
+                        SQLITE_DBSTATUS_CACHE_WRITE,
+                        SQLITE_DBSTATUS_CACHE_SPILL})
+        {
+            sqlite3_db_status(db, op, &cur, &hi, 1);
+        }
+    }
+
+    /** Adds [stmt]'s counters, once it's done stepping. */
+    void add(sqlite3_stmt* stmt)
+    {
+        this->sru_vm_steps
+            += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_VM_STEP, 0);
+        this->sru_sorts += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_SORT, 0);
+        this->sru_fullscan_steps
+            += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0);
+        this->sru_autoindexes
+            += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_AUTOINDEX, 0);
+        this->sru_stmt_mem = std::max(
+            this->sru_stmt_mem,
+            sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_MEMUSED, 0));
+    }
+
+    void log(sqlite3* db) const
+    {
+        sqlite3_int64 cur = 0;
+        sqlite3_int64 peak = 0;
+        int misses = 0;
+        int writes = 0;
+        int spills = 0;
+        int hi = 0;
+
+        sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &cur, &peak, 0);
+        sqlite3_db_status(db, SQLITE_DBSTATUS_CACHE_MISS, &misses, &hi, 0);
+        sqlite3_db_status(db, SQLITE_DBSTATUS_CACHE_WRITE, &writes, &hi, 0);
+        sqlite3_db_status(db, SQLITE_DBSTATUS_CACHE_SPILL, &spills, &hi, 0);
+        log_info(
+            "SQL resources: sqlite heap peak +%lld bytes (now %+lld); "
+            "statement memory %d bytes; vm steps %lld; sorts %lld; "
+            "full-scan steps %lld; auto-indexes %lld; page cache misses %d, "
+            "writes %d, spills %d",
+            (long long) (peak - this->sru_heap_start),
+            (long long) (cur - this->sru_heap_start),
+            this->sru_stmt_mem,
+            (long long) this->sru_vm_steps,
+            (long long) this->sru_sorts,
+            (long long) this->sru_fullscan_steps,
+            (long long) this->sru_autoindexes,
+            misses,
+            writes,
+            spills);
+    }
+};
+
+}  // namespace
+
 Result<std::string, lnav::console::user_message>
 execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
 {
@@ -513,6 +598,8 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
         source.s_content,
         !ec.get_provenance<exec_context::format_rewrite>().has_value());
     gettimeofday(&start_tv, nullptr);
+    auto usage = sql_resource_usage{};
+    usage.start(lnav_data.ld_db.in());
 
     const auto* curr_stmt = stmt_str.c_str();
     auto last_is_readonly = false;
@@ -709,6 +796,7 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
                 }
             }
         }
+        usage.add(stmt.in());
 
         curr_stmt = tail;
     }
@@ -754,6 +842,7 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
                  (long) diff_tv.tv_sec,
                  (long) diff_tv.tv_usec);
     }
+    usage.log(lnav_data.ld_db.in());
     lnav_data.ld_mode = old_mode;
     if (retcode == SQLITE_DONE) {
         if (lnav_data.ld_log_source.is_line_meta_changed()) {

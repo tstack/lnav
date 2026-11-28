@@ -30,6 +30,7 @@
 #ifndef lnav_base_line_range_hh
 #define lnav_base_line_range_hh
 
+#include <limits>
 #include <string>
 
 /**
@@ -41,22 +42,19 @@ struct line_range {
         codepoint,
     };
 
-    static constexpr line_range empty_at(int start)
+    static constexpr line_range empty_at(int32_t start)
     {
         return line_range{start, start};
     }
 
-    static constexpr line_range full()
-    {
-        return line_range{0, -1};
-    }
+    static constexpr line_range full() { return line_range{0, -1}; }
 
-    int lr_start;
-    int lr_end;
+    int32_t lr_start;
+    int32_t lr_end;
     unit lr_unit;
 
-    explicit constexpr line_range(int start = -1,
-                                  int end = -1,
+    explicit constexpr line_range(int32_t start = -1,
+                                  int32_t end = -1,
                                   unit u = unit::bytes)
         : lr_start(start), lr_end(end), lr_unit(u)
     {
@@ -64,9 +62,10 @@ struct line_range {
 
     bool is_valid() const { return this->lr_start != -1; }
 
-    int length() const
+    int32_t length() const
     {
-        return this->lr_end == -1 ? INT_MAX : this->lr_end - this->lr_start;
+        return this->lr_end == -1 ? std::numeric_limits<int32_t>::max()
+                                  : this->lr_end - this->lr_start;
     }
 
     bool empty() const { return this->length() == 0; }
@@ -77,12 +76,12 @@ struct line_range {
         this->lr_end = -1;
     }
 
-    int end_for_string(const std::string& str) const
+    int32_t end_for_string(const std::string& str) const
     {
         return this->lr_end == -1 ? str.length() : this->lr_end;
     }
 
-    bool contains(int pos) const
+    bool contains(int32_t pos) const
     {
         return this->lr_start <= pos
             && (this->lr_end == -1 || pos < this->lr_end);

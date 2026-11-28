@@ -794,6 +794,43 @@ std::size_t align_of() {
 }
 #endif // CXXBRIDGE1_LAYOUT
 
+#ifndef CXXBRIDGE1_RELOCATABLE
+#define CXXBRIDGE1_RELOCATABLE
+namespace detail {
+template <typename... Ts>
+struct make_void {
+  using type = void;
+};
+
+template <typename... Ts>
+using void_t = typename make_void<Ts...>::type;
+
+template <typename Void, template <typename...> class, typename...>
+struct detect : std::false_type {};
+template <template <typename...> class T, typename... A>
+struct detect<void_t<T<A...>>, T, A...> : std::true_type {};
+
+template <template <typename...> class T, typename... A>
+using is_detected = detect<void, T, A...>;
+
+template <typename T>
+using detect_IsRelocatable = typename T::IsRelocatable;
+
+template <typename T>
+struct get_IsRelocatable
+    : std::is_same<typename T::IsRelocatable, std::true_type> {};
+} // namespace detail
+
+template <typename T>
+struct IsRelocatable
+    : std::conditional<
+          detail::is_detected<detail::detect_IsRelocatable, T>::value,
+          detail::get_IsRelocatable<T>,
+          std::integral_constant<
+              bool, std::is_trivially_move_constructible<T>::value &&
+                        std::is_trivially_destructible<T>::value>>::type {};
+#endif // CXXBRIDGE1_RELOCATABLE
+
 namespace detail {
 template <typename T, typename = void *>
 struct operator_new {
@@ -855,6 +892,7 @@ namespace lnav_rs_ext {
   struct ExecResult;
   enum class StmtLevel : ::std::uint8_t;
   enum class LnavLogLevel : ::std::uint8_t;
+  using char_arena = ::lnav_rs_ext::char_arena;
   struct StartExtResult;
   struct SourceLanguageExtension;
 }
@@ -1184,8 +1222,19 @@ struct SourceLanguageExtension final {
   using IsRelocatable = ::std::true_type;
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$SourceLanguageExtension
+} // namespace lnav_rs_ext
 
+static_assert(
+    ::rust::IsRelocatable<::string_fragment>::value,
+    "type string_fragment should be trivially move constructible and trivially destructible in C++ to be used as a return value of `arena_copy`, `try_find_src_file_frag` in Rust");
+
+namespace lnav_rs_ext {
 extern "C" {
+void lnav_rs_ext$cxxbridge1$205$arena_copy(::lnav_rs_ext::char_arena &arena, ::rust::Str s, ::string_fragment *return$) noexcept {
+  ::string_fragment (*arena_copy$)(::lnav_rs_ext::char_arena &, ::rust::Str) = ::lnav_rs_ext::arena_copy;
+  new (return$) ::string_fragment(arena_copy$(arena, s));
+}
+
 void lnav_rs_ext$cxxbridge1$205$version_info(::rust::String *return$) noexcept {
   ::rust::String (*version_info$)() = ::lnav_rs_ext::version_info;
   new (return$) ::rust::String(version_info$());
@@ -1241,6 +1290,8 @@ void lnav_rs_ext$cxxbridge1$205$discover_srcs() noexcept;
 
 void lnav_rs_ext$cxxbridge1$205$get_status(::lnav_rs_ext::ExtProgress *return$) noexcept;
 
+::std::uint64_t lnav_rs_ext$cxxbridge1$205$statements_version() noexcept;
+
 ::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$205$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
 ::lnav_rs_ext::FindLogResultJson *lnav_rs_ext$cxxbridge1$205$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) noexcept;
@@ -1251,9 +1302,9 @@ void lnav_rs_ext$cxxbridge1$205$get_log_statements_for(::rust::Str file, ::rust:
 
 void lnav_rs_ext$cxxbridge1$205$try_get_log_statements_for(::rust::Str file, bool &busy, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$find_src_file(::rust::Str path, ::rust::String *return$) noexcept;
-
 void lnav_rs_ext$cxxbridge1$205$try_find_src_file(::rust::Str path, bool &busy, ::rust::String *return$) noexcept;
+
+void lnav_rs_ext$cxxbridge1$205$try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy, ::string_fragment *return$) noexcept;
 
 void lnav_rs_ext$cxxbridge1$205$source_languages(::rust::Vec<::rust::String> *return$) noexcept;
 
@@ -1292,6 +1343,13 @@ void discover_srcs() noexcept {
   return ::std::move(return$.value);
 }
 
+// Changes only when a source scan changed the statements or the files under the
+// roots; read it, not `ExtProgress::version`, to know whether to redo what comes
+// from them.  Read it once the scan is no longer working.
+::std::uint64_t statements_version() noexcept {
+  return lnav_rs_ext$cxxbridge1$205$statements_version();
+}
+
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept {
   return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$205$find_log_statement(file, line, level, body));
 }
@@ -1321,16 +1379,19 @@ void discover_srcs() noexcept {
   return ::std::move(return$.value);
 }
 
-::rust::String find_src_file(::rust::Str path) noexcept {
-  ::rust::MaybeUninit<::rust::String> return$;
-  lnav_rs_ext$cxxbridge1$205$find_src_file(path, &return$.value);
-  return ::std::move(return$.value);
-}
-
-// Like find_src_file(), but empty with `busy` set while a source scan runs.
+// Find a file under the source roots, like one named in a stack trace.  The
+// result is empty if the file could not be found, or with `busy` set while a
+// source scan runs.
 ::rust::String try_find_src_file(::rust::Str path, bool &busy) noexcept {
   ::rust::MaybeUninit<::rust::String> return$;
   lnav_rs_ext$cxxbridge1$205$try_find_src_file(path, busy, &return$.value);
+  return ::std::move(return$.value);
+}
+
+// Like try_find_src_file(), but the path is copied into `arena`.
+::string_fragment try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
+  ::rust::MaybeUninit<::string_fragment> return$;
+  lnav_rs_ext$cxxbridge1$205$try_find_src_file_frag(path, arena, busy, &return$.value);
   return ::std::move(return$.value);
 }
 

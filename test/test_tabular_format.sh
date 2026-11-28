@@ -305,3 +305,13 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT t.log_line, t.log_opid FROM tabular_space_log t JOIN all_opids o ON t.log_opid = o.opid ORDER BY t.log_line" \
     -c ':write-csv-to -' \
     ${test_dir}/logfile_tabular_space.0
+
+# ANSI escapes in the cells: a format with a line-format renders the row
+# itself, and the SQL tables ask for the rendering without the escapes.
+# The body's range and the values' origins are for the rendering, so they
+# have to move with the text when the escapes come out, or log_body ends
+# up cut from the wrong bytes.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_body, log_text FROM all_logs ORDER BY log_line" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_win_events_ansi.csv

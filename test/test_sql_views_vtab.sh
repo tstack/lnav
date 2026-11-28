@@ -485,7 +485,10 @@ run_cap_test ${lnav_test} -n \
 # data-lnav-thread), with the values lnav indexes, so a client can show the
 # rest of their messages.  In a JSON log whose line-format leaves out the
 # opid, it is on the detail line.  A synthesized opid, like access_log's
-# hash of its description, is not text in the line, so it is not marked.
+# hash of its description, is not text in the line, so it is not marked.  The
+# level's text is marked too (data-lnav-level, by lnav's name for the level),
+# so a client that shows the level elsewhere can leave it out, and so is the
+# source location's, from the file through the line (data-lnav-src).
 run_cap_test ${lnav_test} -n \
     -c ";SELECT line, content FROM lnav_view_lines('log', 0, NULL, 'html')" \
     -c ":write-raw-to -" \

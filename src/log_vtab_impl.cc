@@ -37,6 +37,7 @@
 
 #include "log_vtab_impl.hh"
 
+#include "all_logs_vtab.hh"
 #include "base/ansi_scrubber.hh"
 #include "base/intern_string.hh"
 #include "base/itertools.hh"
@@ -102,6 +103,12 @@ const std::unordered_set<string_fragment, frag_hasher>
         "log_time_usecs"_frag,
         "log_file_line"_frag,
         "log_file_line_count"_frag,
+        // A format's table has the statement columns (log_stmt_columns).
+        "log_msg_format"_frag,
+        "log_msg_schema"_frag,
+        "log_msg_values"_frag,
+        "log_msg_src"_frag,
+        "log_msg_schema_kind"_frag,
 };
 
 static const char* const LOG_COLUMNS = R"(  (
@@ -548,12 +555,12 @@ struct vtab_cursor {
             return;
         }
         auto& sbr = this->line_values.lvv_sbr;
-        lf->read_full_message(ll,
-                              sbr,
-                              this->log_cursor.lc_direction < 0
-                                  ? line_buffer::scan_direction::backward
-                                  : line_buffer::scan_direction::forward);
-        sbr.erase_ansi();
+        logfile::read_message_options opts;
+        if (this->log_cursor.lc_direction < 0) {
+            opts.rmo_direction = line_buffer::scan_direction::backward;
+        }
+        opts.rmo_erase_ansi = true;
+        lf->read_full_message(ll, sbr, opts);
         this->log_msg_line = this->log_cursor.lc_curr_line;
         this->log_msg_extracted = false;
     }
@@ -1499,20 +1506,6 @@ vt_column(sqlite3_vtab_cursor* cur, sqlite3_context* ctx, int col)
                         // Read once a row: the REGEXP check may have.
                         vc->read_msg(lf, ll);
                         const auto& sbr = vc->line_values.lvv_sbr;
-                        if (sbr.get_metadata().m_has_ansi) {
-                            // extract() put a format's rendering in its
-                            // place (a JSON format's own table), escapes
-                            // and all, so read the text again without them.
-                            shared_buffer_ref line;
-
-                            lf->read_full_message(ll, line);
-                            line.erase_ansi();
-                            sqlite3_result_text(ctx,
-                                                line.get_data(),
-                                                line.length(),
-                                                SQLITE_TRANSIENT);
-                            break;
-                        }
                         sqlite3_result_text(ctx,
                                             sbr.get_data(),
                                             sbr.length(),
@@ -4224,8 +4217,74 @@ log_vtab_impl::get_column_name(int col) const
 
 log_format_vtab_impl::log_format_vtab_impl(
     std::shared_ptr<const log_format> format)
-    : log_vtab_impl(format->get_name()), lfvi_format(format)
+    : log_vtab_impl(format->get_name()), lfvi_format(format),
+      lfvi_stmt_columns(std::make_unique<log_stmt_columns>(0, true))
 {
+}
+
+log_format_vtab_impl::~log_format_vtab_impl() = default;
+
+void
+log_format_vtab_impl::get_columns(std::vector<vtab_column>& cols) const
+{
+    this->get_format_columns(cols);
+    // The statement columns follow the format's, whose count is only known
+    // here; a format's columns don't change once its table is made.
+    this->lfvi_stmt_columns->set_first(cols.size());
+    this->lfvi_stmt_columns->get_columns(cols);
+}
+
+void
+log_format_vtab_impl::extract_format(const log_cursor::extract_context& ec,
+                                     logfile* lf,
+                                     uint64_t line_number,
+                                     string_attrs_t& sa,
+                                     logline_value_vector& values)
+{
+    log_vtab_impl::extract(ec, lf, line_number, sa, values);
+}
+
+void
+log_format_vtab_impl::extract(const log_cursor::extract_context& ec,
+                              logfile* lf,
+                              uint64_t line_number,
+                              string_attrs_t& sa,
+                              logline_value_vector& values)
+{
+    this->extract_format(ec, lf, line_number, sa, values);
+    this->lfvi_stmt_columns->extract(ec, lf, line_number, sa, values, values);
+}
+
+void
+log_format_vtab_impl::filter(log_cursor& lc, logfile_sub_source& lss)
+{
+    log_stmt_columns::scan_started();
+}
+
+void
+log_format_vtab_impl::lines_for_values(int col,
+                                       const std::vector<std::string>& values,
+                                       logfile_sub_source& lss,
+                                       std::vector<vis_line_t>& lines_out,
+                                       std::vector<std::string>& unknown_out)
+{
+    this->lfvi_stmt_columns->lines_for_values(
+        col, values, lss, lines_out, unknown_out);
+}
+
+bool
+log_format_vtab_impl::knows_lines_for(int col) const
+{
+    return this->lfvi_stmt_columns->knows_lines_for(col);
+}
+
+bool
+log_format_vtab_impl::cached_column(int col,
+                                    logfile* lf,
+                                    uint64_t line_number,
+                                    sqlite3_context* ctx)
+{
+    return this->lfvi_stmt_columns->cached_column(col, lf, line_number, ctx);
 }
 
 bool

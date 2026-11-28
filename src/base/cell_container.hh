@@ -32,6 +32,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -116,7 +117,49 @@ struct cell_container {
 
         std::optional<cursor> sync() const;
 
-        std::optional<cursor> next() const;
+        std::optional<cursor> next() const
+        {
+            const auto* cc = this->c_chunk;
+            const auto* data = &cc->cc_data[this->c_offset];
+            const auto tag = data[0];
+            size_t advance;
+            switch (tag & 0x03) {
+                case cell_type::CT_NULL:
+                    advance = 1;
+                    break;
+                case cell_type::CT_INTEGER:
+                    // sub_value carries the payload width (1, 2, 4, or 8).
+                    advance = 1 + (tag >> 2);
+                    break;
+                case cell_type::CT_FLOAT:
+                    // sub_value carries the optional units-string length;
+                    // the 8-byte IEEE 754 payload is always present.
+                    advance = 1 + 8 + (tag >> 2);
+                    break;
+                default: {
+                    const auto sub = tag >> 2;
+                    if (sub < SHORT_TEXT_LENGTH) {
+                        advance = 1 + sub;
+                    } else {
+                        uint32_t len;
+                        memcpy(&len, &data[1], sizeof(len));
+                        advance = 1 + 4 + len;
+                    }
+                    break;
+                }
+            }
+
+            const auto next_offset = this->c_offset + advance;
+            // Staying in a chunk whose data is being read needs no cache
+            // work, and every written tag is nonzero, so the end-of-data
+            // check can't hit.  A pending chunk still goes through the
+            // cache so that the looper's result doesn't take its data
+            // while this cursor is on it.
+            if (next_offset < cc->cc_size && !cc->cc_pending) {
+                return cursor{cc, next_offset};
+            }
+            return this->next_slow(next_offset);
+        }
 
         uint8_t get_type() const;
         uint8_t get_sub_value() const;
@@ -124,6 +167,8 @@ struct cell_container {
         string_fragment get_text() const;
         string_fragment get_float_as_text() const;
         int64_t get_int() const;
+
+        std::optional<cursor> next_slow(size_t next_offset) const;
         double get_float() const;
 
         template<typename A>

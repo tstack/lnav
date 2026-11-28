@@ -1075,7 +1075,7 @@ struct vtab_module : vtab_module_base {
     }
 
     template<typename U>
-    auto addUpdate(U u) -> decltype(&U::delete_row, void())
+    auto addUpdate(const U&) -> decltype(&U::delete_row, void())
     {
         this->vm_module.xUpdate = tvt_update;
     }

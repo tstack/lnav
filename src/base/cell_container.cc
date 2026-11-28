@@ -31,6 +31,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -433,9 +434,23 @@ cell_container::push_int_cell(int64_t i)
 
     auto* cell_data = this->alloc(1 + width);
     cell_data[0] = combine_type_value(cell_type::CT_INTEGER, width);
-    const auto* i_bits = reinterpret_cast<const uint8_t*>(&i);
-    for (uint8_t b = 0; b < width; ++b) {
-        cell_data[1 + b] = i_bits[b];
+    switch (width) {
+        case 1:
+            cell_data[1] = static_cast<uint8_t>(i);
+            break;
+        case 2: {
+            const auto v = static_cast<int16_t>(i);
+            memcpy(&cell_data[1], &v, sizeof(v));
+            break;
+        }
+        case 4: {
+            const auto v = static_cast<int32_t>(i);
+            memcpy(&cell_data[1], &v, sizeof(v));
+            break;
+        }
+        default:
+            memcpy(&cell_data[1], &i, sizeof(i));
+            break;
     }
 }
 
@@ -447,15 +462,7 @@ cell_container::push_float_cell(double f)
     // log_debug("push float %f", f);
     cell_data[0] = combine_type_value(cell_type::CT_FLOAT, 0);
 
-    const auto* f_bits = reinterpret_cast<const uint8_t*>(&f);
-    cell_data[1] = f_bits[0];
-    cell_data[2] = f_bits[1];
-    cell_data[3] = f_bits[2];
-    cell_data[4] = f_bits[3];
-    cell_data[5] = f_bits[4];
-    cell_data[6] = f_bits[5];
-    cell_data[7] = f_bits[6];
-    cell_data[8] = f_bits[7];
+    memcpy(&cell_data[1], &f, sizeof(f));
 }
 
 void
@@ -469,15 +476,7 @@ cell_container::push_float_with_units_cell(double actual,
     // log_debug("push float %f", f);
     cell_data[0] = combine_type_value(cell_type::CT_FLOAT, as_str.length());
 
-    const auto* actual_bits = reinterpret_cast<const uint8_t*>(&actual);
-    cell_data[1] = actual_bits[0];
-    cell_data[2] = actual_bits[1];
-    cell_data[3] = actual_bits[2];
-    cell_data[4] = actual_bits[3];
-    cell_data[5] = actual_bits[4];
-    cell_data[6] = actual_bits[5];
-    cell_data[7] = actual_bits[6];
-    cell_data[8] = actual_bits[7];
+    memcpy(&cell_data[1], &actual, sizeof(actual));
 
     memcpy(&cell_data[9], as_str.data(), as_str.length());
 }
@@ -492,13 +491,10 @@ cell_container::push_text_cell(const string_fragment& sf)
         memcpy(&cell_data[1], sf.udata(), sf.length());
     } else {
         auto* cell_data = this->alloc(1 + 4 + sf.length());
-        auto len = sf.length();
+        const auto len = static_cast<uint32_t>(sf.length());
         cell_data[0]
             = combine_type_value(cell_type::CT_TEXT, SHORT_TEXT_LENGTH);
-        cell_data[1] = len & 0xff;
-        cell_data[2] = (len >> 8) & 0xff;
-        cell_data[3] = (len >> 16) & 0xff;
-        cell_data[4] = (len >> 24) & 0xff;
+        memcpy(&cell_data[1], &len, sizeof(len));
         memcpy(&cell_data[5], sf.udata(), sf.length());
     }
 }
@@ -524,36 +520,10 @@ cell_container::cursor::sync() const
 }
 
 std::optional<cell_container::cursor>
-cell_container::cursor::next() const
+cell_container::cursor::next_slow(size_t next_offset) const
 {
-    size_t advance = 0;
-
-    switch (this->get_type()) {
-        case cell_type::CT_NULL:
-            advance = 1;
-            break;
-        case cell_type::CT_TEXT: {
-            auto len = this->get_text_length();
-            advance = 1 + len;
-            if (len >= SHORT_TEXT_LENGTH) {
-                advance += 4;
-            }
-            break;
-        }
-        case cell_type::CT_INTEGER:
-            // sub_value carries the payload width (1, 2, 4, or 8).
-            advance = 1 + this->get_sub_value();
-            break;
-        case cell_type::CT_FLOAT:
-            // sub_value carries the optional units-string length; the
-            // 8-byte IEEE 754 payload is always present.
-            advance = 1 + 8 + this->get_sub_value();
-            break;
-    }
-
     const auto* cc = this->c_chunk;
-    auto next_offset = this->c_offset + advance;
-    if (this->c_offset + advance >= this->c_chunk->cc_size) {
+    if (next_offset >= cc->cc_size) {
         cc = this->c_chunk->cc_next.get();
         if (cc != nullptr) {
             this->c_chunk->cc_parent->load_chunk_into_cache(cc);
@@ -621,38 +591,36 @@ cell_container::cursor::get_text() const
 int64_t
 cell_container::cursor::get_int() const
 {
-    const auto width = this->get_sub_value();
+    // The narrowing in push_int_cell() makes the payload a native
+    // int8/16/32/64, so loading it as that type sign-extends for free.
     const auto* bytes = &this->udata()[1];
 
-    int64_t retval = 0;
-    auto* retval_bits = reinterpret_cast<uint8_t*>(&retval);
-    for (uint8_t b = 0; b < width; ++b) {
-        retval_bits[b] = bytes[b];
-    }
-    // Sign-extend when the stored value is narrower than int64_t.
-    if (width < 8 && (retval_bits[width - 1] & 0x80)) {
-        for (uint8_t b = width; b < 8; ++b) {
-            retval_bits[b] = 0xff;
+    switch (this->get_sub_value()) {
+        case 1:
+            return static_cast<int8_t>(bytes[0]);
+        case 2: {
+            int16_t v;
+            memcpy(&v, bytes, sizeof(v));
+            return v;
+        }
+        case 4: {
+            int32_t v;
+            memcpy(&v, bytes, sizeof(v));
+            return v;
+        }
+        default: {
+            int64_t v;
+            memcpy(&v, bytes, sizeof(v));
+            return v;
         }
     }
-    return retval;
 }
 
 double
 cell_container::cursor::get_float() const
 {
-    double retval = 0;
-
-    auto* retval_bits = reinterpret_cast<uint8_t*>(&retval);
-    retval_bits[0] = this->udata()[1];
-    retval_bits[1] = this->udata()[2];
-    retval_bits[2] = this->udata()[3];
-    retval_bits[3] = this->udata()[4];
-    retval_bits[4] = this->udata()[5];
-    retval_bits[5] = this->udata()[6];
-    retval_bits[6] = this->udata()[7];
-    retval_bits[7] = this->udata()[8];
-
+    double retval;
+    memcpy(&retval, &this->udata()[1], sizeof(retval));
     return retval;
 }
 
@@ -675,13 +643,8 @@ cell_container::cursor::get_text_length() const
         return sub;
     }
 
-    size_t retval
-        = static_cast<size_t>(this->c_chunk->cc_data[this->c_offset + 1])
-        | (static_cast<size_t>(this->c_chunk->cc_data[this->c_offset + 2]) << 8)
-        | (static_cast<size_t>(this->c_chunk->cc_data[this->c_offset + 3])
-           << 16)
-        | (static_cast<size_t>(this->c_chunk->cc_data[this->c_offset + 4])
-           << 24);
+    uint32_t retval;
+    memcpy(&retval, &this->udata()[1], sizeof(retval));
 
     return retval;
 }

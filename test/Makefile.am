@@ -348,6 +348,7 @@ dist_noinst_DATA = \
 	log2src/java/com/example/net/Meter.java \
 	log2src/java/com/example/net/Server.java \
 	log2src/java/java-example.0 \
+	log2src/java/java-spread.0 \
 	log2src/java-multiline/com/example/Job.java \
 	log2src/python/log_example.py \
 	log2src/python/python-example.0 \
@@ -519,6 +520,7 @@ dist_noinst_DATA = \
 	logfile_w3c.5 \
 	logfile_w3c.6 \
 	logfile_w3c_big.0 \
+	logfile_win_events_ansi.csv \
 	logfile_win_events_csv.0 \
 	logfile_win_events_extras.csv \
 	logfile_win_events_extras_quotes.csv \

@@ -32,8 +32,10 @@
 #ifndef lnav_ansi_scrubber_hh
 #define lnav_ansi_scrubber_hh
 
+#include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "attr_line.hh"
 
@@ -65,6 +67,57 @@
  */
 void scrub_ansi_string(std::string& str, string_attrs_t* sa);
 
-size_t erase_ansi_escapes(string_fragment input);
+/**
+ * An escape sequence that erase_ansi_escapes() took out: the input bytes
+ * [ae_in_start, ae_in_end) became the ae_out_len bytes at ae_out_start in
+ * the output (a space for a NUL, the text of an overstrike, else nothing).
+ */
+struct ansi_erasure {
+    int32_t ae_in_start;
+    int32_t ae_in_end;
+    int32_t ae_out_start;
+    int32_t ae_out_len;
+};
+
+/**
+ * The sequences one erase_ansi_escapes() call took out, in order, for
+ * moving offsets into the input to the output.
+ */
+class ansi_erasures {
+public:
+    void clear() { this->ae_edits.clear(); }
+
+    bool empty() const { return this->ae_edits.empty(); }
+
+    void push_back(const ansi_erasure& edit)
+    {
+        this->ae_edits.push_back(edit);
+    }
+
+    /**
+     * The output offset of input offset [in_off].  An offset inside a
+     * sequence goes to the same point in its replacement, or to its end
+     * when the replacement is shorter.
+     */
+    int32_t map(int32_t in_off) const;
+
+    /** Moves the range, leaving an lr_end of -1 (to the end) as it is. */
+    void map(line_range& lr) const;
+
+    /** Moves the ranges of the attrs. */
+    void map(string_attrs_t& sa) const;
+
+private:
+    std::vector<ansi_erasure> ae_edits;
+};
+
+/**
+ * Removes the escape sequences from [input] in place and returns its new
+ * length.  NULs become spaces and overstrikes become their text.  The
+ * input must be valid UTF-8.  If [erasures] is given, the sequences are
+ * added to it.
+ */
+size_t erase_ansi_escapes(string_fragment input,
+                          ansi_erasures* erasures = nullptr);
 
 #endif

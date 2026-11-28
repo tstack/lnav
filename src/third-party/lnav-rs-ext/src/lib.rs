@@ -1,6 +1,7 @@
 #![cfg(not(target_family = "wasm"))]
 extern crate alloc;
 
+mod arena;
 mod ext_access;
 
 use crate::ext_access::{set_login_otp, start_server, stop_server};
@@ -9,6 +10,7 @@ use crate::ffi::{
     FindLogResult, FindLogResultJson, LnavLogLevel, SourceDetails, StartExtResult, Status,
     StmtLevel, VarPair,
 };
+use crate::arena::{ArenaWriter, StringFragment};
 use cxx::UniquePtr;
 use log::{info, Level, Log, Metadata, Record};
 use log2src::{
@@ -23,8 +25,10 @@ use std::convert::Into;
 use std::error::Error;
 use std::panic;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, RwLockReadGuard, TryLockError};
 use std::time::Duration;
@@ -34,6 +38,11 @@ use uuid::Uuid;
 // messages can be matched from several threads at once; the source scan writes.
 static LOG_MATCHER: LazyLock<RwLock<LogMatcher>> = LazyLock::new(|| LogMatcher::new().into());
 static TRACKER: LazyLock<Mutex<ProgressTracker>> = LazyLock::new(|| ProgressTracker::new().into());
+/// The matcher's `generation()` as of the last finished source scan, so it can be read
+/// without waiting for the matcher while a scan holds it.  Unlike `ExtProgress::version`, which
+/// changes with every progress update, a scan that found nothing new (like one for a root that
+/// was already added) leaves it alone, so what lnav derives from the statements isn't redone.
+static STATEMENTS_VERSION: AtomicU64 = AtomicU64::new(0);
 static EXT_PROGRESS: LazyLock<Mutex<ExtProgress>> = LazyLock::new(|| {
     ExtProgress {
         id: ":add-source-path".to_string(),
@@ -53,12 +62,13 @@ static REFRESH_WORKER: LazyLock<Sender<()>> = LazyLock::new(|| {
                     ext_prog.set_status(Status::working);
                 }
                 let mut matcher = LOG_MATCHER.write().unwrap();
-                let mut errs: Vec<LogError> = vec![];
-                if let Ok(cache) = &cache_open_res {
-                    errs.extend(matcher.load_from_cache(cache, &tracker));
+                let mut summary = matcher.refresh(cache_open_res.as_ref().ok(), &tracker);
+                let mut errs: Vec<LogError> = std::mem::take(&mut summary.cache_errors);
+                errs.append(&mut summary.extract.errors);
+                let generation = matcher.generation();
+                if STATEMENTS_VERSION.swap(generation, Relaxed) == generation {
+                    info!("source scan found no changes");
                 }
-                errs.extend(matcher.discover_sources(&tracker));
-                let summary = matcher.extract_log_statements(&tracker);
                 if summary.changes() > 0 {
                     if let Ok(cache) = &cache_open_res {
                         if let Err(err) = matcher.cache_to(cache, &tracker) {
@@ -361,6 +371,15 @@ mod ffi {
     unsafe extern "C++" {
         include!("lnav_ffi.hh");
 
+        #[namespace = ""]
+        type string_fragment = crate::arena::StringFragment;
+
+        /// An `ArenaAlloc::Alloc<char>`.
+        type char_arena;
+
+        /// A NUL-terminated copy of `s` in `arena`.
+        fn arena_copy(arena: Pin<&mut char_arena>, s: &str) -> string_fragment;
+
         fn version_info() -> String;
 
         fn steady_clock_now() -> u64;
@@ -407,6 +426,11 @@ mod ffi {
 
         fn get_status() -> ExtProgress;
 
+        /// Changes only when a source scan changed the statements or the files under the
+        /// roots; read it, not `ExtProgress::version`, to know whether to redo what comes
+        /// from them.  Read it once the scan is no longer working.
+        fn statements_version() -> u64;
+
         fn find_log_statement(
             file: &str,
             line: usize,
@@ -439,10 +463,17 @@ mod ffi {
         /// scan runs.
         fn try_get_log_statements_for(file: &str, busy: &mut bool) -> Vec<FindLogResult>;
 
-        fn find_src_file(path: &str) -> String;
-
-        /// Like find_src_file(), but empty with `busy` set while a source scan runs.
+        /// Find a file under the source roots, like one named in a stack trace.  The
+        /// result is empty if the file could not be found, or with `busy` set while a
+        /// source scan runs.
         fn try_find_src_file(path: &str, busy: &mut bool) -> String;
+
+        /// Like try_find_src_file(), but the path is copied into `arena`.
+        fn try_find_src_file_frag(
+            path: &str,
+            arena: Pin<&mut char_arena>,
+            busy: &mut bool,
+        ) -> string_fragment;
 
         fn source_languages() -> Vec<String>;
 
@@ -643,6 +674,10 @@ fn discover_srcs() {
         ext_prog.set_status(Status::working);
     }
     let _ = REFRESH_WORKER.send(());
+}
+
+fn statements_version() -> u64 {
+    STATEMENTS_VERSION.load(Relaxed)
 }
 
 fn get_status() -> ExtProgress {
@@ -930,27 +965,38 @@ fn log_match_stats() {
     }
 }
 
-/// Find a file under the source roots, like one named in a stack trace.  The result is
-/// empty if the file could not be found.
-fn find_src_file(path_str: &str) -> String {
-    let matcher = LOG_MATCHER.read().unwrap();
-    src_file_for(&matcher, path_str)
-}
-
 fn try_find_src_file(path_str: &str, busy: &mut bool) -> String {
     let Some(matcher) = try_read_matcher() else {
         *busy = true;
         return String::new();
     };
     *busy = false;
-    src_file_for(&matcher, path_str)
+    with_src_file(&matcher, path_str, str::to_owned).unwrap_or_default()
 }
 
-fn src_file_for(matcher: &LogMatcher, path_str: &str) -> String {
-    matcher
-        .find_file(Path::new(path_str))
-        .map(|path| path.to_string_lossy().to_string())
+fn try_find_src_file_frag(
+    path_str: &str,
+    arena: Pin<&mut ffi::char_arena>,
+    busy: &mut bool,
+) -> StringFragment {
+    let Some(matcher) = try_read_matcher() else {
+        *busy = true;
+        return StringFragment::empty();
+    };
+    *busy = false;
+    with_src_file(&matcher, path_str, |path| ArenaWriter::new(arena).copy(path))
         .unwrap_or_default()
+}
+
+/// Calls `f` with the path of `path_str`'s file under the source roots, if there is one.  The
+/// path is borrowed from the matcher, so only `f` copies it.
+fn with_src_file<R>(
+    matcher: &LogMatcher,
+    path_str: &str,
+    f: impl FnOnce(&str) -> R,
+) -> Option<R> {
+    let path = matcher.find_file(Path::new(path_str))?.path;
+    Some(f(&path.to_string_lossy()))
 }
 
 fn init_ext() {

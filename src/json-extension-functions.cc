@@ -31,10 +31,16 @@
 
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <map>
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "ArenaAlloc/arenaalloc.h"
 #include "config.h"
+#include "hyperloglog.hpp"
 #include "mapbox/variant.hpp"
 #include "robin_hood/robin_hood.h"
 #include "scn/scan.h"
@@ -830,6 +836,435 @@ struct json_object_num_context {
     }
 };
 
+/**
+ * The state of json_value_stats(): how many values, their counts by the keys
+ * given after the limit (nested, a level per key), and the values themselves.
+ * Without a limit every value is counted exactly.  With one, at most
+ * VALUE_STATS_SLOTS_PER_LIMIT * limit are kept, by Filtered Space-Saving
+ * (Homem and Carvalho, 2010).  Until the slots are full, every value gets one,
+ * so the counts are exact while there are no more distinct values than slots.
+ * After that, a value without a slot is first counted in a hashed filter, and
+ * only takes the slot with the smallest count once its filter count would be
+ * above that count; it starts from its filter count, as its error.  Plain
+ * Space-Saving, where a value always took the smallest slot, churned on
+ * identifiers: 10,000 unique IDs and 100 slots left every slot at a count of
+ * 100, error 99, and a value logged less often than once per 100 messages
+ * never kept a slot (2026-11-27).  The filter keeps values seen once out.
+ *
+ * A value's true count is between count - error and count, and a value
+ * without a slot was seen at most the smallest slot's count times (its filter
+ * count is never above it).  So only values whose count - error is above that
+ * smallest count are returned: the rest can't be told from the ones not kept.
+ */
+struct json_value_stats_context {
+    static constexpr size_t VALUE_STATS_SLOTS_PER_LIMIT = 10;
+
+    /**
+     * Counts by the keys, a level per key: a leaf, at the last key, holds a
+     * count; any other node, the root included, holds only its children.
+     * Every row has the same number of keys, so a node is always one or the
+     * other.  A node starts as a leaf with a count of 0 and becomes an inner
+     * one when a key below it is first added.
+     */
+    struct key_node {
+        /**
+         * Ordered for the output.  Found by a std::string, the row's key
+         * copied into a reused buffer: a transparent lookup by the row's
+         * string_view (std::less<> or a comparator of our own) took 15%
+         * longer over a million rows with libc++ (2026-11-27).
+         */
+        using children = std::map<std::string, key_node>;
+
+        mapbox::util::variant<int64_t, children> kn_value{int64_t{0}};
+
+        void add(const std::vector<std::string>& keys)
+        {
+            auto* node = this;
+            for (const auto& key : keys) {
+                if (!node->kn_value.is<children>()) {
+                    node->kn_value = children{};
+                }
+                auto& kids = node->kn_value.get<children>();
+                auto iter = kids.find(key);
+                if (iter == kids.end()) {
+                    iter = kids.emplace(key, key_node{}).first;
+                }
+                node = &iter->second;
+            }
+            node->kn_value.get<int64_t>() += 1;
+        }
+
+        void gen(yajl_gen gen) const
+        {
+            this->kn_value.match(
+                [&gen](int64_t count) { yajl_gen_integer(gen, count); },
+                [&gen](const children& kids) {
+                    yajlpp_map root(gen);
+                    for (const auto& [key, child] : kids) {
+                        root.gen(key);
+                        child.gen(gen);
+                    }
+                });
+        }
+    };
+
+    struct slot {
+        std::string s_text;
+        /** The SQLite type of the value when it was first seen. */
+        int s_type{SQLITE_TEXT};
+        int64_t s_count{0};
+        int64_t s_error{0};
+        /** Counts by the keys since the value took the slot. */
+        key_node s_keys;
+        /** Where the slot is in by_count, once it's kept. */
+        size_t s_order{0};
+    };
+
+    bool initialized{true};
+    std::optional<size_t> limit;
+    size_t key_count{0};
+    int64_t total{0};
+    bool evicted{false};
+    key_node keys;
+    /** A deque, so a slot's text stays put: by_text's keys point into it. */
+    std::deque<slot> slots;
+    /**
+     * The slots by their text, a view of the slot's own: a row's value is
+     * looked up by its bytes, and copied only when it's stored.
+     */
+    std::unordered_map<std::string_view, size_t> by_text;
+    /**
+     * The slots' counts and indexes, sorted by count, so the smallest is
+     * first, and the distinct-count estimate: both only from the first
+     * eviction.  Until then every distinct value has a slot, so neither is
+     * needed: a source with few values pays for neither.  A count only ever
+     * goes up by one (see raise_count()), so a slot keeps its place by
+     * swapping with the last slot of its count, without a tree's rebalancing.
+     */
+    std::vector<std::pair<int64_t, size_t>> by_count;
+    std::optional<hll::HyperLogLog> distinct;
+    /**
+     * Filtered Space-Saving's counts of the values without a slot, by hash:
+     * VALUE_STATS_FILTER_PER_SLOT per slot, from the first eviction.  The
+     * smallest slot's count, the bar for being returned, ends near total /
+     * (slots * this): over 1.2M unique IDs with values at 1% down to 0.1%, 8
+     * left it at 1,376 and missed the 0.1% one, 32 at 379 and 128 at 109 found
+     * them all, within 2 (2026-11-27, -O2).  32 is 12.8 KB a result.  Fewer
+     * evictions made it faster too: 0.10 s for 1M IDs, from 0.23 s.
+     */
+    static constexpr size_t VALUE_STATS_FILTER_PER_SLOT = 32;
+    /**
+     * 32 bits: an entry is never above the smallest slot's count, so it only
+     * saturates past 4 billion rows, and half the size of an int64_t.
+     */
+    std::vector<uint32_t> filter;
+    /** The row's keys, copied into buffers reused from row to row. */
+    std::vector<std::string> key_scratch;
+
+    size_t filter_index(std::string_view text) const
+    {
+        return std::hash<std::string_view>{}(text) % this->filter.size();
+    }
+
+    /** The smallest slot's count, after an eviction: a bound for the rest. */
+    int64_t min_count() const { return this->by_count.front().first; }
+
+    /**
+     * The last place in by_count, from [start] on, with the count at [start]:
+     * galloping, since a run is usually short, but the smallest count's can
+     * be most of the slots.
+     */
+    size_t run_end(size_t start) const
+    {
+        const auto count = this->by_count[start].first;
+        const auto size = this->by_count.size();
+        size_t lo = start;
+        size_t step = 1;
+        while (lo + step < size && this->by_count[lo + step].first == count) {
+            lo += step;
+            step *= 2;
+        }
+        // by_count[lo] has the count, by_count[hi] (if there is one) doesn't.
+        const auto hi = std::min(lo + step, size);
+        const auto after = std::upper_bound(
+            this->by_count.begin() + lo + 1,
+            this->by_count.begin() + hi,
+            count,
+            [](int64_t lhs, const auto& rhs) { return lhs < rhs.first; });
+        return std::distance(this->by_count.begin(), after) - 1;
+    }
+
+    /**
+     * Gives slot [index] the count [count], no less than its own, keeping
+     * by_count sorted: the slot moves past each run of smaller counts by
+     * trading places with the run's last slot.  The counts only go up by
+     * one, a hit or an evicted value's successor (the filter's entries are
+     * never above the smallest count), so that's one run, usually one swap.
+     */
+    void raise_count(size_t index, int64_t count)
+    {
+        auto pos = this->slots[index].s_order;
+        while (pos + 1 < this->by_count.size()
+               && this->by_count[pos + 1].first < count)
+        {
+            const auto last = this->run_end(pos + 1);
+            std::swap(this->by_count[pos], this->by_count[last]);
+            this->slots[this->by_count[pos].second].s_order = pos;
+            this->slots[this->by_count[last].second].s_order = last;
+            pos = last;
+        }
+        this->by_count[pos].first = count;
+    }
+
+    size_t capacity() const
+    {
+        return this->limit.value() * VALUE_STATS_SLOTS_PER_LIMIT;
+    }
+
+    /**
+     * Counts a row's value [frag], of SQLite type [type], under [keys].  The
+     * value is the row's bytes, valid only during the step: it's looked up as
+     * is, and copied only when it's stored.
+     */
+    void add(string_fragment frag, int type, const std::vector<std::string>& keys)
+    {
+        const auto text = frag.to_string_view();
+        this->total += 1;
+        if (this->key_count > 0) {
+            this->keys.add(keys);
+        }
+        if (this->evicted) {
+            this->distinct->add(text.data(), text.size());
+        }
+
+        auto iter = this->by_text.find(text);
+        size_t index;
+        if (iter != this->by_text.end()) {
+            index = iter->second;
+        } else if (!this->limit || this->slots.size() < this->capacity()) {
+            index = this->slots.size();
+            this->slots.emplace_back();
+            this->slots[index].s_text = std::string(text);
+            this->slots[index].s_type = type;
+            this->by_text.emplace(this->slots[index].s_text, index);
+        } else {
+            if (!this->evicted) {
+                // The first eviction: until now every distinct value had a
+                // slot, so the slots are where the order and the estimate
+                // start from.
+                this->evicted = true;
+                this->distinct.emplace(12);
+                this->by_count.reserve(this->slots.size());
+                for (size_t lpc = 0; lpc < this->slots.size(); lpc++) {
+                    const auto& sl = this->slots[lpc];
+                    this->by_count.emplace_back(sl.s_count, lpc);
+                    this->distinct->add(sl.s_text.data(), sl.s_text.size());
+                }
+                std::sort(this->by_count.begin(), this->by_count.end());
+                for (size_t lpc = 0; lpc < this->by_count.size(); lpc++) {
+                    this->slots[this->by_count[lpc].second].s_order = lpc;
+                }
+                this->distinct->add(text.data(), text.size());
+                this->filter.assign(
+                    this->capacity() * VALUE_STATS_FILTER_PER_SLOT, 0);
+            }
+            auto& filtered = this->filter[this->filter_index(text)];
+            if ((int64_t) filtered + 1 <= this->min_count()) {
+                // Not seen often enough to be told from the smallest slot's
+                // value: only counted in the filter.
+                if (filtered < UINT32_MAX) {
+                    filtered += 1;
+                }
+                return;
+            }
+            // The value with the smallest count gives up its slot, its count
+            // kept in its own filter entry, and the new one starts from its
+            // filter count, as its error.  Of the slots with the smallest
+            // count, it's the one first in by_count.
+            index = this->by_count.front().second;
+            auto& sl = this->slots[index];
+            auto& evicted_filter = this->filter[this->filter_index(sl.s_text)];
+            evicted_filter = (uint32_t) std::min<int64_t>(
+                std::max<int64_t>(evicted_filter, sl.s_count), UINT32_MAX);
+            this->by_text.erase(sl.s_text);
+            sl.s_error = filtered;
+            sl.s_count = filtered;
+            sl.s_text.assign(text.data(), text.size());
+            sl.s_type = type;
+            sl.s_keys = key_node{};
+            this->by_text.emplace(sl.s_text, index);
+        }
+
+        auto& sl = this->slots[index];
+        sl.s_count += 1;
+        if (this->key_count > 0) {
+            sl.s_keys.add(keys);
+        }
+        if (this->evicted) {
+            this->raise_count(index, sl.s_count);
+        }
+    }
+
+    json_string to_json() const
+    {
+        std::vector<const slot*> top;
+        top.reserve(this->slots.size());
+        for (const auto& sl : this->slots) {
+            // After an eviction, only the values known to be more frequent
+            // than any without a slot.
+            if (!this->evicted || sl.s_count - sl.s_error > this->min_count()) {
+                top.emplace_back(&sl);
+            }
+        }
+        // By the count each is known to have, then the most it could have.
+        std::sort(top.begin(), top.end(), [](const slot* lhs, const slot* rhs) {
+            const auto lhs_known = lhs->s_count - lhs->s_error;
+            const auto rhs_known = rhs->s_count - rhs->s_error;
+            if (lhs_known != rhs_known) {
+                return lhs_known > rhs_known;
+            }
+            if (lhs->s_count != rhs->s_count) {
+                return lhs->s_count > rhs->s_count;
+            }
+            return lhs->s_text < rhs->s_text;
+        });
+        if (this->limit && top.size() > this->limit.value()) {
+            top.resize(this->limit.value());
+        }
+
+        yajlpp_gen gen;
+        yajl_gen_config(gen, yajl_gen_beautify, false);
+        {
+            yajlpp_map root(gen);
+
+            root.gen("total");
+            root.gen(this->total);
+            root.gen("exact");
+            root.gen(!this->evicted);
+            root.gen("distinct");
+            if (this->evicted) {
+                root.gen((int64_t) std::llround(this->distinct->estimate()));
+                // A value not in top was seen at most this many times.
+                root.gen("min_count");
+                root.gen(this->min_count());
+            } else {
+                root.gen((int64_t) this->slots.size());
+            }
+            if (this->key_count > 0) {
+                root.gen("keys");
+                this->keys.gen(gen);
+            }
+            root.gen("top");
+            {
+                yajlpp_array arr(gen);
+                for (const auto* sl : top) {
+                    yajlpp_map item(gen);
+
+                    item.gen("value");
+                    switch (sl->s_type) {
+                        case SQLITE_INTEGER: {
+                            auto scan_res = scn::scan_value<int64_t>(sl->s_text);
+                            if (scan_res) {
+                                item.gen(scan_res->value());
+                            } else {
+                                item.gen(sl->s_text);
+                            }
+                            break;
+                        }
+                        case SQLITE_FLOAT: {
+                            auto scan_res = scn::scan_value<double>(sl->s_text);
+                            if (scan_res) {
+                                item.gen(scan_res->value());
+                            } else {
+                                item.gen(sl->s_text);
+                            }
+                            break;
+                        }
+                        default:
+                            item.gen(sl->s_text);
+                            break;
+                    }
+                    item.gen("count");
+                    item.gen(sl->s_count);
+                    item.gen("error");
+                    item.gen(sl->s_error);
+                    if (this->key_count > 0) {
+                        item.gen("keys");
+                        sl->s_keys.gen(gen);
+                    }
+                }
+            }
+        }
+
+        return json_string(gen);
+    }
+};
+
+static void
+sql_json_value_stats_step(sqlite3_context* ctx, int argc, sqlite3_value** argv)
+{
+    auto& vctx = *(json_value_stats_context*) sqlite3_aggregate_context(
+        ctx, sizeof(json_value_stats_context));
+    if (!vctx.initialized) {
+        new (&vctx) json_value_stats_context();
+        if (argc >= 2 && sqlite3_value_type(argv[1]) != SQLITE_NULL) {
+            if (sqlite3_value_numeric_type(argv[1]) != SQLITE_INTEGER
+                || sqlite3_value_int64(argv[1]) < 1)
+            {
+                sqlite3_result_error(
+                    ctx,
+                    "json_value_stats: the limit must be a positive integer "
+                    "or NULL for none",
+                    -1);
+                return;
+            }
+            vctx.limit = (size_t) sqlite3_value_int64(argv[1]);
+        }
+        vctx.key_count = argc > 2 ? argc - 2 : 0;
+    }
+    if (argc < 1 || sqlite3_value_type(argv[0]) == SQLITE_NULL) {
+        return;
+    }
+
+    auto& keys = vctx.key_scratch;
+    keys.resize(vctx.key_count);
+    for (size_t lpc = 0; lpc < vctx.key_count; lpc++) {
+        const auto* key = (const char*) sqlite3_value_text(argv[2 + lpc]);
+        // A NULL key is counted under "", as JSON's keys are strings.
+        if (key != nullptr) {
+            keys[lpc].assign(key, sqlite3_value_bytes(argv[2 + lpc]));
+        } else {
+            keys[lpc].clear();
+        }
+    }
+    const auto type = sqlite3_value_type(argv[0]);
+    const auto* text = (const char*) sqlite3_value_text(argv[0]);
+    vctx.add(string_fragment::from_bytes(text, sqlite3_value_bytes(argv[0])),
+             type,
+             keys);
+}
+
+static void
+sql_json_value_stats_final(sqlite3_context* ctx)
+{
+    auto& vctx = *(json_value_stats_context*) sqlite3_aggregate_context(
+        ctx, sizeof(json_value_stats_context));
+    if (!vctx.initialized) {
+        // No rows: nothing counted, as json_object_count_of() gives "{}".
+        static const char EMPTY[]
+            = R"({"total":0,"exact":true,"distinct":0,"top":[]})";
+        sqlite3_result_text(ctx, EMPTY, -1, SQLITE_STATIC);
+#ifdef SQLITE_RESULT_SUBTYPE
+        sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+#endif
+        return;
+    }
+
+    to_sqlite(ctx, vctx.to_json());
+
+    vctx.~json_value_stats_context();
+}
+
 void
 sql_json_object_count_of_step(sqlite3_context* ctx,
                               int argc,
@@ -1097,6 +1532,56 @@ json_extension_functions(struct FuncDef** basic_funcs,
                     "To count the number of message for each level",
                     "SELECT json_object_count_of(log_level) FROM "
                     "lnav_example_log",
+                }),
+        },
+        {
+            "json_value_stats",
+            -1,
+            SQLITE_UTF8 | SQLITE_DETERMINISTIC
+
+#ifdef SQLITE_RESULT_SUBTYPE
+                | SQLITE_RESULT_SUBTYPE
+#endif
+            ,
+            0,
+            sql_json_value_stats_step,
+            sql_json_value_stats_final,
+            help_text("json_value_stats")
+                .sql_function()
+                .with_prql_path({"json", "value_stats"})
+                .with_summary(
+                    "Count the values seen, and the most common ones, as a "
+                    "JSON object, optionally by keys")
+                .with_parameter({"value", "The value to count"})
+                .with_parameter(
+                    help_text("limit",
+                              "How many of the most common values to return.  "
+                              "At most ten times this many are kept while "
+                              "counting, so the counts are exact unless there "
+                              "are more distinct values than that.  Then exact "
+                              "is false, distinct is an estimate, each value's "
+                              "count is at most its error too high, and only "
+                              "values seen more often than min_count, the most "
+                              "a value not returned was seen, are returned.  "
+                              "NULL or none for every value, counted exactly.")
+                        .optional())
+                .with_parameter(
+                    help_text("key",
+                              "Keys to count the values by, such as a time "
+                              "bucket: a level of nested objects each in the "
+                              "result's keys, for all the values and for each "
+                              "returned one")
+                        .zero_or_more())
+                .with_tags({"json"})
+                .with_example({
+                    "To count the levels of the messages, exactly",
+                    "SELECT json_value_stats(log_level) FROM lnav_example_log",
+                })
+                .with_example({
+                    "To get the three most common levels and their counts by "
+                    "hour",
+                    "SELECT json_value_stats(log_level, 3, "
+                    "strftime('%H', log_time)) FROM lnav_example_log",
                 }),
         },
         {

@@ -30,8 +30,12 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <deque>
+#include <iterator>
+#include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -43,16 +47,21 @@
 
 #include "all_logs_vtab.hh"
 #include "ArenaAlloc/arenaalloc.h"
+#include "base/auto_mem.hh"
 #include "base/guard_util.hh"
 #include "base/injector.bind.hh"
+#include "base/line_range.hh"
 #include "base/lnav_log.hh"
+#include "base/math_util.hh"
 #include "base/parallel_for.hh"
 #include "base/progress.hh"
 #include "base/string_attr_type.hh"
+#include "base/widening_histogram.hh"
 #include "config.h"
 #include "data_parser.hh"
 #include "fmt/format.h"
 #include "hasher.hh"
+#include "base/error_type.hh"
 #include "lnav.hh"
 #include "log_data_table.hh"
 #include "log_format.hh"
@@ -69,6 +78,8 @@
 #    include "lnav_rs_ext.cxx.hh"
 #endif
 
+using namespace std::chrono_literals;
+
 namespace {
 
 /**
@@ -82,8 +93,8 @@ constexpr uint32_t FIRST_STATEMENT = 2;
 /** At most this many time buckets per statement in the summary. */
 constexpr int64_t MAX_BUCKETS = 32;
 
-/** Bucket keys are log_time_msecs shifted right by this, about 4 seconds. */
-constexpr int BASE_SHIFT = 12;
+/** Bucket keys are log_time_usecs shifted right by this, about 4 seconds. */
+constexpr int BASE_SHIFT = 22;
 
 /** How many of a statement's messages var_schema is derived from. */
 constexpr uint32_t VAR_SAMPLES = 32;
@@ -363,7 +374,7 @@ struct stmt_map {
     // holds them (schema_lines() steps the map in xFilter).
     std::deque<statement> sm_statements = std::deque<statement>(2);
 #ifdef HAVE_RUST_DEPS
-    /** The source scan version the statements are from. */
+    /** The lnav_rs_ext::statements_version() the statements are from. */
     std::optional<size_t> sm_scan_version;
 #endif
 
@@ -383,6 +394,12 @@ struct stmt_map {
     size_t sm_remaps{0};
     /** How many slices step() has run, to rotate which file goes first. */
     size_t sm_slices{0};
+    /**
+     * Set when caching the compressed files before a slice was interrupted,
+     * so the next slices map them without caching them first.  Cleared by
+     * start_map().  Only used by step(), on the main thread.
+     */
+    bool sm_caching_interrupted{false};
 
     /** The workers' counters for the initial pass, see map_counters. */
     std::mutex sm_counters_mutex;
@@ -472,10 +489,13 @@ struct stmt_map {
      * The file under the source roots that each frame path is, for
      * log_stack_frames.src_path, empty when there's none.  Looked up once per
      * path, since log2src walks the source tree for each, and again after a
-     * source scan, which can add or remove files.
+     * source scan, which can add or remove files.  The files' paths are in
+     * sm_frame_src_arena.
      */
-    std::unordered_map<string_key, std::string, frag_hasher, frag_equal>
+    std::unordered_map<string_key, string_fragment, frag_hasher, frag_equal>
         sm_frame_src;
+    /** Holds sm_frame_src's paths; reset when it's cleared. */
+    ArenaAlloc::Alloc<char> sm_frame_src_arena{4 * 1024};
     std::optional<size_t> sm_frame_src_version;
     /**
      * Changes when sm_frame_src is cleared, so log_stack_frames knows its
@@ -549,7 +569,7 @@ struct stmt_map {
         location_key key;
         if (src) {
             key.lk_in_src = true;
-            key.lk_path = src.value();
+            key.lk_path = src->to_string();
         } else {
             key.lk_path = frame.f_path.to_frag().to_string();
         }
@@ -562,7 +582,7 @@ struct stmt_map {
         auto retval
             = location_id(static_cast<uint32_t>(this->sm_locations.size()));
         this->sm_locations.emplace_back(frame_location{
-            std::move(src),
+            src ? std::make_optional(src->to_string()) : std::nullopt,
             frame.f_path,
             frame.f_line,
         });
@@ -606,10 +626,12 @@ struct stmt_map {
 #ifdef HAVE_RUST_DEPS
         auto ext = lnav_rs_ext::get_status();
         if (ext.status != lnav_rs_ext::Status::working
-            && this->sm_frame_src_version != ext.version)
+            && this->sm_frame_src_version
+                != lnav_rs_ext::statements_version())
         {
             this->sm_frame_src.clear();
-            this->sm_frame_src_version = ext.version;
+            this->sm_frame_src_arena.reset();
+            this->sm_frame_src_version = lnav_rs_ext::statements_version();
             this->sm_frame_src_generation += 1;
         }
 #endif
@@ -620,7 +642,8 @@ struct stmt_map {
      * Without an answer cached, the lookup doesn't wait while a source scan
      * holds the tree's lock; [pending] is set instead.
      */
-    std::optional<std::string> frame_src(const string_key& path, bool& pending)
+    std::optional<string_fragment> frame_src(const string_key& path,
+                                             bool& pending)
     {
 #ifdef HAVE_RUST_DEPS
         auto iter = this->sm_frame_src.find(path);
@@ -629,14 +652,15 @@ struct stmt_map {
             // may be found once it's done.
             auto path_sf = path.to_frag();
             auto busy = false;
-            auto found = static_cast<std::string>(
-                lnav_rs_ext::try_find_src_file(
-                    rust::Str(path_sf.data(), path_sf.length()), busy));
+            auto found = lnav_rs_ext::try_find_src_file_frag(
+                lnav_rs_ext::to_rust_str(path_sf),
+                this->sm_frame_src_arena,
+                busy);
             if (busy) {
                 pending = true;
                 return std::nullopt;
             }
-            iter = this->sm_frame_src.emplace(path, std::move(found)).first;
+            iter = this->sm_frame_src.emplace(path, found).first;
         }
         if (iter->second.empty()) {
             return std::nullopt;
@@ -660,7 +684,11 @@ struct stmt_map {
      * log_vtab_impl.cc: rows from the first changed one on are read again.
      */
     struct statement_rows {
-        std::vector<std::vector<vis_line_t>> sr_rows;
+        using row_list = std::vector<vis_line_t>;
+
+        // A cursor can hold the current list while the map updates.  Copy
+        // only the lists that an update changes while a cursor holds them.
+        std::vector<std::shared_ptr<row_list>> sr_rows;
         bool sr_valid{false};
         uint64_t sr_index_change_seq{0};
         uint32_t sr_index_generation{0};
@@ -977,6 +1005,10 @@ struct stmt_map {
             return NO_STATEMENT;
         }
 
+        if (!ll->is_valid_utf()) {
+            mc.mc_invalid_utf += 1;
+        }
+
         auto* format = lf->get_format_ptr();
         if (format == nullptr) {
             mc.mc_no_format += 1;
@@ -998,8 +1030,8 @@ struct stmt_map {
         sa.clear();
         {
             scoped_ns timer(mc.mc_read_ns);
-            lf->read_full_message(ll, sbr);
-            sbr.erase_ansi();
+            lf->read_full_message(
+                ll, sbr, logfile::read_message_options::erasing_ansi());
         }
         mc.mc_read_bytes += sbr.length();
         mc.mc_max_message_bytes
@@ -1141,9 +1173,11 @@ struct stmt_map {
             (unsigned long long) pc.pc_files_deferred);
         log_info(
             "stmt map pass:   lines: %llu looked at, %llu continued, %llu "
+            "invalid UTF, %llu "
             "without a format, %llu for frames only, %llu without a body",
             (unsigned long long) mc.mc_lines,
             (unsigned long long) mc.mc_continued,
+            (unsigned long long) mc.mc_invalid_utf,
             (unsigned long long) mc.mc_no_format,
             (unsigned long long) mc.mc_frames_only,
             (unsigned long long) mc.mc_no_body);
@@ -1259,6 +1293,7 @@ start_map()
         sm.sm_pass_logged = false;
         log_info("starting the statement map");
     }
+    sm.sm_caching_interrupted = false;
 }
 
 lnav::task_progress
@@ -1282,74 +1317,67 @@ stmt_map_progress()
 }
 
 /**
- * One statement's totals over the LOG view, with its message times as runs of
- * (bucket key, count) in view order.
+ * One statement's totals over the LOG view, with its message times counted in
+ * MAX_BUCKETS buckets whose width grows with the times' span, as the IntelliJ
+ * plugin's Histogram does, so the output doesn't grow with the span.
  */
 struct stmt_totals {
     int64_t st_hits{0};
-    int64_t st_first_time{0};
-    int64_t st_last_time{0};
-    std::vector<std::pair<int64_t, int64_t>> st_runs;
+    time_range st_time_range = time_range::invalid();
+    lnav::widening_histogram<MAX_BUCKETS> st_buckets;
+    /** The format of the messages counted, while there's only one. */
+    intern_string_t st_format;
+    /** Whether the messages counted are in more than one format. */
+    bool st_mixed_formats{false};
 
-    /** Counts a message logged at [t] (log_time_msecs). */
-    void add(int64_t t)
+    /**
+     * Counts a message logged at [t] (log_time_usecs) in [format], which
+     * log_stack_frames, having no format column, leaves out.
+     */
+    void add(std::chrono::microseconds t, intern_string_t format = {})
     {
+        this->st_time_range.extend_to(t);
         if (this->st_hits == 0) {
-            this->st_first_time = this->st_last_time = t;
-        } else {
-            this->st_first_time = std::min(this->st_first_time, t);
-            this->st_last_time = std::max(this->st_last_time, t);
+            this->st_format = format;
+        } else if (format != this->st_format) {
+            this->st_mixed_formats = true;
         }
         this->st_hits += 1;
-        auto bkey = t >> BASE_SHIFT;
-        if (!this->st_runs.empty() && this->st_runs.back().first == bkey) {
-            this->st_runs.back().second += 1;
-        } else {
-            this->st_runs.emplace_back(bkey, 1);
-        }
+        this->st_buckets.add(t.count() >> BASE_SHIFT);
     }
 
     /**
-     * The message times as the buckets column has them, merged by the
-     * smallest power of two that fits the span in MAX_BUCKETS, as the
-     * IntelliJ plugin's Histogram does, so the output doesn't grow with the
-     * span; and that power, the bucket_shift column.
+     * The non-empty buckets as the buckets column has them, and their width
+     * as a power of two, the bucket_shift column.  The JSON is appended to
+     * buf, and the returned byte range locates the JSON within it.
      */
-    std::pair<std::string, int> buckets()
+    std::pair<line_range, int> buckets(auto_buffer& buf) const
     {
-        std::sort(this->st_runs.begin(), this->st_runs.end());
-        auto lo = this->st_runs.front().first;
-        auto hi = this->st_runs.back().first;
-        int shift = 0;
-        while ((hi >> shift) - (lo >> shift) + 1 > MAX_BUCKETS) {
-            shift += 1;
-        }
+        const auto mark = buf.mark();
 
-        std::string retval = "[";
-        std::optional<std::pair<int64_t, int64_t>> curr;
-        auto emit = [&retval](const std::pair<int64_t, int64_t>& b) {
-            if (retval.size() > 1) {
-                retval.push_back(',');
+        buf.push_back('[');
+        this->st_buckets.for_each([&buf, &mark](int64_t key, uint32_t count) {
+            if (mark.size() > 1) {
+                buf.push_back(',');
             }
-            retval.append(
-                fmt::format(FMT_STRING("[{},{}]"), b.first, b.second));
-        };
-        for (const auto& [bkey, n] : this->st_runs) {
-            auto merged = (bkey >> shift) << shift;
-            if (curr && curr->first == merged) {
-                curr->second += n;
-            } else {
-                if (curr) {
-                    emit(curr.value());
-                }
-                curr = std::make_pair(merged, n);
-            }
-        }
-        if (curr) {
-            emit(curr.value());
-        }
-        retval.push_back(']');
-        return {std::move(retval), shift};
+            fmt::format_to(
+                std::back_inserter(buf), FMT_STRING("[{},{}]"), key, count);
+        });
+        buf.push_back(']');
+        return {mark.to_line_range(), this->st_buckets.shift()};
+    }
+
+    /** The bytes buckets() appends. */
+    size_t buckets_json_size() const
+    {
+        // Each pair is "[key,count]" and a ',', so one ',' too many, which
+        // the ']' at the end takes the place of, and then the '[' at the
+        // start.  A statement with hits has at least one pair.
+        size_t retval = 1;
+        this->st_buckets.for_each([&retval](int64_t key, uint32_t count) {
+            retval += 4 + count_digits(key) + count_digits(count);
+        });
+        return retval;
     }
 };
 
@@ -1357,10 +1385,11 @@ struct log_stmt_stats_vtab : public tvt_iterator_cursor<log_stmt_stats_vtab> {
     struct row {
         uint32_t r_id;
         int64_t r_hits;
-        int64_t r_first_time;
-        int64_t r_last_time;
-        std::string r_buckets;
+        time_range r_time_range;
+        line_range r_buckets;
         int r_bucket_shift;
+        /** Empty when the messages are in more than one format. */
+        intern_string_t r_format;
     };
 
     using iterator = std::vector<row>::iterator;
@@ -1376,23 +1405,28 @@ CREATE TABLE lnav_db.log_stmt_stats (
     src TEXT,            -- The statement's source details, like log_msg_src.
     schema TEXT,         -- The statement's log_msg_schema in all_logs.
     hits INTEGER,        -- The number of messages from the statement.
-    first_time INTEGER,  -- The log_time_msecs of its first message.
-    last_time INTEGER,   -- The log_time_msecs of its last message.
+    first_time INTEGER,  -- The log_time_usecs of its first message.
+    last_time INTEGER,   -- The log_time_usecs of its last message.
     buckets TEXT,        -- A JSON array of [key, count] for its message times,
-                         -- where key is log_time_msecs >> 12, merged so there
+                         -- where key is log_time_usecs >> 22, merged so there
                          -- are at most 32 buckets.
     bucket_shift INTEGER,-- How far the keys were merged: each bucket covers
-                         -- 4096 << bucket_shift milliseconds.
+                         -- 4194304 << bucket_shift microseconds.
     var_schema TEXT,     -- A JSON Schema for the statement's argument values
                          -- (log_msg_values), a tuple in call order, derived
                          -- from up to 32 sampled messages: each item's title
                          -- is the source expression and its type the
                          -- narrowest that covers the samples.
+    format TEXT,         -- The log format of the statement's messages, whose
+                         -- table has its statement columns too (log_msg_src,
+                         -- log_msg_values, ...); NULL when they are in more
+                         -- than one format.
     mapped INTEGER HIDDEN, -- The messages in the LOG view mapped so far.
     total INTEGER HIDDEN   -- The messages in the LOG view.
 );
 )";
 
+    auto_buffer lss_buckets = auto_buffer::alloc(0);
     std::vector<row> lss_rows;
     int64_t lss_mapped{0};
     int64_t lss_total{0};
@@ -1411,6 +1445,7 @@ CREATE TABLE lnav_db.log_stmt_stats (
         auto& sm = get_map();
         auto& lss = lnav_data.ld_log_source;
 
+        log_debug("BEGIN: refreshing log_stmt_stats");
         start_map();
         if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
             // There's no main loop to map in slices, so map everything now.
@@ -1422,6 +1457,14 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 std::chrono::steady_clock::time_point::max());
         } else {
             sm.sync_files(lss);
+        }
+
+        if (lss.is_rebuild_forced() || !lss.is_merge_complete()) {
+            // The files have lines the index doesn't yet: keep the rows
+            // from before and count again once the merge is done.
+            log_debug("log_stmt_stats: index merge pending, not refreshing");
+            this->lss_rows_key = std::nullopt;
+            return;
         }
 
         // The cursor asks for the rows when it's opened and again when it's
@@ -1448,6 +1491,11 @@ CREATE TABLE lnav_db.log_stmt_stats (
             }
             auto ll = lf->begin() + line_number;
             if (ll->is_continued()) {
+                ++ll;
+                while (ll != lf->end() && ll->is_continued()) {
+                    ++ll;
+                    vl += 1;
+                }
                 continue;
             }
 
@@ -1468,10 +1516,21 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 continue;
             }
 
-            totals[id].add(ll->get_time<std::chrono::milliseconds>().count());
+            totals[id].add(ll->get_time<std::chrono::microseconds>(),
+                           lf->get_format_name());
         }
 
+        log_debug("refreshing log_stmt_stats: %zu locations", totals.size());
+
         this->lss_rows.clear();
+        this->lss_buckets.clear();
+        size_t buckets_size = 0;
+        for (uint32_t id = FIRST_STATEMENT; id < totals.size(); id++) {
+            if (totals[id].st_hits > 0) {
+                buckets_size += totals[id].buckets_json_size();
+            }
+        }
+        this->lss_buckets.expand_to(buckets_size);
         this->lss_mapped = mapped;
         this->lss_total = total;
         for (uint32_t id = FIRST_STATEMENT; id < totals.size(); id++) {
@@ -1480,16 +1539,23 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 continue;
             }
 
-            auto [buckets, shift] = st.buckets();
+            auto [buckets, shift] = st.buckets(this->lss_buckets);
             this->lss_rows.emplace_back(row{
                 id,
                 st.st_hits,
-                st.st_first_time,
-                st.st_last_time,
-                std::move(buckets),
+                st.st_time_range,
+                buckets,
                 shift,
+                st.st_mixed_formats ? intern_string_t{} : st.st_format,
             });
         }
+        if (this->lss_buckets.size() != buckets_size) {
+            log_warning(
+                "stmt map: buckets JSON is %zu bytes, %zu were computed",
+                this->lss_buckets.size(),
+                buckets_size);
+        }
+        log_debug("END: refreshing log_stmt_stats");
     }
 
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
@@ -1515,15 +1581,18 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 to_sqlite(ctx, r.r_hits);
                 break;
             case 3:
-                to_sqlite(ctx, r.r_first_time);
+                to_sqlite(ctx, r.r_time_range.tr_begin.count());
                 break;
             case 4:
-                to_sqlite(ctx, r.r_last_time);
+                to_sqlite(ctx, r.r_time_range.tr_end.count());
                 break;
-            case 5:
-                to_sqlite(ctx, r.r_buckets);
+            case 5: {
+                const auto buckets_sf
+                    = to_string_fragment(this->lss_buckets, r.r_buckets);
+                to_sqlite(ctx, buckets_sf);
                 sqlite3_result_subtype(ctx, JSON_SUBTYPE);
                 break;
+            }
             case 6:
                 to_sqlite(ctx, (int64_t) r.r_bucket_shift);
                 break;
@@ -1532,9 +1601,19 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 break;
             }
             case 8:
-                to_sqlite(ctx, this->lss_mapped);
+                if (r.r_format.empty()) {
+                    sqlite3_result_null(ctx);
+                } else {
+                    sqlite3_result_text(ctx,
+                                        r.r_format.get(),
+                                        r.r_format.size(),
+                                        SQLITE_STATIC);
+                }
                 break;
             case 9:
+                to_sqlite(ctx, this->lss_mapped);
+                break;
+            case 10:
                 to_sqlite(ctx, this->lss_total);
                 break;
         }
@@ -1547,9 +1626,8 @@ struct log_stack_frames_vtab
     : public tvt_iterator_cursor<log_stack_frames_vtab> {
     struct row {
         int64_t r_hits;
-        int64_t r_first_time;
-        int64_t r_last_time;
-        std::string r_buckets;
+        time_range r_time_range;
+        line_range r_buckets;
         int r_bucket_shift;
         /** The functions column's JSON, or nullopt without any names. */
         std::optional<std::string> r_functions;
@@ -1578,13 +1656,13 @@ CREATE TABLE lnav_db.log_stack_frames (
                          -- :add-source-path) that the path is, or NULL.
     hits INTEGER,        -- The number of messages with a frame at the
                          -- location, each counted once however often.
-    first_time INTEGER,  -- The log_time_msecs of its first message.
-    last_time INTEGER,   -- The log_time_msecs of its last message.
+    first_time INTEGER,  -- The log_time_usecs of its first message.
+    last_time INTEGER,   -- The log_time_usecs of its last message.
     buckets TEXT,        -- A JSON array of [key, count] for its message times,
-                         -- where key is log_time_msecs >> 12, merged so there
+                         -- where key is log_time_usecs >> 22, merged so there
                          -- are at most 32 buckets.
     bucket_shift INTEGER,-- How far the keys were merged: each bucket covers
-                         -- 4096 << bucket_shift milliseconds.
+                         -- 4194304 << bucket_shift microseconds.
     functions TEXT,      -- A JSON array of [name, count] for the functions the
                          -- traces say the location is in (a pattern's 'func'
                          -- capture), most messages first, or NULL when none
@@ -1595,6 +1673,7 @@ CREATE TABLE lnav_db.log_stack_frames (
 );
 )";
 
+    auto_buffer lsf_buckets = auto_buffer::alloc(0);
     std::map<location_id, row> lsf_rows;
     int64_t lsf_mapped{0};
     int64_t lsf_total{0};
@@ -1624,6 +1703,7 @@ CREATE TABLE lnav_db.log_stack_frames (
         auto& sm = get_map();
         auto& lss = lnav_data.ld_log_source;
 
+        log_debug("refreshing log_stack_frames");
         start_map();
         if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
             // As in log_stmt_stats: no main loop to map in slices.
@@ -1635,7 +1715,18 @@ CREATE TABLE lnav_db.log_stack_frames (
             sm.sync_files(lss);
         }
 
+        log_debug("refreshing log_stack_frames: %zu locations, %zu functions",
+                  sm.sm_frame_locations.size(),
+                  sm.sm_func_names.size());
         sm.sync_frame_locations();
+
+        if (lss.is_rebuild_forced() || !lss.is_merge_complete()) {
+            // As in log_stmt_stats: the files have lines the index doesn't
+            // yet, so keep the rows from before.
+            log_debug("log_stack_frames: index merge pending, not refreshing");
+            this->lsf_rows_key = std::nullopt;
+            return;
+        }
 
         auto key = std::make_tuple(lss.lss_index_change_seq,
                                    lss.lss_index_generation,
@@ -1647,6 +1738,7 @@ CREATE TABLE lnav_db.log_stack_frames (
         }
         this->lsf_rows_key = key;
 
+        log_debug("refreshing log_stack_frames: syncing frame functions");
         sm.sync_frame_funcs();
 
         std::vector<stmt_totals> totals(sm.sm_locations.size());
@@ -1666,6 +1758,11 @@ CREATE TABLE lnav_db.log_stack_frames (
             }
             auto ll = lf->begin() + line_number;
             if (ll->is_continued()) {
+                ++ll;
+                while (ll != lf->end() && ll->is_continued()) {
+                    ++ll;
+                    vl += 1;
+                }
                 continue;
             }
 
@@ -1694,7 +1791,7 @@ CREATE TABLE lnav_db.log_stack_frames (
             }
             std::sort(locs.begin(), locs.end());
             locs.erase(std::unique(locs.begin(), locs.end()), locs.end());
-            auto t = ll->get_time<std::chrono::milliseconds>().count();
+            auto t = ll->get_time<std::chrono::microseconds>();
             for (auto loc : locs) {
                 totals[loc].add(t);
             }
@@ -1715,8 +1812,17 @@ CREATE TABLE lnav_db.log_stack_frames (
         }
 
         this->lsf_rows.clear();
+        this->lsf_buckets.clear();
+        size_t buckets_size = 0;
+        for (const auto& st : totals) {
+            if (st.st_hits > 0) {
+                buckets_size += st.buckets_json_size();
+            }
+        }
+        this->lsf_buckets.expand_to(buckets_size);
         this->lsf_mapped = mapped;
         this->lsf_total = total;
+        log_debug("refreshing log_stack_frames: %zu locations", totals.size());
         for (uint32_t id = 0; id < totals.size(); id++) {
             auto& st = totals[id];
             if (st.st_hits == 0) {
@@ -1750,22 +1856,29 @@ CREATE TABLE lnav_db.log_stack_frames (
                 functions = gen.to_string_fragment().to_string();
             }
 
-            auto [buckets, shift] = st.buckets();
+            auto [buckets, shift] = st.buckets(this->lsf_buckets);
             this->lsf_rows.emplace(location_id(id),
                                    row{
                                        st.st_hits,
-                                       st.st_first_time,
-                                       st.st_last_time,
-                                       std::move(buckets),
+                                       st.st_time_range,
+                                       buckets,
                                        shift,
                                        std::move(functions),
                                    });
+        }
+        if (this->lsf_buckets.size() != buckets_size) {
+            log_warning(
+                "stmt map: buckets JSON is %zu bytes, %zu were computed",
+                this->lsf_buckets.size(),
+                buckets_size);
         }
         if (sm.sm_frame_locations_pending) {
             // Some paths couldn't be looked up during a source scan: do them
             // the next time.
             this->lsf_rows_key = std::nullopt;
         }
+        log_debug("refreshing log_stack_frames: %zu rows",
+                  this->lsf_rows.size());
     }
 
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
@@ -1796,15 +1909,18 @@ CREATE TABLE lnav_db.log_stack_frames (
                 to_sqlite(ctx, r.r_hits);
                 break;
             case 4:
-                to_sqlite(ctx, r.r_first_time);
+                to_sqlite(ctx, r.r_time_range.tr_begin.count());
                 break;
             case 5:
-                to_sqlite(ctx, r.r_last_time);
+                to_sqlite(ctx, r.r_time_range.tr_end.count());
                 break;
-            case 6:
-                to_sqlite(ctx, r.r_buckets);
+            case 6: {
+                const auto buckets_sf = to_string_fragment(
+                    this->lsf_buckets, r.r_buckets);
+                to_sqlite(ctx, buckets_sf);
                 sqlite3_result_subtype(ctx, JSON_SUBTYPE);
                 break;
+            }
             case 7:
                 to_sqlite(ctx, (int64_t) r.r_bucket_shift);
                 break;
@@ -1897,26 +2013,21 @@ message_start_row(logfile_sub_source& lss, size_t from, size_t row_count)
 }
 
 /**
- * The LOG view rows of the messages with the schemas, for all_logs'
- * log_msg_schema constraints.  A schema the map can't say for goes to
- * unknown_out: all of them when the map hasn't been started or is behind,
- * otherwise the ones no message was mapped to.
+ * Brings the map's rows of each statement (sm_rows) up to the LOG view's
+ * rows, for schema_lines() and log_msg_schema_rows().
+ *
+ * @return False if the map can't say which rows a statement's messages are
+ *   on: not started, only the files without levels mapped, statements being
+ *   found, or behind the logs.
  */
-static void
-schema_lines(const std::vector<std::string>& schemas,
-             logfile_sub_source& lss,
-             std::vector<vis_line_t>& lines_out,
-             std::vector<std::string>& unknown_out)
+static bool
+catch_up_schema_rows(logfile_sub_source& lss)
 {
     auto& sm = get_map();
-    const auto all_unknown = [&]() {
-        unknown_out.insert(unknown_out.end(), schemas.begin(), schemas.end());
-    };
     // While only the files without levels are mapped, the rest would all
     // look like they have no statement.
     if (!sm.sm_active || sm.sm_levels_only) {
-        all_unknown();
-        return;
+        return false;
     }
 
     // This is called for every xFilter, so only step when there is something
@@ -1924,10 +2035,10 @@ schema_lines(const std::vector<std::string>& schemas,
 #ifdef HAVE_RUST_DEPS
     auto ext = lnav_rs_ext::get_status();
     if (ext.status == lnav_rs_ext::Status::working) {
-        all_unknown();
-        return;
+        return false;
     }
-    const auto statements_changed = sm.sm_scan_version != ext.version;
+    const auto statements_changed
+        = sm.sm_scan_version != lnav_rs_ext::statements_version();
 #else
     const auto statements_changed = false;
 #endif
@@ -1936,8 +2047,7 @@ schema_lines(const std::vector<std::string>& schemas,
                                + std::chrono::milliseconds(100));
         if (stmt_map::is_behind(lss)) {
             log_debug("schema_lines: the statement map is behind");
-            all_unknown();
-            return;
+            return false;
         }
     }
 
@@ -1961,8 +2071,16 @@ schema_lines(const std::vector<std::string>& schemas,
     if (trim_from) {
         const auto end = vis_line_t(trim_from.value());
         for (auto& rows : sr.sr_rows) {
-            rows.erase(std::lower_bound(rows.begin(), rows.end(), end),
-                       rows.end());
+            if (!rows || rows->empty() || rows->back() < end) {
+                continue;
+            }
+            const auto keep = std::lower_bound(rows->begin(), rows->end(), end);
+            if (rows.use_count() == 1) {
+                rows->erase(keep, rows->end());
+            } else {
+                rows = std::make_shared<stmt_map::statement_rows::row_list>(
+                    rows->begin(), keep);
+            }
         }
         sr.sr_row_count = std::min(sr.sr_row_count, trim_from.value());
     }
@@ -1979,7 +2097,13 @@ schema_lines(const std::vector<std::string>& schemas,
         if (line_number >= ids.size() || ids[line_number] < FIRST_STATEMENT) {
             continue;
         }
-        sr.sr_rows[ids[line_number]].push_back(vis_line_t(vl));
+        auto& rows = sr.sr_rows[ids[line_number]];
+        if (!rows) {
+            rows = std::make_shared<stmt_map::statement_rows::row_list>();
+        } else if (rows.use_count() > 1) {
+            rows = std::make_shared<stmt_map::statement_rows::row_list>(*rows);
+        }
+        rows->push_back(vis_line_t(vl));
     }
     sr.sr_valid = true;
     sr.sr_row_count = row_count;
@@ -1987,6 +2111,28 @@ schema_lines(const std::vector<std::string>& schemas,
     sr.sr_index_generation = lss.lss_index_generation;
     sr.sr_remaps = sm.sm_remaps;
 
+    return true;
+}
+
+/**
+ * The LOG view rows of the messages with the schemas, for all_logs'
+ * log_msg_schema constraints.  A schema the map can't say for goes to
+ * unknown_out: all of them when the map hasn't been started or is behind,
+ * otherwise the ones no message was mapped to.
+ */
+static void
+schema_lines(const std::vector<std::string>& schemas,
+             logfile_sub_source& lss,
+             std::vector<vis_line_t>& lines_out,
+             std::vector<std::string>& unknown_out)
+{
+    if (!catch_up_schema_rows(lss)) {
+        unknown_out.insert(unknown_out.end(), schemas.begin(), schemas.end());
+        return;
+    }
+
+    const auto& sm = get_map();
+    const auto& sr = sm.sm_rows;
     for (const auto& schema : schemas) {
         auto id_iter = sm.sm_schema_ids.find(schema);
         if (id_iter == sm.sm_schema_ids.end()) {
@@ -1994,7 +2140,9 @@ schema_lines(const std::vector<std::string>& schemas,
             continue;
         }
         const auto& rows = sr.sr_rows[id_iter->second];
-        lines_out.insert(lines_out.end(), rows.begin(), rows.end());
+        if (rows) {
+            lines_out.insert(lines_out.end(), rows->begin(), rows->end());
+        }
     }
 }
 
@@ -2301,6 +2449,355 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
     }
 };
 
+enum class schema_rows_col : int {
+    log_line,
+    msg_index,
+    schema,
+};
+
+/**
+ * The log_msg_schema_rows() table-valued function: the LOG view rows of the
+ * messages mapped to a log statement, in order and numbered, from the map's
+ * rows of each statement (the ones all_logs uses for log_msg_schema = ?).
+ * Constraints on log_line and msg_index are found by a search in those rows,
+ * so a page of a statement's messages, or where a row falls among them, is
+ * found without stepping through the rest.
+ */
+struct log_msg_schema_rows {
+    static constexpr const char* NAME = "log_msg_schema_rows";
+    static constexpr const char* CREATE_STMT = R"(
+-- The log_msg_schema_rows() table-valued function lists the LOG view rows of
+-- the messages mapped to a log statement, numbered.
+-- Tags: source
+CREATE TABLE lnav_db.log_msg_schema_rows (
+    log_line INTEGER,   -- The row of one of the statement's messages.
+    msg_index INTEGER,  -- Its position among the statement's messages, from 0.
+    schema TEXT HIDDEN  -- The statement's schema, as log_msg_schema has it.
+);
+)";
+
+    /** idxNum bits. */
+    static constexpr int HAS_SCHEMA = 1;
+    static constexpr int DESCENDING = 2;
+
+    struct cursor {
+        sqlite3_vtab_cursor base;
+        std::shared_ptr<const stmt_map::statement_rows::row_list> c_rows;
+        /** The allowed range of message indices in c_rows. */
+        size_t c_first{0};
+        size_t c_end{0};
+        size_t c_index{0};
+        bool c_descending{false};
+        std::string c_schema;
+
+        explicit cursor(sqlite3_vtab* vt) : base({vt}) {}
+
+        int next()
+        {
+            this->c_index += 1;
+            return SQLITE_OK;
+        }
+
+        /** Where the cursor is in c_rows, going either way. */
+        size_t position() const
+        {
+            return this->c_descending ? this->c_end - 1 - this->c_index
+                                      : this->c_first + this->c_index;
+        }
+
+        int filter(int idxNum,
+                   const char* idxStr,
+                   int argc,
+                   sqlite3_value** argv)
+        {
+            this->c_rows.reset();
+            this->c_first = 0;
+            this->c_end = 0;
+            this->c_index = 0;
+            this->c_descending = (idxNum & DESCENDING) != 0;
+            this->c_schema.clear();
+
+            if (!(idxNum & HAS_SCHEMA) || argc < 1) {
+                return SQLITE_OK;
+            }
+            const auto* schema = (const char*) sqlite3_value_text(argv[0]);
+            if (schema == nullptr) {
+                return SQLITE_OK;
+            }
+            this->c_schema = schema;
+
+            auto& lss = lnav_data.ld_log_source;
+            start_map();
+            if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
+                // As in log_stack_frame_rows(): no main loop to map in
+                // slices.
+                lnav::progress_tracker::instance().wait_for_completion(
+                    &lnav_data.ld_status_refresher);
+                lnav::stmt_stats::step(
+                    std::chrono::steady_clock::time_point::max());
+            }
+            // A part of a statement's rows would number them wrongly, so
+            // say so instead, as all_logs scans for them then.
+            if (!catch_up_schema_rows(lss)) {
+                lnav::set_pending_error_type(lnav::ERR_BUSY);
+                this->base.pVtab->zErrMsg = sqlite3_mprintf(
+                    "%s: the messages are still being mapped to log "
+                    "statements; find them in all_logs with log_msg_schema "
+                    "until that's done",
+                    NAME);
+                return SQLITE_ERROR;
+            }
+
+            const auto& sm = get_map();
+            auto id_iter = sm.sm_schema_ids.find(this->c_schema);
+            if (id_iter == sm.sm_schema_ids.end()) {
+                return SQLITE_OK;
+            }
+            const auto& snapshot = sm.sm_rows.sr_rows[id_iter->second];
+            if (!snapshot || snapshot->empty()) {
+                return SQLITE_OK;
+            }
+            const auto& rows = *snapshot;
+
+            // The allowed positions, [lo, hi), narrowed by each constraint.
+            // A row is compared as a 64-bit number: a bound past the last row
+            // would wrap around as a vis_line_t.  SQLite also checks each
+            // row against the original constraint.
+            const auto row_count = static_cast<int64_t>(rows.size());
+            int64_t lo = 0;
+            int64_t hi = row_count;
+            const auto first_at_or_after = [&rows](int64_t line) {
+                return (int64_t) (std::lower_bound(rows.begin(),
+                                                   rows.end(),
+                                                   line,
+                                                   [](vis_line_t row,
+                                                      int64_t l) {
+                                                       return (int64_t) row
+                                                           < l;
+                                                   })
+                                  - rows.begin());
+            };
+            const auto first_after = [&rows](int64_t line) {
+                return (int64_t) (std::upper_bound(rows.begin(),
+                                                   rows.end(),
+                                                   line,
+                                                   [](int64_t l,
+                                                      vis_line_t row) {
+                                                       return l
+                                                           < (int64_t) row;
+                                                   })
+                                  - rows.begin());
+            };
+            const auto* spec = idxStr != nullptr ? idxStr : "";
+            for (int argi = 1; spec[0] != '\0' && spec[1] != '\0';
+                 spec += 2, argi++)
+            {
+                if (argi >= argc) {
+                    break;
+                }
+                auto* val = argv[argi];
+                const auto type = sqlite3_value_numeric_type(val);
+                if (type == SQLITE_NULL) {
+                    return SQLITE_OK;
+                }
+                if (type != SQLITE_INTEGER && type != SQLITE_FLOAT) {
+                    continue;
+                }
+                int64_t floor_v;
+                int64_t ceil_v;
+                if (type == SQLITE_INTEGER) {
+                    floor_v = ceil_v = sqlite3_value_int64(val);
+                } else {
+                    const auto d = sqlite3_value_double(val);
+                    // INT64_MAX rounds to 2^63 as a double.  Clamp before
+                    // casting, including for infinite bounds.
+                    if (d >= 0x1p63) {
+                        floor_v = ceil_v = std::numeric_limits<int64_t>::max();
+                    } else if (d <= -0x1p63) {
+                        floor_v = ceil_v = std::numeric_limits<int64_t>::min();
+                    } else {
+                        floor_v = static_cast<int64_t>(std::floor(d));
+                        ceil_v = static_cast<int64_t>(std::ceil(d));
+                    }
+                }
+                const auto is_line = spec[0] == 'l';
+                const auto at_or_after = [&](int64_t v) {
+                    return is_line ? first_at_or_after(v)
+                                   : std::clamp(v, int64_t{0}, row_count);
+                };
+                const auto after = [&](int64_t v) {
+                    return is_line ? first_after(v)
+                                   : std::clamp(v, int64_t{-1}, row_count - 1)
+                            + 1;
+                };
+                switch (spec[1]) {
+                    case '=':
+                        lo = std::max(lo, at_or_after(ceil_v));
+                        hi = std::min(hi, after(floor_v));
+                        break;
+                    case '>':
+                        lo = std::max(lo, after(floor_v));
+                        break;
+                    case 'g':
+                        lo = std::max(lo, at_or_after(ceil_v));
+                        break;
+                    case '<':
+                        hi = std::min(hi, at_or_after(ceil_v));
+                        break;
+                    case 'l':
+                        hi = std::min(hi, after(floor_v));
+                        break;
+                    default:
+                        break;
+                }
+            }
+            if (lo >= hi) {
+                return SQLITE_OK;
+            }
+            this->c_first = lo;
+            this->c_end = hi;
+            this->c_rows = snapshot;
+            return SQLITE_OK;
+        }
+
+        int eof() const
+        {
+            return this->c_index >= this->c_end - this->c_first;
+        }
+
+        int get_rowid(sqlite3_int64& rowid_out)
+        {
+            // Unlike msg_index, log_line is unique across schemas.
+            rowid_out = static_cast<sqlite3_int64>(
+                (*this->c_rows)[this->position()]);
+            return SQLITE_OK;
+        }
+    };
+
+    int get_column(const cursor& vc, sqlite3_context* ctx, int col)
+    {
+        const auto pos = vc.position();
+        switch (schema_rows_col(col)) {
+            case schema_rows_col::log_line:
+                to_sqlite(ctx, (int64_t) (*vc.c_rows)[pos]);
+                break;
+            case schema_rows_col::msg_index:
+                to_sqlite(ctx, (int64_t) pos);
+                break;
+            case schema_rows_col::schema:
+                to_sqlite(ctx, vc.c_schema);
+                break;
+        }
+        return SQLITE_OK;
+    }
+
+    int best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
+    {
+        int schema_cons = -1;
+        for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
+            const auto& cons = p_info->aConstraint[lpc];
+            if (cons.iColumn != (int) schema_rows_col::schema
+                || cons.op != SQLITE_INDEX_CONSTRAINT_EQ)
+            {
+                continue;
+            }
+            if (!cons.usable) {
+                // A schema from another table in a join: a plan that has it.
+                return SQLITE_CONSTRAINT;
+            }
+            schema_cons = lpc;
+            break;
+        }
+        if (schema_cons == -1) {
+            p_info->idxNum = 0;
+            p_info->estimatedCost = 2147483647;
+            p_info->estimatedRows = 2147483647;
+            return SQLITE_OK;
+        }
+
+        int idx_num = HAS_SCHEMA;
+        int argv_index = 0;
+        p_info->aConstraintUsage[schema_cons].argvIndex = ++argv_index;
+        p_info->aConstraintUsage[schema_cons].omit = 1;
+
+        // The bounds on the rows and their numbers, two characters each in
+        // idxStr: which column ('l' log_line, 'i' msg_index) and the
+        // comparison ('=', '>' greater, 'g' at least, '<' less, 'l' at most).
+        std::string spec;
+        auto bounded = false;
+        for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
+            const auto& cons = p_info->aConstraint[lpc];
+            if (!cons.usable) {
+                continue;
+            }
+            char column;
+            if (cons.iColumn == (int) schema_rows_col::log_line) {
+                column = 'l';
+            } else if (cons.iColumn == (int) schema_rows_col::msg_index) {
+                column = 'i';
+            } else {
+                continue;
+            }
+            char op;
+            switch (cons.op) {
+                case SQLITE_INDEX_CONSTRAINT_EQ:
+                    op = '=';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_GT:
+                    op = '>';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_GE:
+                    op = 'g';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_LT:
+                    op = '<';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_LE:
+                    op = 'l';
+                    break;
+                default:
+                    continue;
+            }
+            spec.push_back(column);
+            spec.push_back(op);
+            // SQLite still checks each row: the bounds are a superset.
+            p_info->aConstraintUsage[lpc].argvIndex = ++argv_index;
+            p_info->aConstraintUsage[lpc].omit = 0;
+            bounded = true;
+        }
+        if (!spec.empty()) {
+            p_info->idxStr = sqlite3_mprintf("%s", spec.c_str());
+            p_info->needToFreeIdxStr = 1;
+        }
+
+        // The rows come in order of both columns, either way.
+        if (p_info->nOrderBy > 0) {
+            auto consumed = true;
+            const auto desc = p_info->aOrderBy[0].desc;
+            for (int lpc = 0; lpc < p_info->nOrderBy; lpc++) {
+                const auto& ob = p_info->aOrderBy[lpc];
+                if ((ob.iColumn != (int) schema_rows_col::log_line
+                     && ob.iColumn != (int) schema_rows_col::msg_index)
+                    || ob.desc != desc)
+                {
+                    consumed = false;
+                    break;
+                }
+            }
+            if (consumed) {
+                p_info->orderByConsumed = 1;
+                if (desc) {
+                    idx_num |= DESCENDING;
+                }
+            }
+        }
+        p_info->idxNum = idx_num;
+        p_info->estimatedCost = bounded ? 1.0 : 1000.0;
+        p_info->estimatedRows = bounded ? 25 : 1000;
+        return SQLITE_OK;
+    }
+};
+
 /**
  * Whether the mapped statements are the current ones: no source scan running
  * or finished since the lines were last checked.  Checked once per all_logs
@@ -2317,7 +2814,7 @@ check_statements()
     auto& sm = get_map();
     auto ext = lnav_rs_ext::get_status();
     s_statements_current = ext.status != lnav_rs_ext::Status::working
-        && sm.sm_scan_version == ext.version;
+        && sm.sm_scan_version == lnav_rs_ext::statements_version();
 #else
     s_statements_current = true;
 #endif
@@ -2409,8 +2906,7 @@ wants_levels(stmt_map& sm, logfile_sub_source& lss)
             continue;
         }
         const auto* format = lf->get_format_ptr();
-        if (format != nullptr && format->lf_has_body && lf->may_lack_levels())
-        {
+        if (format != nullptr && format->lf_has_body && lf->may_lack_levels()) {
             has_file = true;
             break;
         }
@@ -2426,10 +2922,9 @@ wants_levels(stmt_map& sm, logfile_sub_source& lss)
     if (ext.status == lnav_rs_ext::Status::working) {
         return false;
     }
-    if (sm.sm_levels_checked_version != ext.version) {
-        sm.sm_levels_checked_version = ext.version;
-        sm.sm_levels_have_statements
-            = !lnav_rs_ext::source_languages().empty();
+    if (sm.sm_levels_checked_version != lnav_rs_ext::statements_version()) {
+        sm.sm_levels_checked_version = lnav_rs_ext::statements_version();
+        sm.sm_levels_have_statements = !lnav_rs_ext::source_languages().empty();
     }
     return sm.sm_levels_have_statements;
 #else
@@ -2491,8 +2986,9 @@ step(std::chrono::steady_clock::time_point deadline)
         if (!wants_levels(sm, lss)) {
             return false;
         }
-        log_info("starting the statement map for the levels of a format "
-                 "without them");
+        log_info(
+            "starting the statement map for the levels of a format "
+            "without them");
         sm.sm_active = true;
         sm.sm_levels_only = true;
     }
@@ -2507,7 +3003,8 @@ step(std::chrono::steady_clock::time_point deadline)
     if (ext.status == lnav_rs_ext::Status::working) {
         return false;
     }
-    if (sm.sm_scan_version != ext.version) {
+    const auto stmts_version = lnav_rs_ext::statements_version();
+    if (sm.sm_scan_version != stmts_version) {
         sm.sm_languages = {};
         for (const auto& lang : lnav_rs_ext::source_languages()) {
             auto sl = logfile_sub_source_ns::source_language_from_lsp_id(
@@ -2530,7 +3027,7 @@ step(std::chrono::steady_clock::time_point deadline)
                 }
             }
         }
-        sm.sm_scan_version = ext.version;
+        sm.sm_scan_version = stmts_version;
     }
 #endif
 
@@ -2613,6 +3110,46 @@ step(std::chrono::steady_clock::time_point deadline)
             || si.si_frames_verified < si.si_ids.size())
         {
             work.emplace_back(lf);
+        }
+    }
+
+    // The workers read every message of their files, which, for a compressed
+    // file, grows its line buffer and the spare one for the preload to the
+    // most a compressed file is allowed.  Decompressing the files into the
+    // cache first lets them be read with small buffers instead.  This holds
+    // the main loop until the files are cached, so the status bar shows the
+    // progress and CTRL+] can stop it.
+    if (!work.empty() && !sm.sm_caching_interrupted) {
+        auto cache_progress = [](file_off_t off, file_off_t total) {
+            if (lnav_data.ld_window == nullptr) {
+                return lnav::progress_result_t::ok;
+            }
+            if (!lnav_data.ld_looping) {
+                return lnav::progress_result_t::interrupt;
+            }
+            if (total > 0 && off < total) {
+                lnav_data.ld_bottom_source.update_loading(
+                    off, total, "Caching");
+            } else {
+                lnav_data.ld_bottom_source.update_loading(1, 1, "Caching");
+            }
+            lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
+            return lnav_data.ld_status_refresher(
+                lnav::func::op_type::blocking);
+        };
+        auto needs_cache = std::any_of(work.begin(), work.end(), [](auto* lf) {
+            return lf->needs_cache();
+        });
+        if (needs_cache) {
+            log_info("caching the compressed files before mapping them");
+            if (!lnav::logfile_enable_caches(work, cache_progress)) {
+                log_info("caching interrupted, mapping without the cache");
+                sm.sm_caching_interrupted = true;
+            }
+            if (lnav_data.ld_window != nullptr) {
+                lnav_data.ld_bottom_source.update_loading(0, 0);
+                lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
+            }
         }
     }
 
@@ -2761,8 +3298,9 @@ step(std::chrono::steady_clock::time_point deadline)
             || now - sm.sm_last_level_rebuild
                 >= stmt_map::LEVEL_REBUILD_INTERVAL)
         {
-            log_info("stmt map: updating the log index for the levels of "
-                     "the statements");
+            log_info(
+                "stmt map: updating the log index for the levels of "
+                "the statements");
             sm.sm_levels_pending = false;
             sm.sm_last_level_rebuild = now;
             sm.sm_level_updates += 1;
@@ -2826,6 +3364,53 @@ step(std::chrono::steady_clock::time_point deadline)
     }
 
     return more;
+}
+
+int
+register_schema_rows(sqlite3* db)
+{
+    static vtab_module<tvt_no_update<log_msg_schema_rows>> SCHEMA_ROWS_MODULE;
+    static auto schema_rows_help
+        = help_text(log_msg_schema_rows::NAME,
+                    "A table-valued function that lists the LOG view rows of "
+                    "the messages mapped to a log statement, in order and "
+                    "numbered from 0.  Constraints on log_line and msg_index "
+                    "are found by a search, not by reading the messages, so "
+                    "a page of a statement's messages, or where a row falls "
+                    "among them, costs the same anywhere in the log.  While "
+                    "the messages are still being mapped to statements, it "
+                    "fails as busy: find them in all_logs with "
+                    "log_msg_schema then.")
+              .sql_table_valued_function()
+              .with_parameter({"schema",
+                               "The statement's schema, as log_msg_schema "
+                               "has it."})
+              .with_result({"log_line", "The row of one of its messages."})
+              .with_result({"msg_index",
+                            "The message's position among the statement's "
+                            "messages, from 0."})
+              .with_tags({"text"})
+              .with_example({
+                  "To get the third page of 25 of a statement's messages",
+                  "SELECT log_line, log_body FROM all_logs WHERE log_line IN "
+                  "(SELECT log_line FROM log_msg_schema_rows("
+                  "'0123456789abcdef0123456789abcdef') WHERE msg_index "
+                  "BETWEEN 50 AND 74)",
+              })
+              .with_example({
+                  "To find how many of a statement's messages are before the "
+                  "focused one",
+                  "SELECT msg_index FROM log_msg_schema_rows("
+                  "'0123456789abcdef0123456789abcdef') WHERE log_line >= "
+                  "log_msg_line() LIMIT 1",
+              });
+
+    auto rc = SCHEMA_ROWS_MODULE.create(db, log_msg_schema_rows::NAME);
+    ensure(rc == SQLITE_OK);
+    sqlite_function_help.emplace(log_msg_schema_rows::NAME, &schema_rows_help);
+    schema_rows_help.index_tags();
+
+    return rc;
 }
 
 int

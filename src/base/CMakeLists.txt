@@ -100,6 +100,7 @@ add_library(
         text_format_enum.hh
         time_util.hh
         types.hh
+        widening_histogram.hh
 
         ../third-party/xxHash/xxhash.h
         ../third-party/xxHash/xxhash.c
@@ -133,6 +134,7 @@ target_link_libraries(base
 
 add_executable(
         test_base
+        ansi_scrubber.tests.cc
         arena_alloc.tests.cc
         attr_line.tests.cc
         cell_container.tests.cc
@@ -157,6 +159,7 @@ add_executable(
         time_util.tests.cc
         parallel_for.tests.cc
         network.tcp.tests.cc
+        widening_histogram.tests.cc
         test_base.cc)
 target_include_directories(test_base PUBLIC ../third-party/doctest-root)
 target_link_libraries(test_base base pcrepp ZLIB::ZLIB)

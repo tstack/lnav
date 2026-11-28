@@ -92,4 +92,18 @@ main(int argc, const char* argv[])
         assert(jptr.at_key(depth, "bar"));
         assert(jptr.at_index(depth, index));
     }
+
+    {
+        // A key that's a prefix of the component ("b" for "/big") isn't it:
+        // the component has to end where the key does.
+        json_ptr jptr("/big");
+
+        depth = 0;
+        index = -1;
+        assert(jptr.expect_map(depth, index));
+        assert(jptr.at_key(depth, "b"));
+        assert(!jptr.at_index(depth, index));
+        assert(jptr.at_key(depth, "big"));
+        assert(jptr.at_index(depth, index));
+    }
 }

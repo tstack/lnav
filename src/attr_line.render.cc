@@ -330,6 +330,8 @@ for_each_run(const attr_line_t& al,
         run.sr_frame = nullptr;
         run.sr_opid = nullptr;
         run.sr_thread = nullptr;
+        run.sr_level = nullptr;
+        run.sr_src = nullptr;
         run.sr_notes.clear();
         run.sr_text.clear();
 
@@ -442,6 +444,10 @@ for_each_run(const attr_line_t& al,
                 run.sr_opid = &attr.sa_value.get<std::string>();
             } else if (attr.sa_type == &SA_THREAD_ID_VALUE) {
                 run.sr_thread = &attr.sa_value.get<std::string>();
+            } else if (attr.sa_type == &SA_LEVEL_VALUE) {
+                run.sr_level = &attr.sa_value.get<std::string>();
+            } else if (attr.sa_type == &SA_SRC_LOC_VALUE) {
+                run.sr_src = &attr.sa_value.get<std::string>();
             } else if (attr.sa_type == &VC_ANCHOR) {
                 if (start == static_cast<size_t>(attr_range.lr_start)) {
                     run.sr_id = &attr.sa_value.get<std::string>();

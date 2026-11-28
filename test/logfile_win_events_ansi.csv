@@ -1,0 +1,5 @@
+#TYPE Selected.System.Diagnostics.Eventing.Reader.EventLogRecord
+"TimeCreated","ProviderName","LevelDisplayName","Message","Id","ActivityId","ThreadId"
+"10/22/2018  4:13:27 AM","[1mdocker[0m","Information","[31mred[0m alert","1001","op1","42"
+"10/22/2018  4:13:28 AM","docker","Warning","plain then [4munderline[0m done","1002","op1","43"
+"10/22/2018  4:13:29 AM","docker","Information","no escapes here","1003","op2","44"

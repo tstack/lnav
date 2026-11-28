@@ -524,14 +524,59 @@ protected:
     const intern_string_t vi_tags_name;
 };
 
+class log_stmt_columns;
+
+/**
+ * A log format's table: the format's own columns, from get_format_columns()
+ * and extract_format(), and then the hidden columns that describe the log
+ * statement a message came from (log_stmt_columns in all_logs_vtab.hh).
+ */
 class log_format_vtab_impl : public log_vtab_impl {
 public:
-    log_format_vtab_impl(std::shared_ptr<const log_format> format);
+    explicit log_format_vtab_impl(std::shared_ptr<const log_format> format);
+    ~log_format_vtab_impl() override;
 
-    virtual bool next(log_cursor& lc, logfile_sub_source& lss);
+    bool next(log_cursor& lc, logfile_sub_source& lss) override;
+
+    void get_columns(std::vector<vtab_column>& cols) const final;
+
+    void extract(const log_cursor::extract_context& ec,
+                 logfile* lf,
+                 uint64_t line_number,
+                 string_attrs_t& sa,
+                 logline_value_vector& values) final;
+
+    void filter(log_cursor& lc, logfile_sub_source& lss) override;
+
+    void lines_for_values(int col,
+                          const std::vector<std::string>& values,
+                          logfile_sub_source& lss,
+                          std::vector<vis_line_t>& lines_out,
+                          std::vector<std::string>& unknown_out) override;
+
+    bool knows_lines_for(int col) const override;
+
+    bool cached_column(int col,
+                       logfile* lf,
+                       uint64_t line_number,
+                       sqlite3_context* ctx) override;
+
+    /**
+     * The format's own columns, which come first.  A logline table is made
+     * of these and its own columns, without the statement columns.
+     */
+    virtual void get_format_columns(std::vector<vtab_column>& cols) const {}
+
+    /** The format's own values for the message: annotate()'s by default. */
+    virtual void extract_format(const log_cursor::extract_context& ec,
+                                logfile* lf,
+                                uint64_t line_number,
+                                string_attrs_t& sa,
+                                logline_value_vector& values);
 
 protected:
     std::shared_ptr<const log_format> lfvi_format;
+    std::unique_ptr<log_stmt_columns> lfvi_stmt_columns;
 };
 
 using sql_progress_callback_t = int (*)(const log_cursor_summary&);

@@ -1631,7 +1631,7 @@ public:
         {
         }
 
-        void get_columns(std::vector<vtab_column>& cols) const override
+        void get_format_columns(std::vector<vtab_column>& cols) const override
         {
             for (const auto& fd : this->blt_format->blf_state.bss_field_defs) {
                 auto type_pair = log_vtab_impl::logline_value_to_sqlite_type(
@@ -2497,7 +2497,7 @@ public:
         {
         }
 
-        void get_columns(std::vector<vtab_column>& cols) const override
+        void get_format_columns(std::vector<vtab_column>& cols) const override
         {
             for (const auto& fd : get_known_fields()) {
                 auto type_pair = log_vtab_impl::logline_value_to_sqlite_type(
@@ -2631,7 +2631,7 @@ public:
         {
         }
 
-        void get_columns(std::vector<vtab_column>& cols) const override
+        void get_format_columns(std::vector<vtab_column>& cols) const override
         {
             static const auto FIELDS = intern_string::lookup("fields");
 

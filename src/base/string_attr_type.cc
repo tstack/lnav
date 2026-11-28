@@ -54,6 +54,8 @@ constexpr string_attr_type<std::string> SA_STACK_FRAME("stack-frame");
 constexpr string_attr_type<std::string> SA_STACK_FRAME_HREF("stack-frame-href");
 constexpr string_attr_type<std::string> SA_OPID_VALUE("opid-value");
 constexpr string_attr_type<std::string> SA_THREAD_ID_VALUE("thread-id-value");
+constexpr string_attr_type<std::string> SA_LEVEL_VALUE("level-value");
+constexpr string_attr_type<std::string> SA_SRC_LOC_VALUE("src-loc-value");
 
 constexpr string_attr_type<std::string> VC_ANCHOR("anchor");
 constexpr string_attr_type<role_t> VC_ROLE("role");

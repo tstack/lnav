@@ -911,8 +911,10 @@ CREATE TABLE lnav_db.all_thread_opids (
                     // Not recorded by the scan: read the message.
                     values.clear();
                     sa.clear();
-                    lf->read_full_message(ll, values.lvv_sbr);
-                    values.lvv_sbr.erase_ansi();
+                    lf->read_full_message(
+                        ll,
+                        values.lvv_sbr,
+                        logfile::read_message_options::erasing_ansi());
                     format->annotate(lf.get(), line, sa, values);
                     tid = values.lvv_thread_id_value.value_or(
                         string_fragment::invalid());

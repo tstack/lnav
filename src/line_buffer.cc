@@ -635,8 +635,8 @@ line_buffer::get_alt_buffer_residency() const
 void
 line_buffer::resize_buffer(size_t new_max)
 {
-    if (((this->lb_compressed && new_max <= MAX_COMPRESSED_BUFFER_SIZE)
-         || (!this->lb_compressed && new_max <= MAX_LINE_BUFFER_SIZE))
+    if (((this->is_decompressing() && new_max <= MAX_COMPRESSED_BUFFER_SIZE)
+         || (!this->is_decompressing() && new_max <= MAX_LINE_BUFFER_SIZE))
         && !this->lb_buffer.has_capacity_for(new_max))
     {
         log_info("fd(%d): increasing line buffer size from %zd to %zd at %lld",
@@ -1017,7 +1017,17 @@ line_buffer::fill_range(file_off_t start,
         this->lb_file_offset = this->lb_loader_file_offset.value();
         this->lb_loader_file_offset = std::nullopt;
         this->lb_buffer.swap(this->lb_alt_buffer.value());
-        this->lb_alt_buffer.value().clear();
+        if (this->lb_buffer.full()) {
+            this->lb_alt_buffer.value().clear();
+        } else {
+            // The preload stopped short of filling the buffer, so it reached
+            // the end of the file and there's nothing left to load into the
+            // spare buffer.  Free it: a reader that went through the whole
+            // file would otherwise leave a buffer of up to
+            // MAX_COMPRESSED_BUFFER_SIZE for each file.  A later preload
+            // allocates a new one, see fill_range().
+            this->lb_alt_buffer = std::nullopt;
+        }
         this->lb_line_starts = std::move(this->lb_alt_line_starts);
         this->lb_alt_line_starts.clear();
         this->lb_line_is_utf = std::move(this->lb_alt_line_is_utf);
@@ -1231,7 +1241,7 @@ line_buffer::fill_range(file_off_t start,
                     retval = true;
                 }
 
-                if (this->lb_compressed) {
+                if (this->is_decompressing()) {
                     /*
                      * For compressed files, increase the buffer size so we
                      * don't have to spend as much time uncompressing the data.
@@ -1837,6 +1847,35 @@ line_buffer::quiesce()
     }
 }
 
+void
+line_buffer::release_buffers()
+{
+    this->quiesce();
+    this->lb_loader_future = {};
+    this->lb_loader_file_offset = std::nullopt;
+    this->lb_alt_buffer = std::nullopt;
+    this->lb_alt_line_starts.clear();
+    this->lb_alt_line_is_utf.clear();
+    this->lb_alt_line_has_ansi.clear();
+    this->lb_alt_line_col_widths.clear();
+
+    this->lb_share_manager.invalidate_refs();
+    if (this->lb_buffer.capacity() > DEFAULT_LINE_BUFFER_SIZE) {
+        log_info("fd(%d): releasing line buffer of %zu bytes",
+                 this->lb_fd.get(),
+                 this->lb_buffer.capacity());
+        this->lb_buffer = auto_buffer::alloc(DEFAULT_LINE_BUFFER_SIZE);
+    } else {
+        this->lb_buffer.clear();
+    }
+    this->lb_line_starts.clear();
+    this->lb_line_is_utf.clear();
+    this->lb_line_has_ansi.clear();
+    this->lb_line_col_widths.clear();
+    this->lb_next_line_start_index = 0;
+    this->lb_next_buffer_offset = 0;
+}
+
 static std::filesystem::path
 line_buffer_cache_path()
 {
@@ -1893,6 +1932,7 @@ line_buffer::enable_cache(const cache_progress_cb& on_progress)
         auto open_res = lnav::filesystem::open_file(cached_file_path, O_RDWR);
         if (open_res.isOk()) {
             this->lb_cached_fd = open_res.unwrap();
+            this->release_buffers();
             return;
         }
         std::filesystem::remove(cached_done_path);
@@ -1958,6 +1998,7 @@ line_buffer::enable_cache(const cache_progress_cb& on_progress)
     lnav::filesystem::create_file(cached_done_path, O_WRONLY, 0600);
 
     this->lb_cached_fd = std::move(write_fd);
+    this->release_buffers();
 }
 
 std::future<void>
