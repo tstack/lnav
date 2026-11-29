@@ -805,6 +805,7 @@ namespace lnav_rs_ext {
   struct Message;
   struct CompileResult2;
   struct FindLogOptions;
+  struct StatementSrc;
   struct FindLogResultJson;
   struct VarPair;
   struct SourceDetails;
@@ -917,21 +918,42 @@ struct CompileResult2 final {
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogOptions
 struct FindLogOptions final {
   bool extract_variables CXX_DEFAULT_VALUE(false);
+  // Whether to copy the statement's pattern, which a caller that only
+  // wants the schema doesn't read.
+  bool pattern CXX_DEFAULT_VALUE(false);
   bool fallback CXX_DEFAULT_VALUE(false);
 
   using IsRelocatable = ::std::true_type;
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogOptions
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementSrc
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementSrc
+// A statement's source details, from log_statement_src(), with its
+// strings in the arena the caller passed.
+struct StatementSrc final {
+  // Whether the statement was found; the rest is empty when not.
+  bool found CXX_DEFAULT_VALUE(false);
+  // The details as JSON, like log_msg_src.
+  ::string_fragment json;
+  // The file and line from the details, so they needn't be parsed.
+  ::string_fragment file;
+  ::std::size_t begin_line CXX_DEFAULT_VALUE(0);
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementSrc
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
 // A statement found for a message, with its strings in the arena the
-// caller passed, so they are valid until it is reset or rolled back.
+// caller passed, so they are valid until it is reset or rolled back.  Its
+// source details aren't here: most matches are of a statement the caller
+// has seen, so log_statement_src() gives them from the schema, once.
 struct FindLogResultJson final {
   // Whether a statement was found; the rest is empty when not.
   bool found CXX_DEFAULT_VALUE(false);
-  // The statement's source details as JSON, which the schema hashes.
-  ::string_fragment src;
+  // Empty unless it was asked for (`FindLogOptions::pattern`).
   ::string_fragment pattern;
   // The values of the statement's variables as a JSON array, empty
   // unless they were asked for (`FindLogOptions::extract_variables`).
@@ -941,6 +963,9 @@ struct FindLogResultJson final {
   // a statement that is almost all placeholders, such as `"%s: %s"`,
   // or a `printf()`.  For a log without levels, like dmesg's.
   ::lnav_rs_ext::StmtLevel level;
+  // log2src's ID for the statement, written out: the log_msg_schema of its
+  // messages, which find_log_statement_by_schema_json() takes.
+  ::string_fragment schema;
 
   using IsRelocatable = ::std::true_type;
 };
@@ -976,8 +1001,9 @@ struct SourceDetails final {
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResult
 struct FindLogResult final {
   ::lnav_rs_ext::SourceDetails src;
-  // `src` as `find_log_statement_json()` gives it, which the schema hashes.
-  ::rust::String src_json;
+  // log2src's ID for the statement, written out, like `FindLogResultJson::schema`;
+  // empty for one that isn't matched to messages.
+  ::rust::String schema;
   ::rust::String pattern;
   // The statement's level, or `unknown` if log2src could not tell,
   // like for a `printf()`.
@@ -1183,6 +1209,26 @@ void discover_srcs() noexcept;
 // holds the matcher for as long as it runs: `busy` is set and nothing is
 // found when one is.
 ::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
+
+// The statement whose messages have `schema`, from an earlier
+// find_log_statement_json(), and, with `options.extract_variables`, the values
+// of its variables in `body`, the message it was found for: what
+// find_log_statement_json() gives for the message, without matching it again.
+// Nothing is found for a schema that isn't a statement's, or names none any
+// more, since its file changed, or when the statement produced none of `body`;
+// match the message then.  The level is always `unknown`, since whether the
+// statement explains enough of the message takes the match.
+::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
+
+// The source details of the statement whose messages have `schema`, from
+// an earlier find_log_statement_json(), copied into `arena`.  Nothing is
+// found for a schema that isn't a statement's, or names none any more,
+// since its file changed.
+::lnav_rs_ext::StatementSrc log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena) noexcept;
+
+// Like log_statement_src(), but doesn't wait for a source scan: `busy` is
+// set and nothing is found when one runs.
+::lnav_rs_ext::StatementSrc try_log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
 
 ::rust::Vec<::lnav_rs_ext::FindLogResult> get_log_statements_for(::rust::Str file) noexcept;
 

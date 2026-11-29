@@ -364,6 +364,7 @@ logfile::stmt_ids::counters::merge(const counters& rhs)
     this->mc_shared_interns += rhs.mc_shared_interns;
     this->mc_sample_ns += rhs.mc_sample_ns;
     this->mc_samples += rhs.mc_samples;
+    this->mc_sample_rematches += rhs.mc_sample_rematches;
     this->mc_statements += rhs.mc_statements;
     this->mc_stmt_levels += rhs.mc_stmt_levels;
     this->mc_src_locations += rhs.mc_src_locations;

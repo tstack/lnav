@@ -392,9 +392,14 @@ public:
             uint64_t mc_intern_ns{0};
             /** Interns that weren't in the worker's own cache. */
             uint64_t mc_shared_interns{0};
-            /** sample_vars(), and how many of its calls matched again. */
+            /** sample_vars(), and how many messages it sampled. */
             uint64_t mc_sample_ns{0};
             uint64_t mc_samples{0};
+            /**
+             * Samples whose variables log2src couldn't find from the
+             * statement's id, so the message was matched again.
+             */
+            uint64_t mc_sample_rematches{0};
 
             /** What the messages were mapped to. */
             uint64_t mc_statements{0};

@@ -155,16 +155,11 @@ CREATE TABLE lnav_db.source_log_stmt (
             case log_stmt_col::path:
                 to_sqlite(ctx, (std::string) stmt.src.file);
                 break;
-            case log_stmt_col::schema: {
-                // The log_msg_schema of the messages logged by this statement.
-                char schema_buf[hasher::STRING_SIZE];
-                all_logs_vtab::statement_schema(
-                    string_fragment::from(stmt.src_json),
-                    string_fragment::from(stmt.pattern),
-                    schema_buf);
-                to_sqlite(ctx, string_fragment::from(schema_buf));
+            case log_stmt_col::schema:
+                // The log_msg_schema of the messages logged by this
+                // statement: log2src's ID for it.
+                to_sqlite(ctx, (std::string) stmt.schema);
                 break;
-            }
             case log_stmt_col::search_path:
                 to_sqlite(ctx, vc.c_path);
                 break;

@@ -4,18 +4,18 @@ extern crate alloc;
 mod arena;
 mod ext_access;
 
+use crate::arena::{ArenaWriter, StringFragment};
 use crate::ext_access::{set_login_otp, start_server, stop_server};
 use crate::ffi::{
     get_lnav_log_level, notify_completion, notify_pollers, ExtError, ExtProgress, FindLogOptions,
-    FindLogResult, FindLogResultJson, LnavLogLevel, SourceDetails, StartExtResult, Status,
-    StmtLevel, VarPair,
+    FindLogResult, FindLogResultJson, LnavLogLevel, SourceDetails, StartExtResult, StatementSrc,
+    Status, StmtLevel, VarPair,
 };
-use crate::arena::{ArenaWriter, StringFragment};
 use cxx::UniquePtr;
 use log::{info, Level, Log, Metadata, Record};
 use log2src::{
     Cache, LogError, LogLevel, LogMapping, LogMatchOptions, LogMatcher, LogRefBuilder,
-    ProgressTracker, ProgressUpdate, StatementRef, VariablePair, WorkInfo,
+    ProgressTracker, ProgressUpdate, StatementId, StatementRef, VariablePair, WorkInfo,
 };
 use miette::Diagnostic;
 use prqlc::{DisplayOptions, Target};
@@ -27,8 +27,8 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, RwLockReadGuard, TryLockError};
 use std::time::Duration;
@@ -211,16 +211,32 @@ mod ffi {
 
     struct FindLogOptions {
         pub extract_variables: bool,
+        /// Whether to copy the statement's pattern, which a caller that only
+        /// wants the schema doesn't read.
+        pub pattern: bool,
         pub fallback: bool,
     }
 
+    /// A statement's source details, from log_statement_src(), with its
+    /// strings in the arena the caller passed.
+    struct StatementSrc {
+        /// Whether the statement was found; the rest is empty when not.
+        pub found: bool,
+        /// The details as JSON, like log_msg_src.
+        pub json: string_fragment,
+        /// The file and line from the details, so they needn't be parsed.
+        pub file: string_fragment,
+        pub begin_line: usize,
+    }
+
     /// A statement found for a message, with its strings in the arena the
-    /// caller passed, so they are valid until it is reset or rolled back.
+    /// caller passed, so they are valid until it is reset or rolled back.  Its
+    /// source details aren't here: most matches are of a statement the caller
+    /// has seen, so log_statement_src() gives them from the schema, once.
     struct FindLogResultJson {
         /// Whether a statement was found; the rest is empty when not.
         pub found: bool,
-        /// The statement's source details as JSON, which the schema hashes.
-        pub src: string_fragment,
+        /// Empty unless it was asked for (`FindLogOptions::pattern`).
         pub pattern: string_fragment,
         /// The values of the statement's variables as a JSON array, empty
         /// unless they were asked for (`FindLogOptions::extract_variables`).
@@ -230,6 +246,9 @@ mod ffi {
         /// a statement that is almost all placeholders, such as `"%s: %s"`,
         /// or a `printf()`.  For a log without levels, like dmesg's.
         pub level: StmtLevel,
+        /// log2src's ID for the statement, written out: the log_msg_schema of its
+        /// messages, which find_log_statement_by_schema_json() takes.
+        pub schema: string_fragment,
     }
 
     struct VarPair {
@@ -251,8 +270,9 @@ mod ffi {
 
     struct FindLogResult {
         pub src: SourceDetails,
-        /// `src` as `find_log_statement_json()` gives it, which the schema hashes.
-        pub src_json: String,
+        /// log2src's ID for the statement, written out, like `FindLogResultJson::schema`;
+        /// empty for one that isn't matched to messages.
+        pub schema: String,
         pub pattern: String,
         /// The statement's level, or `unknown` if log2src could not tell,
         /// like for a `printf()`.
@@ -468,6 +488,35 @@ mod ffi {
             arena: Pin<&mut char_arena>,
             busy: &mut bool,
         ) -> FindLogResultJson;
+
+        /// The statement whose messages have `schema`, from an earlier
+        /// find_log_statement_json(), and, with `options.extract_variables`, the values
+        /// of its variables in `body`, the message it was found for: what
+        /// find_log_statement_json() gives for the message, without matching it again.
+        /// Nothing is found for a schema that isn't a statement's, or names none any
+        /// more, since its file changed, or when the statement produced none of `body`;
+        /// match the message then.  The level is always `unknown`, since whether the
+        /// statement explains enough of the message takes the match.
+        fn find_log_statement_by_schema_json(
+            schema: &str,
+            body: &str,
+            options: &FindLogOptions,
+            arena: Pin<&mut char_arena>,
+        ) -> FindLogResultJson;
+
+        /// The source details of the statement whose messages have `schema`, from
+        /// an earlier find_log_statement_json(), copied into `arena`.  Nothing is
+        /// found for a schema that isn't a statement's, or names none any more,
+        /// since its file changed.
+        fn log_statement_src(schema: &str, arena: Pin<&mut char_arena>) -> StatementSrc;
+
+        /// Like log_statement_src(), but doesn't wait for a source scan: `busy` is
+        /// set and nothing is found when one runs.
+        fn try_log_statement_src(
+            schema: &str,
+            arena: Pin<&mut char_arena>,
+            busy: &mut bool,
+        ) -> StatementSrc;
 
         fn get_log_statements_for(file: &str) -> Vec<FindLogResult>;
 
@@ -697,8 +746,9 @@ fn get_status() -> ExtProgress {
     retval
 }
 
-impl From<StatementRef<'_>> for FindLogResult {
-    fn from(value: StatementRef<'_>) -> Self {
+impl FindLogResult {
+    /// The statement `value`, from `matcher`, which gives its ID.
+    fn new(matcher: &LogMatcher, value: StatementRef<'_>) -> Self {
         let details = SourceDetailsBorrowed::from(&value);
         Self {
             src: SourceDetails {
@@ -710,7 +760,10 @@ impl From<StatementRef<'_>> for FindLogResult {
                 block_id: details.block_id,
                 language: details.language,
             },
-            src_json: details.to_json(),
+            schema: matcher
+                .statement_id(value)
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
             pattern: value.pattern_source().into_owned(),
             level: value.level.into(),
             variables: vec![],
@@ -776,7 +829,7 @@ fn find_log_statement(
         ..
     }) = log_matcher.match_log_statement(&log_ref, &LogMatchOptions::default())
     {
-        let retval: FindLogResult = src_ref.into();
+        let retval = FindLogResult::new(&log_matcher, src_ref);
         UniquePtr::new(retval.with_variables(variables))
     } else {
         UniquePtr::null()
@@ -806,14 +859,6 @@ impl<'a> From<&StatementRef<'a>> for SourceDetailsBorrowed<'a> {
             block_id: stmt.stmt.block_id,
             language: stmt.language().as_str(),
         }
-    }
-}
-
-impl SourceDetailsBorrowed<'_> {
-    /// The statement's source details as JSON, the same everywhere they are
-    /// given out, since `log_msg_schema` is a hash of this text.
-    fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap()
     }
 }
 
@@ -860,10 +905,36 @@ impl FindLogResultJson {
     fn not_found() -> Self {
         Self {
             found: false,
-            src: StringFragment::empty(),
             pattern: StringFragment::empty(),
             variables: StringFragment::empty(),
             level: StmtLevel::unknown,
+            schema: StringFragment::empty(),
+        }
+    }
+
+    /// A statement that was found, with its strings in `writer`'s arena.
+    fn found(
+        writer: &mut ArenaWriter,
+        id: StatementId,
+        src_ref: &StatementRef,
+        pattern: bool,
+        variables: Option<&[VariablePair]>,
+        level: StmtLevel,
+    ) -> Self {
+        Self {
+            found: true,
+            pattern: if pattern {
+                writer.copy(&src_ref.pattern_source())
+            } else {
+                StringFragment::empty()
+            },
+            // Still a JSON array when they weren't extracted: it's stored as a
+            // JSON value either way.
+            variables: variables.map_or(StringFragment::from_static("[]"), |variables| {
+                writer.copy_json(variables)
+            }),
+            level,
+            schema: writer.copy_display(&id),
         }
     }
 }
@@ -884,43 +955,116 @@ fn match_log_statement_json(
         .with_body(Some(body))
         .build(body);
 
-    let Some(mapping) = log_matcher.match_log_statement(
-        &log_ref,
-        &LogMatchOptions {
-            extract_variables: options.extract_variables,
-            fallback: options.fallback,
-        },
-    ) else {
+    // Only the statement is found here; its values are extracted after, and
+    // only when asked for, from the message and the statement's id.
+    let Some(found) = log_matcher.match_statement(&log_ref, options.fallback) else {
         return FindLogResultJson::not_found();
     };
-    let explains_message = mapping.explains_message();
-    let LogMapping {
-        variables,
-        src_ref: Some(src_ref),
-        ..
-    } = mapping
-    else {
+    let Some(src_ref) = log_matcher.statement(found.id) else {
         return FindLogResultJson::not_found();
     };
-    // Serialized and copied straight into the arena: the same JSON as
-    // SourceDetailsBorrowed::to_json(), since the schema hashes it.
+    let variables = options.extract_variables.then(|| {
+        // The statement just matched the body, so it produced some of it.
+        log_matcher
+            .extract_variables(found.id, log_ref.body())
+            .unwrap_or_default()
+    });
+    let level = if found.explains_message {
+        src_ref.level.into()
+    } else {
+        StmtLevel::unknown
+    };
+    FindLogResultJson::found(
+        &mut ArenaWriter::new(arena),
+        found.id,
+        &src_ref,
+        options.pattern,
+        variables.as_deref(),
+        level,
+    )
+}
+
+fn find_log_statement_by_schema_json(
+    schema: &str,
+    body: &str,
+    options: &FindLogOptions,
+    arena: Pin<&mut ffi::char_arena>,
+) -> FindLogResultJson {
+    // A schema from the message's source location or text isn't an ID.
+    let Ok(id) = schema.parse::<StatementId>() else {
+        return FindLogResultJson::not_found();
+    };
+    let log_matcher = LOG_MATCHER.read().unwrap();
+    let Some(src_ref) = log_matcher.statement(id) else {
+        return FindLogResultJson::not_found();
+    };
+    let variables = if options.extract_variables {
+        let Some(variables) = log_matcher.extract_variables(id, body) else {
+            return FindLogResultJson::not_found();
+        };
+        Some(variables)
+    } else {
+        None
+    };
+    FindLogResultJson::found(
+        &mut ArenaWriter::new(arena),
+        id,
+        &src_ref,
+        options.pattern,
+        variables.as_deref(),
+        StmtLevel::unknown,
+    )
+}
+
+impl StatementSrc {
+    fn not_found() -> Self {
+        Self {
+            found: false,
+            json: StringFragment::empty(),
+            file: StringFragment::empty(),
+            begin_line: 0,
+        }
+    }
+}
+
+fn log_statement_src(schema: &str, arena: Pin<&mut ffi::char_arena>) -> StatementSrc {
+    let log_matcher = LOG_MATCHER.read().unwrap();
+    statement_src(&log_matcher, schema, arena)
+}
+
+fn try_log_statement_src(
+    schema: &str,
+    arena: Pin<&mut ffi::char_arena>,
+    busy: &mut bool,
+) -> StatementSrc {
+    let Some(log_matcher) = try_read_matcher() else {
+        *busy = true;
+        return StatementSrc::not_found();
+    };
+    *busy = false;
+    statement_src(&log_matcher, schema, arena)
+}
+
+fn statement_src(
+    log_matcher: &LogMatcher,
+    schema: &str,
+    arena: Pin<&mut ffi::char_arena>,
+) -> StatementSrc {
+    // A schema from the message's source location or text isn't an ID.
+    let Ok(id) = schema.parse::<StatementId>() else {
+        return StatementSrc::not_found();
+    };
+    let Some(src_ref) = log_matcher.statement(id) else {
+        return StatementSrc::not_found();
+    };
+    let details = SourceDetailsBorrowed::from(&src_ref);
     let mut writer = ArenaWriter::new(arena);
-    FindLogResultJson {
+    StatementSrc {
         found: true,
-        src: writer.copy_json(&SourceDetailsBorrowed::from(&src_ref)),
-        pattern: writer.copy(&src_ref.pattern_source()),
-        // Still a JSON array when they weren't extracted: it's stored as a
-        // JSON value either way.
-        variables: if options.extract_variables {
-            writer.copy_json(&variables)
-        } else {
-            StringFragment::from_static("[]")
-        },
-        level: if explains_message {
-            src_ref.level.into()
-        } else {
-            StmtLevel::unknown
-        },
+        // Serialized and copied straight into the arena.
+        json: writer.copy_json(&details),
+        file: writer.copy(details.file),
+        begin_line: details.begin_line,
     }
 }
 
@@ -960,7 +1104,11 @@ fn log_statements_for(matcher: &LogMatcher, path_str: &str) -> Vec<FindLogResult
     let mut retval = vec![];
 
     for stmts in matcher.find_source_file_statements(path) {
-        retval.extend(stmts.statements().map(|src_ref| src_ref.into()));
+        retval.extend(
+            stmts
+                .statements()
+                .map(|src_ref| FindLogResult::new(matcher, src_ref)),
+        );
     }
     retval
 }
@@ -1021,17 +1169,15 @@ fn try_find_src_file_frag(
         return StringFragment::empty();
     };
     *busy = false;
-    with_src_file(&matcher, path_str, |path| ArenaWriter::new(arena).copy(path))
-        .unwrap_or_default()
+    with_src_file(&matcher, path_str, |path| {
+        ArenaWriter::new(arena).copy(path)
+    })
+    .unwrap_or_default()
 }
 
 /// Calls `f` with the path of `path_str`'s file under the source roots, if there is one.  The
 /// path is borrowed from the matcher, so only `f` copies it.
-fn with_src_file<R>(
-    matcher: &LogMatcher,
-    path_str: &str,
-    f: impl FnOnce(&str) -> R,
-) -> Option<R> {
+fn with_src_file<R>(matcher: &LogMatcher, path_str: &str, f: impl FnOnce(&str) -> R) -> Option<R> {
     let path = matcher.find_file(Path::new(path_str))?.path;
     Some(f(&path.to_string_lossy()))
 }

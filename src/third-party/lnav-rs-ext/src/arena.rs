@@ -5,6 +5,8 @@ use crate::ffi;
 use cxx::{type_id, ExternType};
 use serde::Serialize;
 use std::cell::RefCell;
+use std::fmt::Display;
+use std::io::Write;
 use std::os::raw::c_char;
 use std::pin::Pin;
 
@@ -71,6 +73,16 @@ impl<'a> ArenaWriter<'a> {
     pub fn copy(&mut self, s: &str) -> StringFragment {
         debug_assert!(s.len() <= i32::MAX as usize);
         ffi::arena_copy(self.arena.as_mut(), s)
+    }
+
+    /// `v` as `to_string()` writes it, in the arena.
+    pub fn copy_display<T: Display + ?Sized>(&mut self, v: &T) -> StringFragment {
+        SCRATCH.with_borrow_mut(|buf| {
+            buf.clear();
+            write!(buf, "{v}").unwrap();
+            // Display writes a str.
+            self.copy(unsafe { std::str::from_utf8_unchecked(buf) })
+        })
     }
 
     /// `v` as JSON, in the arena.

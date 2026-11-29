@@ -210,17 +210,6 @@ all_logs_vtab::extract(const log_cursor::extract_context& ec,
         ec, lf, line_number, sa, sub_values, values);
 }
 
-void
-all_logs_vtab::statement_schema(const string_fragment& src_json,
-                                const string_fragment& pattern,
-                                char buf[hasher::STRING_SIZE])
-{
-    hasher h;
-    h.update(src_json);
-    h.update(pattern);
-    h.to_string(buf);
-}
-
 std::optional<std::string>
 all_logs_vtab::src_location_schema(const log_format* format,
                                    const logline_value_vector& values)
@@ -247,22 +236,47 @@ all_logs_vtab::schema_body(const shared_buffer_ref& sbr,
     return sbr.to_string_fragment(body);
 }
 
-all_logs_vtab::stmt_lookup
-all_logs_vtab::statement_src_at(logfile& lf, logfile::const_iterator ll)
+std::optional<all_logs_vtab::src_location>
+all_logs_vtab::statement_location_at(logfile& lf, logfile::const_iterator ll)
 {
-    return statement_at(lf, ll, true);
+    const auto line_number = std::distance(lf.cbegin(), ll);
+    const auto stmt = alv_line_stmt != nullptr
+        ? alv_line_stmt(&lf, line_number)
+        : line_stmt{line_stmt_unmapped{}};
+    if (stmt.is<line_stmt_mapped>()) {
+        // The map's copy, which it has even while a source scan runs.
+        const auto& mapped = stmt.get<line_stmt_mapped>();
+        if (mapped.lsm_kind != schema_kind::statement
+            || mapped.lsm_file == nullptr)
+        {
+            return std::nullopt;
+        }
+        return src_location{*mapped.lsm_file, mapped.lsm_begin_line};
+    }
+    if (stmt.is<line_stmt_unmatched>()) {
+        return std::nullopt;
+    }
+
+#ifdef HAVE_RUST_DEPS
+    auto schema = statement_schema_at(lf, ll);
+    if (!schema.is<std::string>()) {
+        return std::nullopt;
+    }
+    ArenaAlloc::Alloc<char> arena{1024};
+    auto busy = false;
+    auto src = statement_src(
+        string_fragment::from(schema.get<std::string>()), arena, &busy);
+    if (!src.found) {
+        return std::nullopt;
+    }
+    return src_location{src.file.to_string(), src.begin_line};
+#else
+    return std::nullopt;
+#endif
 }
 
 all_logs_vtab::stmt_lookup
 all_logs_vtab::statement_schema_at(logfile& lf, logfile::const_iterator ll)
-{
-    return statement_at(lf, ll, false);
-}
-
-all_logs_vtab::stmt_lookup
-all_logs_vtab::statement_at(logfile& lf,
-                            logfile::const_iterator ll,
-                            bool is_src)
 {
     const auto line_number = std::distance(lf.cbegin(), ll);
     const auto stmt = alv_line_stmt != nullptr
@@ -270,12 +284,10 @@ all_logs_vtab::statement_at(logfile& lf,
         : line_stmt{line_stmt_unmapped{}};
     if (stmt.is<line_stmt_mapped>()) {
         const auto& mapped = stmt.get<line_stmt_mapped>();
-        if (mapped.lsm_kind != schema_kind::statement
-            || (is_src && mapped.lsm_src == nullptr))
-        {
+        if (mapped.lsm_kind != schema_kind::statement) {
             return stmt_lookup_none{};
         }
-        return std::string(is_src ? *mapped.lsm_src : *mapped.lsm_schema);
+        return *mapped.lsm_schema;
     }
     if (stmt.is<line_stmt_unmatched>()) {
         return stmt_lookup_none{};
@@ -292,11 +304,12 @@ all_logs_vtab::statement_at(logfile& lf,
     string_attrs_t sa;
     lf.get_format_ptr()->annotate(&lf, line_number, sa, values);
     auto busy = false;
+    // Only the schema is wanted.
     auto find_res = find_statement(sbr,
                                    sa,
                                    values,
                                    level_hint(lf, ll),
-                                   false,
+                                   lnav_rs_ext::FindLogOptions{},
                                    values.lvv_allocator,
                                    &busy);
     if (busy) {
@@ -305,12 +318,7 @@ all_logs_vtab::statement_at(logfile& lf,
     if (!find_res) {
         return stmt_lookup_none{};
     }
-    if (is_src) {
-        return find_res->src.to_string();
-    }
-    char schema_buf[hasher::STRING_SIZE];
-    statement_schema(find_res->src, find_res->pattern, schema_buf);
-    return std::string(schema_buf);
+    return find_res->schema.to_string();
 #else
     return stmt_lookup_none{};
 #endif
@@ -331,7 +339,7 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
                               const string_attrs_t& sa,
                               const logline_value_vector& values,
                               log_level_t level,
-                              bool extract_variables,
+                              const lnav_rs_ext::FindLogOptions& parts,
                               ArenaAlloc::Alloc<char>& arena,
                               bool* busy)
 {
@@ -358,22 +366,19 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
             = lnav_rs_ext::to_rust_str(values.lvv_src_file_value);
         auto body_str = lnav_rs_ext::to_rust_str(body_sf);
 
-        auto find_options = lnav_rs_ext::FindLogOptions{
-            .extract_variables = extract_variables,
-        };
         auto res = busy != nullptr
             ? lnav_rs_ext::try_find_log_statement_json(file_rust_str,
                                                        lineno,
                                                        to_stmt_level(level),
                                                        body_str,
-                                                       find_options,
+                                                       parts,
                                                        arena,
                                                        *busy)
             : lnav_rs_ext::find_log_statement_json(file_rust_str,
                                                    lineno,
                                                    to_stmt_level(level),
                                                    body_str,
-                                                   find_options,
+                                                   parts,
                                                    arena);
         if (!res.found) {
             return std::nullopt;
@@ -381,6 +386,53 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
         return res;
     } catch (const std::exception& e) {
         log_error("find_log_statement_json failed: %s", e.what());
+        return std::nullopt;
+    }
+}
+
+lnav_rs_ext::StatementSrc
+all_logs_vtab::statement_src(const string_fragment& schema,
+                             ArenaAlloc::Alloc<char>& arena,
+                             bool* busy)
+{
+    try {
+        auto schema_str = lnav_rs_ext::to_rust_str(schema);
+        return busy != nullptr
+            ? lnav_rs_ext::try_log_statement_src(schema_str, arena, *busy)
+            : lnav_rs_ext::log_statement_src(schema_str, arena);
+    } catch (const std::exception& e) {
+        log_error("log_statement_src failed: %s", e.what());
+        return lnav_rs_ext::StatementSrc{};
+    }
+}
+
+std::optional<lnav_rs_ext::FindLogResultJson>
+all_logs_vtab::find_statement_by_schema(
+    const string_fragment& schema,
+    const shared_buffer_ref& sbr,
+    const string_attrs_t& sa,
+    const lnav_rs_ext::FindLogOptions& parts,
+    ArenaAlloc::Alloc<char>& arena)
+{
+    // The same body find_statement() matched, so the values are found in
+    // the same text.
+    auto body_sf = schema_body(sbr, sa);
+    if (body_sf.empty()) {
+        return std::nullopt;
+    }
+
+    try {
+        auto res = lnav_rs_ext::find_log_statement_by_schema_json(
+            lnav_rs_ext::to_rust_str(schema),
+            lnav_rs_ext::to_rust_str(body_sf),
+            parts,
+            arena);
+        if (!res.found) {
+            return std::nullopt;
+        }
+        return res;
+    } catch (const std::exception& e) {
+        log_error("find_log_statement_by_schema_json failed: %s", e.what());
         return std::nullopt;
     }
 }
@@ -671,7 +723,7 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
             values.lvv_values.emplace_back(
                 this->lsc_schema_meta,
                 permanent_fragment{string_fragment::from(*mapped.lsm_schema)});
-            if (is_statement) {
+            if (is_statement && mapped.lsm_src != nullptr) {
                 values.lvv_values.emplace_back(
                     this->lsc_src_meta,
                     permanent_fragment{string_fragment::from(*mapped.lsm_src)});
@@ -697,26 +749,59 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
 #ifdef HAVE_RUST_DEPS
     // The statement's strings go in the row's arena, which lasts as long as
     // the values do, so they become values without a copy.
-    auto find_res = unmatched
-        ? std::nullopt
-        : all_logs_vtab::find_statement(
-              line,
-              sa,
-              msg_values,
-              all_logs_vtab::level_hint(*lf, lf->begin() + line_number),
-              ec.is_column_used(this->lsc_values_meta),
-              values.lvv_allocator);
+    const auto want_pattern = ec.is_column_used(this->lsc_msg_meta);
+    const auto parts = lnav_rs_ext::FindLogOptions{
+        .extract_variables = ec.is_column_used(this->lsc_values_meta),
+        .pattern = want_pattern,
+    };
+    std::optional<lnav_rs_ext::FindLogResultJson> find_res;
+    // The map's copy of the statement's source details, when find_res is
+    // the map's statement.
+    const std::string* map_src = nullptr;
+    if (is_statement) {
+        // A statement's schema is log2src's ID for it, so its pattern and
+        // the values in this message don't take matching the message again.
+        find_res = all_logs_vtab::find_statement_by_schema(
+            string_fragment::from(*stmt.get<line_stmt_mapped>().lsm_schema),
+            line,
+            sa,
+            parts,
+            values.lvv_allocator);
+        if (find_res) {
+            map_src = stmt.get<line_stmt_mapped>().lsm_src;
+        }
+    }
+    if (!find_res && !unmatched) {
+        find_res = all_logs_vtab::find_statement(
+            line,
+            sa,
+            msg_values,
+            all_logs_vtab::level_hint(*lf, lf->begin() + line_number),
+            parts,
+            values.lvv_allocator);
+    }
     if (find_res) {
-        char schema_buf[hasher::STRING_SIZE];
-        all_logs_vtab::statement_schema(
-            find_res->src, find_res->pattern, schema_buf);
-        values.lvv_values.emplace_back(this->lsc_msg_meta, find_res->pattern);
-        values.lvv_values.emplace_back(
-            this->lsc_schema_meta,
-            string_fragment::from(schema_buf).to_owned(values.lvv_allocator));
+        if (want_pattern) {
+            values.lvv_values.emplace_back(this->lsc_msg_meta,
+                                           find_res->pattern);
+        }
+        values.lvv_values.emplace_back(this->lsc_schema_meta,
+                                       find_res->schema);
         values.lvv_values.emplace_back(this->lsc_values_meta,
                                        find_res->variables);
-        values.lvv_values.emplace_back(this->lsc_src_meta, find_res->src);
+        // Not in what was found, since it's the same for each message of
+        // the statement: from the map, or looked up when the column is read.
+        if (map_src != nullptr) {
+            values.lvv_values.emplace_back(
+                this->lsc_src_meta,
+                permanent_fragment{string_fragment::from(*map_src)});
+        } else if (ec.is_column_used(this->lsc_src_meta)) {
+            values.lvv_values.emplace_back(
+                this->lsc_src_meta,
+                all_logs_vtab::statement_src(find_res->schema,
+                                             values.lvv_allocator)
+                    .json);
+        }
         values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
                                        KIND_STATEMENT);
     } else

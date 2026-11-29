@@ -40,7 +40,6 @@
 #include "logfile.hh"
 #include "logline_window.hh"
 #include "pcrepp/pcre2pp.hh"
-#include "yajlpp/yajlpp.hh"
 
 #ifdef HAVE_RUST_DEPS
 #    include "lnav_rs_ext.cxx.hh"
@@ -362,11 +361,7 @@ statement_filter::resolve()
         return retval;
     }
 
-    char schema_buf[hasher::STRING_SIZE];
-    all_logs_vtab::statement_schema(string_fragment::from(found->src_json),
-                                    string_fragment::from(found->pattern),
-                                    schema_buf);
-    auto schema = std::string(schema_buf);
+    auto schema = (std::string) found->schema;
     auto new_line = (size_t) found->src.begin_line;
     if (this->sf_state != state_t::resolved || schema != this->sf_schema) {
         retval.rr_changed = true;
@@ -461,28 +456,11 @@ short_location(const std::string& path, size_t line)
 std::optional<std::string>
 location_at(::logfile& lf, ::logfile::const_iterator ll)
 {
-    auto src = all_logs_vtab::statement_src_at(lf, ll);
-    if (!src.is<std::string>()) {
+    auto loc = all_logs_vtab::statement_location_at(lf, ll);
+    if (!loc) {
         return std::nullopt;
     }
-    const auto& src_json = src.get<std::string>();
-
-    static const char* FILE_PATH[] = {"file", nullptr};
-    static const char* LINE_PATH[] = {"begin_line", nullptr};
-    char errbuf[256];
-    auto_mem<yajl_val_s> tree(yajl_tree_free);
-    tree = yajl_tree_parse(src_json.c_str(), errbuf, sizeof(errbuf));
-    if (tree.in() == nullptr) {
-        log_warning("unable to read a statement's source: %s", errbuf);
-        return std::nullopt;
-    }
-    auto* file = yajl_tree_get(tree.in(), FILE_PATH, yajl_t_string);
-    auto* line = yajl_tree_get(tree.in(), LINE_PATH, yajl_t_number);
-    if (file == nullptr || line == nullptr || !YAJL_IS_INTEGER(line)) {
-        return std::nullopt;
-    }
-    return short_location(YAJL_GET_STRING(file),
-                          (size_t) YAJL_GET_INTEGER(line));
+    return short_location(loc->sl_file, loc->sl_line);
 }
 
 std::optional<std::string>

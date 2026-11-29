@@ -45,6 +45,8 @@
 #ifdef HAVE_RUST_DEPS
 namespace lnav_rs_ext {
 struct FindLogResultJson;
+struct FindLogOptions;
+struct StatementSrc;
 enum class StmtLevel : std::uint8_t;
 }
 #endif
@@ -125,11 +127,19 @@ public:
     struct line_stmt_mapped {
         /**
          * log2src's description of the statement, like log_msg_src, or
-         * nullptr when the schema isn't a statement's.  The statement map
-         * keeps its strings for good, in place, so all_logs passes them on
-         * as fragments, without copying.
+         * nullptr when the schema isn't a statement's, or log2src no longer
+         * had the statement when the map looked its description up.  The
+         * statement map keeps its strings for good, in place, so all_logs
+         * passes them on as fragments, without copying.
          */
         const std::string* lsm_src;
+        /**
+         * The statement's file and first line, from the same details as
+         * lsm_src, so they needn't be parsed out of it; nullptr and 0 when
+         * lsm_src is nullptr.
+         */
+        const std::string* lsm_file;
+        size_t lsm_begin_line;
         /** Like log_msg_schema. */
         const std::string* lsm_schema;
         schema_kind lsm_kind;
@@ -145,13 +155,6 @@ public:
     using line_stmt_t = line_stmt (*)(const logfile* lf, uint64_t line_number);
     static line_stmt_t alv_line_stmt;
 
-    /**
-     * Writes the log_msg_schema of messages logged by a statement, given the
-     * statement's JSON description and message pattern, to buf.
-     */
-    static void statement_schema(const string_fragment& src_json,
-                                 const string_fragment& pattern,
-                                 char buf[hasher::STRING_SIZE]);
 
     /**
      * The log_msg_schema of a message log2src found no statement for, when
@@ -191,12 +194,19 @@ public:
     static stmt_lookup statement_schema_at(logfile& lf,
                                            logfile::const_iterator ll);
 
+    /** Where a log statement is in the source. */
+    struct src_location {
+        std::string sl_file;
+        size_t sl_line;
+    };
+
     /**
-     * log2src's description of the statement that logged the message at [ll]
-     * (JSON, like log_msg_src), found like statement_schema_at().
+     * The file and first line of the statement that logged the message at
+     * [ll], found like statement_schema_at(), or nullopt when there's none
+     * or a source scan holds log2src's statements.
      */
-    static stmt_lookup statement_src_at(logfile& lf,
-                                        logfile::const_iterator ll);
+    static std::optional<src_location> statement_location_at(
+        logfile& lf, logfile::const_iterator ll);
 
     /**
      * The level to give find_statement() for a message: its own, or
@@ -214,16 +224,48 @@ public:
      * sbr is the message, sa and values are what the format's annotate()
      * gave for it, and level is the message's level, which breaks ties
      * between statements that match equally well.  The statement's strings
-     * are copied into [arena], so they last until it's reset.  With [busy],
-     * it doesn't wait for a source scan: while one runs, it sets *busy and
-     * returns nullopt.
+     * are copied into [arena], so they last until it's reset; its pattern
+     * and variables only with [parts]' pattern and extract_variables.  With
+     * [busy], it doesn't wait for a source scan: while one runs, it sets
+     * *busy and returns nullopt.
      */
     static std::optional<lnav_rs_ext::FindLogResultJson> find_statement(
         const shared_buffer_ref& sbr,
         const string_attrs_t& sa,
         const logline_value_vector& values,
         log_level_t level,
-        bool extract_variables,
+        const lnav_rs_ext::FindLogOptions& parts,
+        ArenaAlloc::Alloc<char>& arena,
+        bool* busy = nullptr);
+
+    /**
+     * What find_statement() gives for the message in sbr, from the schema of
+     * the statement it found for the message before, without matching the
+     * message again: the statement's strings, as [parts] asks for them, and,
+     * with its extract_variables, the values of its variables in the
+     * message.  nullopt when the schema
+     * names no statement any more (its file changed), or the statement didn't
+     * produce the message; then find_statement() has to match it.  The level
+     * is always unknown, since telling whether the statement is good evidence
+     * for the message's level takes the match.
+     */
+    static std::optional<lnav_rs_ext::FindLogResultJson>
+    find_statement_by_schema(
+        const string_fragment& schema,
+        const shared_buffer_ref& sbr,
+        const string_attrs_t& sa,
+        const lnav_rs_ext::FindLogOptions& parts,
+        ArenaAlloc::Alloc<char>& arena);
+
+    /**
+     * log2src's description of the statement whose messages have [schema],
+     * copied into [arena]: find_statement() leaves it out, since it's the
+     * same for every message of the statement.  Not found for a schema that
+     * isn't a statement's, or names none any more.  With [busy], it doesn't
+     * wait for a source scan: while one runs, it sets *busy.
+     */
+    static lnav_rs_ext::StatementSrc statement_src(
+        const string_fragment& schema,
         ArenaAlloc::Alloc<char>& arena,
         bool* busy = nullptr);
 
@@ -238,11 +280,6 @@ public:
 #endif
 
 private:
-    /** statement_src_at() with [is_src], else statement_schema_at(). */
-    static stmt_lookup statement_at(logfile& lf,
-                                    logfile::const_iterator ll,
-                                    bool is_src);
-
     std::unique_ptr<log_stmt_columns> alv_stmt_columns;
     logline_value_meta alv_format_values_meta;
 };

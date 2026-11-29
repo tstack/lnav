@@ -50,6 +50,20 @@ run_cap_test ${lnav_test} -nN \
     -c ";SELECT begin_line, end_line, language, function_name, qualified_name, block_id, level, pattern, path FROM source_log_stmt('Server.java')" \
     -c ":write-jsonlines-to -"
 
+# Once the statement map has the messages, all_logs reads a statement's
+# pattern and the values in a message with log2src's id for the statement,
+# instead of matching the message again, and gives the same rows as above.
+# The Python log has a message followed by a traceback.
+for src in java python; do
+    run_cap_test ${lnav_test} -n \
+        -c ":add-source-path ${test_dir}/log2src/${src}" \
+        -c ";SELECT count(*) FROM log_stmt_stats" \
+        -c ";SELECT log_line, log_msg_src, log_msg_format, log_msg_values FROM all_logs" \
+        -c ":write-jsonlines-to -" \
+        ${test_dir}/log2src/${src}/${src}-example.0
+done
+
+
 # log_stmt_stats counts the same messages per statement as grouping
 # all_logs does, and follows the LOG view's filters.
 STMT_STATS_CHECK=";SELECT count(*) AS stmts, sum(s.hits = a.n) AS same_hits FROM log_stmt_stats s JOIN (SELECT log_msg_schema AS schema, count(*) AS n FROM all_logs WHERE log_msg_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"

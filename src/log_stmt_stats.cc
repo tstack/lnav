@@ -82,6 +82,17 @@ using namespace std::chrono_literals;
 
 namespace {
 
+#ifdef HAVE_RUST_DEPS
+/**
+ * What the map asks log2src for: matching a line only needs the statement's
+ * schema and level, and sampling needs its variables, never its pattern.
+ */
+const lnav_rs_ext::FindLogOptions MATCH_PARTS{};
+const lnav_rs_ext::FindLogOptions SAMPLE_PARTS{
+    .extract_variables = true,
+};
+#endif
+
 /**
  * The per-line values in a file's map: not looked at yet, no statement (also
  * used for continuation lines, which never start a message), or a statement.
@@ -174,7 +185,13 @@ struct statement {
      * when the schema isn't a statement's.
      */
     std::string s_src;
-    /** Like all_logs.log_msg_schema: hash(src, pattern) for a statement. */
+    /**
+     * The statement's file and first line, from the same details as s_src,
+     * so they needn't be parsed out of it; empty and 0 along with it.
+     */
+    std::string s_file;
+    size_t s_begin_line{0};
+    /** Like all_logs.log_msg_schema: log2src's ID for a statement. */
     std::string s_schema;
     /**
      * For a message-kind schema, the data_parser schema of its pairs alone
@@ -704,15 +721,15 @@ struct stmt_map {
 
     /**
      * The schema's id, from the worker's own [cache] when it has seen the
-     * schema before, else from the shared table.  The [src] and
-     * [pairs_schema] are only used the first time.
+     * schema before, else from the shared table.  The [pairs_schema] is only
+     * used the first time, when a statement's source details are looked up,
+     * since matching doesn't give them.
      */
     uint32_t intern_cached(
         std::unordered_map<string_fragment, uint32_t, frag_hasher, frag_equal>&
             cache,
         ArenaAlloc::Alloc<char>& arena,
         all_logs_vtab::schema_kind kind,
-        const string_fragment& src,
         const string_fragment& schema,
         const string_fragment& pairs_schema,
         uint64_t* shared_count = nullptr)
@@ -725,10 +742,25 @@ struct stmt_map {
         if (shared_count != nullptr) {
             *shared_count += 1;
         }
+        src_details details;
+#ifdef HAVE_RUST_DEPS
+        // Looked up the first time this worker sees the statement, outside
+        // the lock.
+        if (kind == all_logs_vtab::schema_kind::statement) {
+            auto src = all_logs_vtab::statement_src(schema, arena);
+            if (src.found) {
+                details = {src.json, src.file, src.begin_line};
+            } else {
+                log_debug("no source details for statement %.*s",
+                          schema.length(),
+                          schema.data());
+            }
+        }
+#endif
         uint32_t id;
         {
             std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
-            id = this->intern(kind, src, schema, pairs_schema);
+            id = this->intern(kind, details, schema, pairs_schema);
         }
         cache.emplace(schema.to_owned(arena), id);
         return id;
@@ -771,9 +803,16 @@ struct stmt_map {
         return id;
     }
 
+    /** A statement's source details, as interned; empty for other schemas. */
+    struct src_details {
+        string_fragment sd_json;
+        string_fragment sd_file;
+        size_t sd_begin_line{0};
+    };
+
     /** Callers hold sm_intern_mutex while files are being mapped. */
     uint32_t intern(all_logs_vtab::schema_kind kind,
-                    const string_fragment& src,
+                    const src_details& src,
                     const string_fragment& schema,
                     const string_fragment& pairs_schema)
     {
@@ -784,8 +823,13 @@ struct stmt_map {
         }
 
         auto id = static_cast<uint32_t>(this->sm_statements.size());
-        this->sm_statements.emplace_back(statement{
-            kind, src.to_string(), schema_str, pairs_schema.to_string()});
+        auto& st = this->sm_statements.emplace_back();
+        st.s_kind = kind;
+        st.s_src = src.sd_json.to_string();
+        st.s_file = src.sd_file.to_string();
+        st.s_begin_line = src.sd_begin_line;
+        st.s_schema = schema_str;
+        st.s_pairs_schema = pairs_schema.to_string();
         this->sm_schema_ids.emplace(std::move(schema_str), id);
         return id;
     }
@@ -939,19 +983,24 @@ struct stmt_map {
             ms.ms_frames.end());
     }
 
+#ifdef HAVE_RUST_DEPS
     /**
      * Folds the message's variables into its statement's samples, until it has
-     * VAR_SAMPLES of them.  Extracting the variables is a second, slower match,
-     * so it's only done for those few messages per statement.
+     * VAR_SAMPLES of them.  The variables are extracted with the schema of
+     * the statement the message just matched, which is log2src's ID for it,
+     * not by matching the message again, but that still costs a pattern match
+     * or more, so it's only done for those few messages per statement.  When
+     * log2src can't find the statement's text in the message from the ID
+     * alone, the message is matched again.
      */
     void sample_vars(uint32_t id,
+                     const string_fragment& schema,
                      const shared_buffer_ref& sbr,
                      const string_attrs_t& sa,
                      const logline_value_vector& values,
                      log_level_t level,
                      match_scratch& ms)
     {
-#ifdef HAVE_RUST_DEPS
         if (id < FIRST_STATEMENT || ms.ms_sampled.count(id) > 0) {
             return;
         }
@@ -968,8 +1017,13 @@ struct stmt_map {
         }
 
         ms.ms_counters.mc_samples += 1;
-        auto res = all_logs_vtab::find_statement(
-            sbr, sa, values, level, true, ms.ms_find_arena);
+        auto res = all_logs_vtab::find_statement_by_schema(
+            schema, sbr, sa, SAMPLE_PARTS, ms.ms_find_arena);
+        if (!res) {
+            ms.ms_counters.mc_sample_rematches += 1;
+            res = all_logs_vtab::find_statement(
+                sbr, sa, values, level, SAMPLE_PARTS, ms.ms_find_arena);
+        }
         if (!res) {
             return;
         }
@@ -983,8 +1037,8 @@ struct stmt_map {
         if (st.s_vars.sample_count() >= VAR_SAMPLES) {
             ms.ms_sampled.insert(id);
         }
-#endif
     }
+#endif
 
     /**
      * The schema of the message starting at line_number of lf: its
@@ -1076,7 +1130,7 @@ struct stmt_map {
         const auto msg_level = all_logs_vtab::level_hint(*lf, ll);
         const auto find_start = std::chrono::steady_clock::now();
         auto find_res = all_logs_vtab::find_statement(
-            sbr, sa, values, msg_level, false, ms.ms_find_arena);
+            sbr, sa, values, msg_level, MATCH_PARTS, ms.ms_find_arena);
         const auto find_ns = ns_since(find_start);
         mc.mc_find_calls += 1;
         mc.mc_find_ns += find_ns;
@@ -1092,18 +1146,15 @@ struct stmt_map {
             uint32_t id;
             {
                 scoped_ns timer(mc.mc_intern_ns);
-                char schema_buf[hasher::STRING_SIZE];
-                all_logs_vtab::statement_schema(
-                    find_res->src, find_res->pattern, schema_buf);
                 id = this->intern_cached(ms.ms_cache,
                                          ms.ms_arena,
                                          kind::statement,
-                                         find_res->src,
-                                         string_fragment::from(schema_buf),
+                                         find_res->schema,
                                          ""_frag,
                                          &mc.mc_shared_interns);
             }
-            this->sample_vars(id, sbr, sa, values, msg_level, ms);
+            this->sample_vars(
+                id, find_res->schema, sbr, sa, values, msg_level, ms);
             return id;
         }
 #endif
@@ -1114,7 +1165,6 @@ struct stmt_map {
             return this->intern_cached(ms.ms_cache,
                                        ms.ms_arena,
                                        kind::src_location,
-                                       ""_frag,
                                        string_fragment::from(*loc_schema),
                                        ""_frag,
                                        &mc.mc_shared_interns);
@@ -1134,7 +1184,6 @@ struct stmt_map {
         return this->intern_cached(ms.ms_cache,
                                    ms.ms_arena,
                                    kind::message,
-                                   ""_frag,
                                    string_fragment::from(msg_schema),
                                    string_fragment::from(pairs_schema),
                                    &mc.mc_shared_interns);
@@ -1211,7 +1260,8 @@ struct stmt_map {
         log_info(
             "stmt map pass:   log2src %llu calls %.1fms (%.1f%%, avg %.1fus, "
             "max %.1fms), intern %.1fms (%.1f%%, %llu shared), samples %llu "
-            "%.1fms (%.1f%%), message formats %.1fms (%.1f%%)",
+            "%.1fms (%.1f%%, %llu matched again), message formats %.1fms "
+            "(%.1f%%)",
             (unsigned long long) mc.mc_find_calls,
             to_ms(mc.mc_find_ns),
             pct(mc.mc_find_ns, in_lines),
@@ -1225,6 +1275,7 @@ struct stmt_map {
             (unsigned long long) mc.mc_samples,
             to_ms(mc.mc_sample_ns),
             pct(mc.mc_sample_ns, in_lines),
+            (unsigned long long) mc.mc_sample_rematches,
             to_ms(mc.mc_parse_ns),
             pct(mc.mc_parse_ns, in_lines));
 
@@ -2849,9 +2900,14 @@ line_stmt(const logfile* lf, uint64_t line_number)
     }
 
     const auto& st = sm.sm_statements[id];
+    const auto has_src = st.s_kind == all_logs_vtab::schema_kind::statement
+        && !st.s_src.empty();
     return all_logs_vtab::line_stmt_mapped{
-        st.s_kind == all_logs_vtab::schema_kind::statement ? &st.s_src
-                                                           : nullptr,
+        // Empty when the statement went away before its details were
+        // looked up, in a source scan.
+        has_src ? &st.s_src : nullptr,
+        has_src ? &st.s_file : nullptr,
+        has_src ? st.s_begin_line : 0,
         &st.s_schema,
         st.s_kind,
     };
