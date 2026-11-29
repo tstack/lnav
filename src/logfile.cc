@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cinttypes>
 #include <filesystem>
 #include <memory>
 #include <numeric>
@@ -3491,7 +3492,8 @@ logfile::read_full_message(const_iterator ll,
             do {
                 const auto curr_range = this->get_file_range(curr_ll, false);
                 auto read_result
-                    = this->lf_line_buffer.read_range(curr_range, opts.rmo_direction);
+                    = this->lf_line_buffer.read_range(
+                        curr_range, opts.rmo_direction, opts.rmo_read_ahead);
 
                 if (curr_ll != ll) {
                     this->lf_plain_msg_buffer.push_back('\n');
@@ -3524,7 +3526,8 @@ logfile::read_full_message(const_iterator ll,
         } else {
             auto read_result
                 = this->lf_line_buffer.read_range(range_for_line,
-                                                 opts.rmo_direction);
+                                                 opts.rmo_direction,
+                                                 opts.rmo_read_ahead);
 
             if (read_result.isErr()) {
                 auto errmsg = read_result.unwrapErr();
@@ -4408,9 +4411,14 @@ logfile::dump_stats()
              buf_stats.s_hist[9]);
     log_info("  decompressions=%u", buf_stats.s_decompressions);
     log_info("  preads=%u", buf_stats.s_preads);
+    log_info("  pread_bytes=%" PRIu64, buf_stats.s_pread_bytes);
     log_info("  preload_wait_time=%lld", buf_stats.s_preload_wait_time.count());
     log_info("  requested_preloads=%u", buf_stats.s_requested_preloads);
     log_info("  used_preloads=%u", buf_stats.s_used_preloads);
+    log_info("  preload_bytes=%" PRIu64, buf_stats.s_preload_bytes);
+    log_info("  dropped_preloads=%u", buf_stats.s_dropped_preloads);
+    log_info("  hint_jumps=%u", buf_stats.s_hint_jumps);
+    log_info("  hint_skipped_bytes=%" PRIu64, buf_stats.s_hint_skipped_bytes);
 }
 
 std::atomic<uint64_t> logfile::ID_EDITS{0};

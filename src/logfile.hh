@@ -789,6 +789,11 @@ public:
         read_format_t rmo_format{read_format_t::plain};
         /** Erase the ANSI escapes from the message, as erase_ansi() does. */
         bool rmo_erase_ansi{false};
+        /**
+         * Where the reader goes next in the file, for the line buffer's
+         * preload, see line_buffer::read_ahead_hint.  Not owned.
+         */
+        const line_buffer::read_ahead_hint* rmo_read_ahead{nullptr};
 
         static read_message_options erasing_ansi()
         {

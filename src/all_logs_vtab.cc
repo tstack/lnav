@@ -292,21 +292,24 @@ all_logs_vtab::statement_at(logfile& lf,
     string_attrs_t sa;
     lf.get_format_ptr()->annotate(&lf, line_number, sa, values);
     auto busy = false;
-    auto find_res
-        = find_statement(sbr, sa, values, level_hint(lf, ll), false, &busy);
+    auto find_res = find_statement(sbr,
+                                   sa,
+                                   values,
+                                   level_hint(lf, ll),
+                                   false,
+                                   values.lvv_allocator,
+                                   &busy);
     if (busy) {
         return stmt_lookup_busy{};
     }
-    if (find_res == nullptr) {
+    if (!find_res) {
         return stmt_lookup_none{};
     }
     if (is_src) {
-        return (std::string) find_res->src;
+        return find_res->src.to_string();
     }
     char schema_buf[hasher::STRING_SIZE];
-    statement_schema(string_fragment::from(find_res->src),
-                     string_fragment::from(find_res->pattern),
-                     schema_buf);
+    statement_schema(find_res->src, find_res->pattern, schema_buf);
     return std::string(schema_buf);
 #else
     return stmt_lookup_none{};
@@ -323,21 +326,22 @@ all_logs_vtab::level_hint(const logfile& lf, logfile::const_iterator ll)
 }
 
 #ifdef HAVE_RUST_DEPS
-std::unique_ptr<lnav_rs_ext::FindLogResultJson>
+std::optional<lnav_rs_ext::FindLogResultJson>
 all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
                               const string_attrs_t& sa,
                               const logline_value_vector& values,
                               log_level_t level,
                               bool extract_variables,
+                              ArenaAlloc::Alloc<char>& arena,
                               bool* busy)
 {
     if (!sbr.get_metadata().m_valid_utf) {
-        return nullptr;
+        return std::nullopt;
     }
 
     auto body_sf = schema_body(sbr, sa);
     if (body_sf.empty()) {
-        return nullptr;
+        return std::nullopt;
     }
 
     auto lineno = 0UL;
@@ -357,23 +361,27 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
         auto find_options = lnav_rs_ext::FindLogOptions{
             .extract_variables = extract_variables,
         };
-        if (busy != nullptr) {
-            return lnav_rs_ext::try_find_log_statement_json(
-                file_rust_str,
-                lineno,
-                to_stmt_level(level),
-                body_str,
-                find_options,
-                *busy);
+        auto res = busy != nullptr
+            ? lnav_rs_ext::try_find_log_statement_json(file_rust_str,
+                                                       lineno,
+                                                       to_stmt_level(level),
+                                                       body_str,
+                                                       find_options,
+                                                       arena,
+                                                       *busy)
+            : lnav_rs_ext::find_log_statement_json(file_rust_str,
+                                                   lineno,
+                                                   to_stmt_level(level),
+                                                   body_str,
+                                                   find_options,
+                                                   arena);
+        if (!res.found) {
+            return std::nullopt;
         }
-        return lnav_rs_ext::find_log_statement_json(file_rust_str,
-                                                    lineno,
-                                                    to_stmt_level(level),
-                                                    body_str,
-                                                    find_options);
+        return res;
     } catch (const std::exception& e) {
         log_error("find_log_statement_json failed: %s", e.what());
-        return nullptr;
+        return std::nullopt;
     }
 }
 
@@ -687,29 +695,28 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
     }
 
 #ifdef HAVE_RUST_DEPS
-    auto find_res = unmatched ? nullptr
-                              : all_logs_vtab::find_statement(
-                                    line,
-                                    sa,
-                                    msg_values,
-                                    all_logs_vtab::level_hint(
-                                        *lf, lf->begin() + line_number),
-                                    ec.is_column_used(this->lsc_values_meta));
-    if (find_res != nullptr) {
+    // The statement's strings go in the row's arena, which lasts as long as
+    // the values do, so they become values without a copy.
+    auto find_res = unmatched
+        ? std::nullopt
+        : all_logs_vtab::find_statement(
+              line,
+              sa,
+              msg_values,
+              all_logs_vtab::level_hint(*lf, lf->begin() + line_number),
+              ec.is_column_used(this->lsc_values_meta),
+              values.lvv_allocator);
+    if (find_res) {
         char schema_buf[hasher::STRING_SIZE];
         all_logs_vtab::statement_schema(
-            string_fragment::from(find_res->src),
-            string_fragment::from(find_res->pattern),
-            schema_buf);
-        values.lvv_values.emplace_back(this->lsc_msg_meta,
-                                       (std::string) find_res->pattern);
+            find_res->src, find_res->pattern, schema_buf);
+        values.lvv_values.emplace_back(this->lsc_msg_meta, find_res->pattern);
         values.lvv_values.emplace_back(
             this->lsc_schema_meta,
-            string_fragment::from(schema_buf).to_string());
+            string_fragment::from(schema_buf).to_owned(values.lvv_allocator));
         values.lvv_values.emplace_back(this->lsc_values_meta,
-                                       (std::string) find_res->variables);
-        values.lvv_values.emplace_back(this->lsc_src_meta,
-                                       (std::string) find_res->src);
+                                       find_res->variables);
+        values.lvv_values.emplace_back(this->lsc_src_meta, find_res->src);
         values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
                                        KIND_STATEMENT);
     } else

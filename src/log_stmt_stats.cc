@@ -834,6 +834,11 @@ struct stmt_map {
             ms_cache;
         /** Holds the schemas the cache is keyed by. */
         ArenaAlloc::Alloc<char> ms_arena{4 * 1024};
+        /**
+         * Holds what find_statement() found for the message being matched,
+         * reset for each one.
+         */
+        ArenaAlloc::Alloc<char> ms_find_arena{4 * 1024};
         /** The message, as all_logs gets it. */
         shared_buffer_ref ms_line;
         string_attrs_t ms_sa;
@@ -963,17 +968,17 @@ struct stmt_map {
         }
 
         ms.ms_counters.mc_samples += 1;
-        auto res = all_logs_vtab::find_statement(sbr, sa, values, level, true);
-        if (res == nullptr) {
+        auto res = all_logs_vtab::find_statement(
+            sbr, sa, values, level, true, ms.ms_find_arena);
+        if (!res) {
             return;
         }
-        auto variables = (std::string) res->variables;
 
         std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
         auto& st = this->sm_statements[id];
         if (st.s_vars.sample_count() < VAR_SAMPLES) {
             // A sample that is not valid JSON is just not counted.
-            (void) st.s_vars.add_sample(string_fragment::from_str(variables));
+            (void) st.s_vars.add_sample(res->variables);
         }
         if (st.s_vars.sample_count() >= VAR_SAMPLES) {
             ms.ms_sampled.insert(id);
@@ -998,6 +1003,8 @@ struct stmt_map {
         auto& mc = ms.ms_counters;
         mc.mc_lines += 1;
         ms.ms_frames.clear();
+        // Nothing found for the last message is used past its match_line().
+        ms.ms_find_arena.reset();
         ms.ms_level = LEVEL_UNKNOWN;
         auto ll = lf->begin() + line_number;
         if (ll->is_continued()) {
@@ -1068,13 +1075,13 @@ struct stmt_map {
         // The same hint all_logs gives, so they find the same statement.
         const auto msg_level = all_logs_vtab::level_hint(*lf, ll);
         const auto find_start = std::chrono::steady_clock::now();
-        auto find_res
-            = all_logs_vtab::find_statement(sbr, sa, values, msg_level, false);
+        auto find_res = all_logs_vtab::find_statement(
+            sbr, sa, values, msg_level, false, ms.ms_find_arena);
         const auto find_ns = ns_since(find_start);
         mc.mc_find_calls += 1;
         mc.mc_find_ns += find_ns;
         mc.mc_max_find_ns = std::max(mc.mc_max_find_ns, find_ns);
-        if (find_res != nullptr) {
+        if (find_res) {
             mc.mc_statements += 1;
             if (!lf->msg_has_level(line_number)
                 && find_res->level != lnav_rs_ext::StmtLevel::unknown)
@@ -1087,13 +1094,11 @@ struct stmt_map {
                 scoped_ns timer(mc.mc_intern_ns);
                 char schema_buf[hasher::STRING_SIZE];
                 all_logs_vtab::statement_schema(
-                    string_fragment::from(find_res->src),
-                    string_fragment::from(find_res->pattern),
-                    schema_buf);
+                    find_res->src, find_res->pattern, schema_buf);
                 id = this->intern_cached(ms.ms_cache,
                                          ms.ms_arena,
                                          kind::statement,
-                                         string_fragment::from(find_res->src),
+                                         find_res->src,
                                          string_fragment::from(schema_buf),
                                          ""_frag,
                                          &mc.mc_shared_interns);

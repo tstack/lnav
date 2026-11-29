@@ -925,10 +925,17 @@ struct FindLogOptions final {
 
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
+// A statement found for a message, with its strings in the arena the
+// caller passed, so they are valid until it is reset or rolled back.
 struct FindLogResultJson final {
-  ::rust::String src;
-  ::rust::String pattern;
-  ::rust::String variables;
+  // Whether a statement was found; the rest is empty when not.
+  bool found CXX_DEFAULT_VALUE(false);
+  // The statement's source details as JSON, which the schema hashes.
+  ::string_fragment src;
+  ::string_fragment pattern;
+  // The values of the statement's variables as a JSON array, empty
+  // unless they were asked for (`FindLogOptions::extract_variables`).
+  ::string_fragment variables;
   // The statement's level, when it explains enough of the message to
   // be good evidence for the message's level, or `unknown`, like for
   // a statement that is almost all placeholders, such as `"%s: %s"`,
@@ -1167,12 +1174,15 @@ void discover_srcs() noexcept;
 
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) noexcept;
+// The statement that logged the message, with its strings copied into
+// `arena`, so finding one allocates nothing on either side but the
+// arena's blocks.
+::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
 
 // Like find_log_statement_json(), but doesn't wait for a source scan, which
-// holds the matcher for as long as it runs: `busy` is set and the result is
-// null when one is.
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool &busy) noexcept;
+// holds the matcher for as long as it runs: `busy` is set and nothing is
+// found when one is.
+::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
 
 ::rust::Vec<::lnav_rs_ext::FindLogResult> get_log_statements_for(::rust::Str file) noexcept;
 

@@ -111,6 +111,9 @@ public:
 
     void reset() { m_impl->reset(); }
 
+    // Whether the pointer is into memory this arena has handed out.
+    bool contains(const void* ptr) const { return m_impl->contains(ptr); }
+
     using checkpoint = typename MemblockImpl::checkpoint;
 
     checkpoint getCheckpoint() const { return m_impl->getCheckpoint(); }

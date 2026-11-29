@@ -19,9 +19,9 @@ doctest = false
 test = false
 doc = false
 
-#[profile.release]
-#strip = false
-#debug = true
+[profile.release]
+strip = false
+debug = true
 
 [dependencies]
 # Build latest: 

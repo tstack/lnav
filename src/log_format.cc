@@ -804,6 +804,22 @@ logline_value_vector::clear()
     this->lvv_duration_value = std::nullopt;
 }
 
+/**
+ * Copies the values' fragments that are in the other vector's arena into
+ * this one's, so they last as long as this vector instead of the other's.
+ */
+static void
+own_arena_frags(std::vector<logline_value>& values,
+                const ArenaAlloc::Alloc<char>& from,
+                ArenaAlloc::Alloc<char>& to)
+{
+    for (auto& lv : values) {
+        if (!lv.lv_frag.empty() && from.contains(lv.lv_frag.data())) {
+            lv.lv_frag = lv.lv_frag.to_owned(to);
+        }
+    }
+}
+
 logline_value_vector::logline_value_vector(const logline_value_vector& other)
     : lvv_sbr(other.lvv_sbr.clone()), lvv_values(other.lvv_values),
       lvv_time_value(other.lvv_time_value),
@@ -818,6 +834,7 @@ logline_value_vector::logline_value_vector(const logline_value_vector& other)
           to_owned(other.lvv_src_line_value, this->lvv_allocator)),
       lvv_duration_value(other.lvv_duration_value)
 {
+    own_arena_frags(this->lvv_values, other.lvv_allocator, this->lvv_allocator);
 }
 
 logline_value_vector&
@@ -836,6 +853,7 @@ logline_value_vector::operator=(const logline_value_vector& other)
     this->lvv_src_line_value
         = to_owned(other.lvv_src_line_value, this->lvv_allocator);
     this->lvv_duration_value = other.lvv_duration_value;
+    own_arena_frags(this->lvv_values, other.lvv_allocator, this->lvv_allocator);
 
     return *this;
 }

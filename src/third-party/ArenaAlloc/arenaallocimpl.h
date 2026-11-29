@@ -70,6 +70,12 @@ struct _memblock {
 
     void reset() { this->m_index = 0; }
 
+    bool contains(const void* ptr) const
+    {
+        const auto* p = static_cast<const char*>(ptr);
+        return m_buffer <= p && p < m_buffer + m_index;
+    }
+
     void dispose(AllocImpl& impl) { impl.deallocate(m_buffer); }
 
     ~_memblock() {}
@@ -188,6 +194,17 @@ struct _memblockimplbase {
     size_t getNumAllocations() { return m_numAllocate; }
     size_t getNumDeallocations() { return m_numDeallocate; }
     size_t getNumBytesAllocated() { return m_numBytesAllocated; }
+
+    // Whether the pointer is into memory this arena has handed out.
+    bool contains(const void* ptr) const
+    {
+        for (const auto* block = m_head; block; block = block->m_next) {
+            if (block->contains(ptr)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     void clear()
     {

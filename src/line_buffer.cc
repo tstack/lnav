@@ -973,9 +973,115 @@ line_buffer::load_next_buffer()
 }
 
 bool
+line_buffer::preload_could_hold(file_off_t start) const
+{
+    // The preload fills the spare buffer from its offset, so it can't reach
+    // past the capacity the buffer had when it started.  (The buffer is the
+    // preload's until it's done, so its capacity isn't read here.)
+    return start
+        < this->lb_loader_file_offset.value() + this->lb_loader_capacity;
+}
+
+void
+line_buffer::drop_preload()
+{
+    try {
+        (void) this->lb_loader_future.get();
+    } catch (const std::exception& e) {
+        log_warning("dropped preload failed: %s", e.what());
+    }
+    this->lb_loader_future = {};
+    this->lb_loader_file_offset = std::nullopt;
+    if (this->lb_alt_buffer) {
+        this->lb_alt_buffer->clear();
+    }
+    this->lb_alt_line_starts.clear();
+    this->lb_alt_line_is_utf.clear();
+    this->lb_alt_line_has_ansi.clear();
+    this->lb_alt_line_col_widths.clear();
+    this->lb_stats.s_dropped_preloads += 1;
+}
+
+void
+line_buffer::start_preload(scan_direction dir, const read_ahead_hint* hint)
+{
+    // A reader going backward has just left the data after the buffer, so
+    // loading it again would double what the scan reads.
+    if (!this->lb_do_preloading || lnav::pid::in_child || !this->lb_seekable
+        || dir == scan_direction::backward || !this->lb_buffer.full()
+        || this->lb_loader_file_offset)
+    {
+        return;
+    }
+
+    auto last_lf_iter
+        = std::find(this->lb_buffer.rbegin(), this->lb_buffer.rend(), '\n');
+    if (last_lf_iter == this->lb_buffer.rend()) {
+        return;
+    }
+    const auto usable_size = std::distance(last_lf_iter, this->lb_buffer.rend());
+    const auto next_offset = this->lb_file_offset + usable_size;
+
+    // A reader that said which lines it wants: past a stretch of a buffer
+    // or more that it doesn't want, the preload starts at the next line it
+    // does.  Only for files read directly, a gzip or bzip2 file would have
+    // to be decompressed up to there anyway, and only over lines already
+    // indexed, so the line starts the indexer gets from the buffers stay in
+    // order.  The preload still loads a whole buffer from there: with less,
+    // the reader catches up with the preloads and waits for each of them.
+    std::optional<file_off_t> jump_to;
+    if (hint != nullptr && *hint
+        && (!this->lb_compressed || this->lb_cached_fd))
+    {
+        auto wanted = (*hint)(next_offset);
+        if (wanted
+            && wanted.value()
+                >= next_offset + (file_off_t) this->lb_buffer.capacity()
+            && wanted.value()
+                <= this->lb_last_line_offset.load(std::memory_order_relaxed))
+        {
+            jump_to = wanted;
+        }
+    }
+
+    if (!this->lb_alt_buffer) {
+        this->lb_alt_buffer = auto_buffer::alloc(this->lb_buffer.capacity());
+    } else if (this->lb_alt_buffer->capacity() < this->lb_buffer.capacity()) {
+        this->lb_alt_buffer->expand_to(this->lb_buffer.capacity());
+    }
+    if (jump_to) {
+        this->lb_alt_buffer->clear();
+        this->lb_loader_carried = 0;
+        this->lb_loader_file_offset = jump_to.value();
+        this->lb_stats.s_hint_jumps += 1;
+        this->lb_stats.s_hint_skipped_bytes += jump_to.value() - next_offset;
+    } else {
+        // The partial line at the end of the buffer starts the next one.
+        this->lb_alt_buffer->resize(this->lb_buffer.size() - usable_size);
+        memcpy(this->lb_alt_buffer->begin(),
+               this->lb_buffer.at(usable_size),
+               this->lb_alt_buffer->size());
+        this->lb_loader_carried = this->lb_alt_buffer->size();
+        this->lb_loader_file_offset = next_offset;
+    }
+
+    this->lb_loader_capacity = this->lb_alt_buffer->capacity();
+
+    auto prom = std::make_shared<std::promise<bool>>();
+    this->lb_loader_future = prom->get_future();
+    this->lb_stats.s_requested_preloads += 1;
+    isc::to<io_looper&, io_looper_tag>().send(
+        [this, prom, curr_opid = lnav_current_opid()](auto& ioloop) mutable {
+            auto op_guard = lnav_opid_guard::resume(curr_opid);
+            prom->set_value(this->load_next_buffer());
+        });
+}
+
+bool
 line_buffer::fill_range(file_off_t start,
                         ssize_t max_length,
-                        scan_direction dir)
+                        scan_direction dir,
+                        const read_ahead_hint* hint)
 {
     auto retval = false;
 
@@ -989,6 +1095,29 @@ line_buffer::fill_range(file_off_t start,
               this->lb_file_offset,
               this->lb_buffer.size());
 #endif
+    if (!lnav::pid::in_child && this->lb_loader_future.valid()
+        && (!this->lb_compressed || this->lb_cached_fd)
+        && !this->in_range(start)
+        && (start + 2 * (file_off_t) this->lb_buffer.capacity()
+                < this->lb_loader_file_offset.value()
+            || !this->preload_could_hold(start)))
+    {
+        // The read is somewhere the preload isn't loading, so waiting for it
+        // would only hold up the read that has to happen anyway.  A read up
+        // to a couple of buffers before the preload keeps it, since a reader
+        // going forward from there gets to it.  Once it's done, it's thrown
+        // away, so another can start from here: a preload
+        // left at the end of the file by the indexer, say, would otherwise
+        // keep every later read of the file waiting on the disk.  Not for a
+        // file decompressed as it's read: each preload of it decompresses
+        // from the nearest index point, so throwing them away and starting
+        // others would cost random reads a decompression each.
+        if (this->lb_loader_future.wait_for(std::chrono::seconds(0))
+            == std::future_status::ready)
+        {
+            this->drop_preload();
+        }
+    }
     if (!lnav::pid::in_child && this->lb_loader_future.valid()
         && start >= this->lb_loader_file_offset.value())
     {
@@ -1009,7 +1138,7 @@ line_buffer::fill_range(file_off_t start,
         if (wait_start) {
             auto diff = std::chrono::system_clock::now() - wait_start.value();
             this->lb_stats.s_preload_wait_time
-                += std::chrono::duration_cast<std::chrono::milliseconds>(diff);
+                += std::chrono::duration_cast<std::chrono::microseconds>(diff);
         }
         // log_debug("got preload");
         this->lb_loader_future = {};
@@ -1037,6 +1166,8 @@ line_buffer::fill_range(file_off_t start,
         this->lb_line_col_widths = std::move(this->lb_alt_line_col_widths);
         this->lb_alt_line_col_widths.clear();
         this->lb_stats.s_used_preloads += 1;
+        this->lb_stats.s_preload_bytes
+            += this->lb_buffer.size() - this->lb_loader_carried;
         this->lb_next_line_start_index = 0;
         this->lb_next_buffer_offset = 0;
     }
@@ -1046,44 +1177,7 @@ line_buffer::fill_range(file_off_t start,
         // log_debug("fd(%d) cached!", this->lb_fd.get());
         /* Cache already has the data, nothing to do. */
         retval = true;
-        if (this->lb_do_preloading && !lnav::pid::in_child && this->lb_seekable
-            && this->lb_buffer.full() && !this->lb_loader_file_offset)
-        {
-            // log_debug("loader available start=%d", start);
-            auto last_lf_iter = std::find(
-                this->lb_buffer.rbegin(), this->lb_buffer.rend(), '\n');
-            if (last_lf_iter != this->lb_buffer.rend()) {
-                auto usable_size
-                    = std::distance(last_lf_iter, this->lb_buffer.rend());
-                // log_debug("found linefeed %d", usable_size);
-                if (!this->lb_alt_buffer) {
-                    // log_debug("allocating new buffer!");
-                    this->lb_alt_buffer
-                        = auto_buffer::alloc(this->lb_buffer.capacity());
-                }
-                this->lb_alt_buffer->resize(this->lb_buffer.size()
-                                            - usable_size);
-                memcpy(this->lb_alt_buffer.value().begin(),
-                       this->lb_buffer.at(usable_size),
-                       this->lb_alt_buffer->size());
-                this->lb_loader_file_offset
-                    = this->lb_file_offset + usable_size;
-#if 0
-                log_debug("load offset %d",
-                          this->lb_loader_file_offset.value());
-                log_debug("launch loader");
-#endif
-                auto prom = std::make_shared<std::promise<bool>>();
-                this->lb_loader_future = prom->get_future();
-                this->lb_stats.s_requested_preloads += 1;
-                isc::to<io_looper&, io_looper_tag>().send(
-                    [this, prom, curr_opid = lnav_current_opid()](
-                        auto& ioloop) mutable {
-                        auto op_guard = lnav_opid_guard::resume(curr_opid);
-                        prom->set_value(this->load_next_buffer());
-                    });
-            }
-        }
+        this->start_preload(dir, hint);
     } else if (this->lb_fd != -1) {
         ssize_t rc;
 
@@ -1216,6 +1310,9 @@ line_buffer::fill_range(file_off_t start,
                        this->lb_buffer.available(),
                        this->lb_file_offset + this->lb_buffer.size());
             // log_debug("pread rc %d", rc);
+            if (rc > 0) {
+                this->lb_stats.s_pread_bytes += rc;
+            }
         } else {
             rc = read(this->lb_fd,
                       this->lb_buffer.end(),
@@ -1276,48 +1373,7 @@ line_buffer::fill_range(file_off_t start,
                 break;
         }
 
-        if (this->lb_do_preloading && !lnav::pid::in_child && this->lb_seekable
-            && this->lb_buffer.full() && !this->lb_loader_file_offset)
-        {
-            // log_debug("loader available2 start=%d", start);
-            auto last_lf_iter = std::find(
-                this->lb_buffer.rbegin(), this->lb_buffer.rend(), '\n');
-            if (last_lf_iter != this->lb_buffer.rend()) {
-                auto usable_size
-                    = std::distance(last_lf_iter, this->lb_buffer.rend());
-                // log_debug("found linefeed %d", usable_size);
-                if (!this->lb_alt_buffer) {
-                    // log_debug("allocating new buffer!");
-                    this->lb_alt_buffer
-                        = auto_buffer::alloc(this->lb_buffer.capacity());
-                } else if (this->lb_alt_buffer->capacity()
-                           < this->lb_buffer.capacity())
-                {
-                    this->lb_alt_buffer->expand_to(this->lb_buffer.capacity());
-                }
-                this->lb_alt_buffer->resize(this->lb_buffer.size()
-                                            - usable_size);
-                memcpy(this->lb_alt_buffer->begin(),
-                       this->lb_buffer.at(usable_size),
-                       this->lb_alt_buffer->size());
-                this->lb_loader_file_offset
-                    = this->lb_file_offset + usable_size;
-#if 0
-                log_debug("load offset %d",
-                          this->lb_loader_file_offset.value());
-                log_debug("launch loader");
-#endif
-                auto prom = std::make_shared<std::promise<bool>>();
-                this->lb_loader_future = prom->get_future();
-                this->lb_stats.s_requested_preloads += 1;
-                isc::to<io_looper&, io_looper_tag>().send(
-                    [this, prom, curr_opid = lnav_current_opid()](
-                        auto& ioloop) mutable {
-                        auto op_guard = lnav_opid_guard::resume(curr_opid);
-                        prom->set_value(this->load_next_buffer());
-                    });
-            }
-        }
+        this->start_preload(dir, hint);
         ensure(this->lb_buffer.size() <= this->lb_buffer.capacity());
     }
     // log_debug("END fill_range");
@@ -1601,7 +1657,9 @@ line_buffer::load_next_line(file_range prev_line)
 }
 
 Result<shared_buffer_ref, std::string>
-line_buffer::read_range(file_range fr, scan_direction dir)
+line_buffer::read_range(file_range fr,
+                        scan_direction dir,
+                        const read_ahead_hint* hint)
 {
     shared_buffer_ref retval;
     const char* line_start;
@@ -1628,7 +1686,7 @@ line_buffer::read_range(file_range fr, scan_direction dir)
     if (!(this->in_range(fr.fr_offset)
           && this->in_range(fr.fr_offset + fr.fr_size - 1)))
     {
-        if (!this->fill_range(fr.fr_offset, fr.fr_size, dir)) {
+        if (!this->fill_range(fr.fr_offset, fr.fr_size, dir, hint)) {
             return Err(std::string("unable to read file"));
         }
     }
@@ -2053,6 +2111,8 @@ line_buffer::send_initial_load()
         this->lb_alt_buffer = auto_buffer::alloc(this->lb_buffer.capacity());
     }
     this->lb_loader_file_offset = 0;
+    this->lb_loader_capacity = this->lb_alt_buffer->capacity();
+    this->lb_loader_carried = 0;
     auto prom = std::make_shared<std::promise<bool>>();
     this->lb_loader_future = prom->get_future();
     this->lb_stats.s_requested_preloads += 1;

@@ -560,10 +560,32 @@ struct vtab_cursor {
             opts.rmo_direction = line_buffer::scan_direction::backward;
         }
         opts.rmo_erase_ansi = true;
+        line_buffer::read_ahead_hint hint;
+        if (!this->log_cursor.lc_indexed_lines.empty()
+            && this->log_cursor.lc_direction >= 0)
+        {
+            hint = [this, lf](file_off_t after) {
+                return this->next_row_offset(lf, after);
+            };
+            opts.rmo_read_ahead = &hint;
+        }
         lf->read_full_message(ll, sbr, opts);
         this->log_msg_line = this->log_cursor.lc_curr_line;
         this->log_msg_extracted = false;
     }
+
+    /**
+     * When the cursor steps through rows from an index (a statement's, an
+     * opid's, ...), the offset of the next of them in the given file at or
+     * after the given one, for the file's preload to skip what lies between
+     * them.  Those rows are often far apart, and spread over many files, so
+     * loading every byte of each file in order mostly loads lines nobody
+     * reads.  Nullopt when there are no more, or they're too far ahead to
+     * tell: the cursor may still step through the file's lines after the
+     * indexed ones, so the preload goes on as it would without a hint.
+     */
+    std::optional<file_off_t> next_row_offset(const logfile* lf,
+                                              file_off_t after);
 
     /**
      * Reads this row's message, if it hasn't been, and extract()s its values
@@ -589,7 +611,87 @@ struct vtab_cursor {
     bool log_msg_extracted{false};
     string_attrs_t attrs;
     logline_value_vector line_values;
+    /**
+     * Where next_row_offset() left off in lc_indexed_lines for a file, so
+     * the next call for it, which is for a later offset, picks up from there
+     * instead of looking through the same rows again.
+     */
+    struct read_ahead_position {
+        const logfile* rap_file;
+        /** The offset that call was for. */
+        file_off_t rap_after;
+        /** The rows it hadn't passed: lc_indexed_lines[0, rap_index). */
+        size_t rap_index;
+    };
+    std::vector<read_ahead_position> read_ahead_positions;
 };
+
+/**
+ * How many of the cursor's next rows a read-ahead hint looks through for the
+ * next one in a file.  Past that, the file's buffer preloads as it would
+ * without a hint.  Rows usually come from one file at a time (a log's
+ * rotations follow each other in time), so the next is usually close.
+ */
+static constexpr size_t READ_AHEAD_HINT_REACH = 4096;
+
+std::optional<file_off_t>
+vtab_cursor::next_row_offset(const logfile* lf, file_off_t after)
+{
+    // The rows left are in lc_indexed_lines from the back, in order.
+    const auto& lines = this->log_cursor.lc_indexed_lines;
+    auto* vt = (log_vtab*) this->base.pVtab;
+    const auto line_count = vis_line_t(vt->lss->text_line_count());
+
+    read_ahead_position* pos = nullptr;
+    for (auto& rap : this->read_ahead_positions) {
+        if (rap.rap_file == lf) {
+            pos = &rap;
+            break;
+        }
+    }
+    if (pos == nullptr) {
+        pos = &this->read_ahead_positions.emplace_back(
+            read_ahead_position{lf, after, lines.size()});
+    }
+
+    // The rows passed before are in this file before that call's offset, or
+    // in other files, so none of them is wanted after a later offset.
+    auto end = lines.size();
+    if (after >= pos->rap_after) {
+        end = std::min(end, pos->rap_index);
+    }
+    pos->rap_after = after;
+
+    for (size_t looked = 0; end > 0; looked++, end--) {
+        if (looked >= READ_AHEAD_HINT_REACH) {
+            // Too far to tell.
+            pos->rap_index = end;
+            return std::nullopt;
+        }
+        const auto vl = lines[end - 1];
+        // Skips the end sentinel, which isn't a row: the scan only goes
+        // forward here, and stops before lc_end_line.  A named search's
+        // range takes in the sentinel, so the range check alone won't do.
+        if (vl < 0_vl || vl >= line_count
+            || vl >= this->log_cursor.lc_end_line
+            || !this->log_cursor.lc_indexed_lines_range.contains(vl))
+        {
+            continue;
+        }
+        uint64_t line_number;
+        auto ld = vt->lss->find_data(vt->lss->at(vl), line_number);
+        if ((*ld)->get_file_ptr() != lf) {
+            continue;
+        }
+        const auto offset = (lf->begin() + line_number)->get_offset();
+        if (offset >= after) {
+            pos->rap_index = end;
+            return offset;
+        }
+    }
+    pos->rap_index = 0;
+    return std::nullopt;
+}
 
 static int vt_destructor(sqlite3_vtab* p_svt);
 
@@ -3375,6 +3477,7 @@ vt_filter(sqlite3_vtab_cursor* p_vtc,
              idxStr,
              p_cur->log_cursor.lc_extract_context.ec_cols_used,
              (int) p_cur->log_cursor.lc_direction);
+    p_cur->read_ahead_positions.clear();
     p_cur->log_cursor.reset(vis_line_t(vt->lss->text_line_count()));
 
     vt_filter_constraints constraints{vt, p_cur->log_cursor};

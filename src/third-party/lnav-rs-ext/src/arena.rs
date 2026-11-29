@@ -32,6 +32,17 @@ impl StringFragment {
             end: 0,
         }
     }
+
+    /// A fragment of a string that lasts as long as the program, so it needs
+    /// no arena.
+    pub const fn from_static(s: &'static str) -> Self {
+        assert!(s.len() <= i32::MAX as usize);
+        Self {
+            string: s.as_ptr() as *const c_char,
+            begin: 0,
+            end: s.len() as i32,
+        }
+    }
 }
 
 impl Default for StringFragment {

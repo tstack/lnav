@@ -214,10 +214,17 @@ mod ffi {
         pub fallback: bool,
     }
 
+    /// A statement found for a message, with its strings in the arena the
+    /// caller passed, so they are valid until it is reset or rolled back.
     struct FindLogResultJson {
-        pub src: String,
-        pub pattern: String,
-        pub variables: String,
+        /// Whether a statement was found; the rest is empty when not.
+        pub found: bool,
+        /// The statement's source details as JSON, which the schema hashes.
+        pub src: string_fragment,
+        pub pattern: string_fragment,
+        /// The values of the statement's variables as a JSON array, empty
+        /// unless they were asked for (`FindLogOptions::extract_variables`).
+        pub variables: string_fragment,
         /// The statement's level, when it explains enough of the message to
         /// be good evidence for the message's level, or `unknown`, like for
         /// a statement that is almost all placeholders, such as `"%s: %s"`,
@@ -437,25 +444,30 @@ mod ffi {
             level: StmtLevel,
             body: &str,
         ) -> UniquePtr<FindLogResult>;
+        /// The statement that logged the message, with its strings copied into
+        /// `arena`, so finding one allocates nothing on either side but the
+        /// arena's blocks.
         fn find_log_statement_json(
             file: &str,
             line: usize,
             level: StmtLevel,
             body: &str,
             options: &FindLogOptions,
-        ) -> UniquePtr<FindLogResultJson>;
+            arena: Pin<&mut char_arena>,
+        ) -> FindLogResultJson;
 
         /// Like find_log_statement_json(), but doesn't wait for a source scan, which
-        /// holds the matcher for as long as it runs: `busy` is set and the result is
-        /// null when one is.
+        /// holds the matcher for as long as it runs: `busy` is set and nothing is
+        /// found when one is.
         fn try_find_log_statement_json(
             file: &str,
             line: usize,
             level: StmtLevel,
             body: &str,
             options: &FindLogOptions,
+            arena: Pin<&mut char_arena>,
             busy: &mut bool,
-        ) -> UniquePtr<FindLogResultJson>;
+        ) -> FindLogResultJson;
 
         fn get_log_statements_for(file: &str) -> Vec<FindLogResult>;
 
@@ -821,9 +833,10 @@ fn find_log_statement_json(
     level: StmtLevel,
     body: &str,
     options: &FindLogOptions,
-) -> UniquePtr<FindLogResultJson> {
+    arena: Pin<&mut ffi::char_arena>,
+) -> FindLogResultJson {
     let log_matcher = LOG_MATCHER.read().unwrap();
-    match_log_statement_json(&log_matcher, file, lineno, level, body, options)
+    match_log_statement_json(&log_matcher, file, lineno, level, body, options, arena)
 }
 
 fn try_find_log_statement_json(
@@ -832,14 +845,27 @@ fn try_find_log_statement_json(
     level: StmtLevel,
     body: &str,
     options: &FindLogOptions,
+    arena: Pin<&mut ffi::char_arena>,
     busy: &mut bool,
-) -> UniquePtr<FindLogResultJson> {
+) -> FindLogResultJson {
     let Some(log_matcher) = try_read_matcher() else {
         *busy = true;
-        return UniquePtr::null();
+        return FindLogResultJson::not_found();
     };
     *busy = false;
-    match_log_statement_json(&log_matcher, file, lineno, level, body, options)
+    match_log_statement_json(&log_matcher, file, lineno, level, body, options, arena)
+}
+
+impl FindLogResultJson {
+    fn not_found() -> Self {
+        Self {
+            found: false,
+            src: StringFragment::empty(),
+            pattern: StringFragment::empty(),
+            variables: StringFragment::empty(),
+            level: StmtLevel::unknown,
+        }
+    }
 }
 
 fn match_log_statement_json(
@@ -849,7 +875,8 @@ fn match_log_statement_json(
     level: StmtLevel,
     body: &str,
     options: &FindLogOptions,
-) -> UniquePtr<FindLogResultJson> {
+    arena: Pin<&mut ffi::char_arena>,
+) -> FindLogResultJson {
     let log_ref = LogRefBuilder::new()
         .with_file(if file.is_empty() { None } else { Some(file) })
         .with_lineno(if file.is_empty() { None } else { Some(lineno) })
@@ -864,7 +891,7 @@ fn match_log_statement_json(
             fallback: options.fallback,
         },
     ) else {
-        return UniquePtr::null();
+        return FindLogResultJson::not_found();
     };
     let explains_message = mapping.explains_message();
     let LogMapping {
@@ -873,18 +900,28 @@ fn match_log_statement_json(
         ..
     } = mapping
     else {
-        return UniquePtr::null();
+        return FindLogResultJson::not_found();
     };
-    UniquePtr::new(FindLogResultJson {
-        src: SourceDetailsBorrowed::from(&src_ref).to_json(),
-        pattern: src_ref.pattern_source().into_owned(),
-        variables: serde_json::to_string(&variables).unwrap(),
+    // Serialized and copied straight into the arena: the same JSON as
+    // SourceDetailsBorrowed::to_json(), since the schema hashes it.
+    let mut writer = ArenaWriter::new(arena);
+    FindLogResultJson {
+        found: true,
+        src: writer.copy_json(&SourceDetailsBorrowed::from(&src_ref)),
+        pattern: writer.copy(&src_ref.pattern_source()),
+        // Still a JSON array when they weren't extracted: it's stored as a
+        // JSON value either way.
+        variables: if options.extract_variables {
+            writer.copy_json(&variables)
+        } else {
+            StringFragment::from_static("[]")
+        },
         level: if explains_message {
             src_ref.level.into()
         } else {
             StmtLevel::unknown
         },
-    })
+    }
 }
 
 fn start_ext_access(port: u16, api_key: String) -> StartExtResult {

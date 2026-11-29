@@ -210,19 +210,21 @@ public:
 
 #ifdef HAVE_RUST_DEPS
     /**
-     * Finds the source statement that logged a message, or nullptr.  The
+     * Finds the source statement that logged a message, or nullopt.  The
      * sbr is the message, sa and values are what the format's annotate()
      * gave for it, and level is the message's level, which breaks ties
-     * between statements that match equally well.  With [busy], it doesn't
-     * wait for a source scan: while one runs, it sets *busy and returns
-     * nullptr.
+     * between statements that match equally well.  The statement's strings
+     * are copied into [arena], so they last until it's reset.  With [busy],
+     * it doesn't wait for a source scan: while one runs, it sets *busy and
+     * returns nullopt.
      */
-    static std::unique_ptr<lnav_rs_ext::FindLogResultJson> find_statement(
+    static std::optional<lnav_rs_ext::FindLogResultJson> find_statement(
         const shared_buffer_ref& sbr,
         const string_attrs_t& sa,
         const logline_value_vector& values,
         log_level_t level,
         bool extract_variables,
+        ArenaAlloc::Alloc<char>& arena,
         bool* busy = nullptr);
 
     /**

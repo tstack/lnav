@@ -152,6 +152,7 @@ $(srcdir)/third-party/lnav-rs-ext/lnav_rs_ext.cxx.cc: $(srcdir)/third-party/lnav
 endif
 
 $(RUST_DEPS_LIBS): $(srcdir)/third-party/lnav-rs-ext/src/lib.rs \
+  $(srcdir)/third-party/lnav-rs-ext/src/arena.rs \
   $(srcdir)/third-party/lnav-rs-ext/src/ext_access.rs $(srcdir)/third-party/lnav-rs-ext/Cargo.lock \
   $(srcdir)/third-party/lnav-rs-ext/src/ext_access.rs $(srcdir)/third-party/lnav-rs-ext/Cargo.toml
 	mkdir -p $(PRQLC_DIR)

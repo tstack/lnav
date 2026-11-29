@@ -162,6 +162,17 @@ public:
 
     bool get_do_preloading() const { return this->lb_do_preloading; }
 
+    /**
+     * Given the offset a preload would start at, the offset of the next line
+     * a reader will want at or after it, or nullopt when it can't tell, in
+     * which case the preload loads what follows as it would without a hint.
+     * Passed with each read by a reader that knows which lines it's going to
+     * read, like a SQL scan of a statement's rows, so the preload skips the
+     * stretches of the file between them instead of loading every byte.  It
+     * is only called during the read it's passed with.
+     */
+    using read_ahead_hint = std::function<std::optional<file_off_t>(file_off_t)>;
+
     bool set_decompress_extra(bool value)
     {
         return this->lb_decompress_extra = value;
@@ -237,7 +248,9 @@ public:
     };
 
     Result<shared_buffer_ref, std::string> read_range(
-        file_range fr, scan_direction dir = scan_direction::forward);
+        file_range fr,
+        scan_direction dir = scan_direction::forward,
+        const read_ahead_hint* hint = nullptr);
 
     enum class peek_options : uint8_t {
         allow_short_read,
@@ -285,13 +298,23 @@ public:
         {
             return this->s_decompressions == 0 && this->s_preads == 0
                 && this->s_requested_preloads == 0
-                && this->s_used_preloads == 0;
+                && this->s_used_preloads == 0 && this->s_dropped_preloads == 0;
         }
 
         uint32_t s_decompressions{0};
         uint32_t s_preads{0};
+        /** Bytes the synchronous reads (s_preads) brought in. */
+        uint64_t s_pread_bytes{0};
         uint32_t s_requested_preloads{0};
         uint32_t s_used_preloads{0};
+        /** Bytes the used preloads brought in. */
+        uint64_t s_preload_bytes{0};
+        /** Preloads thrown away: done, but not where the reader went. */
+        uint32_t s_dropped_preloads{0};
+        /** Preloads that went past a stretch the read-ahead hint skipped. */
+        uint32_t s_hint_jumps{0};
+        /** The bytes those preloads skipped. */
+        uint64_t s_hint_skipped_bytes{0};
         std::array<uint32_t, 10> s_hist{};
         std::chrono::microseconds s_preload_wait_time{};
     };
@@ -458,7 +481,8 @@ private:
      */
     bool fill_range(file_off_t start,
                     ssize_t max_length,
-                    scan_direction dir = scan_direction::forward);
+                    scan_direction dir = scan_direction::forward,
+                    const read_ahead_hint* hint = nullptr);
 
     /**
      * After a successful fill, the cached data can be retrieved with this
@@ -485,6 +509,26 @@ private:
 
     bool load_next_buffer();
 
+    /**
+     * Starts loading the data after the buffer in the background, when
+     * preloading, reading forward and the buffer is full: the next buffer's
+     * worth, or, when the read-ahead hint wants nothing in it, from the next
+     * line it wants.
+     */
+    void start_preload(scan_direction dir, const read_ahead_hint* hint);
+
+    /**
+     * Whether the preload in flight, which starts at lb_loader_file_offset,
+     * could hold the given offset.
+     */
+    bool preload_could_hold(file_off_t start) const;
+
+    /**
+     * Waits for the preload in flight and throws its data away, along with
+     * any error it hit: the read that follows reports its own.
+     */
+    void drop_preload();
+
     using safe_gz_indexed = safe::Safe<gz_indexed>;
 
     shared_buffer lb_share_manager;
@@ -504,6 +548,13 @@ private:
     std::vector<size_t> lb_alt_line_col_widths;
     std::future<bool> lb_loader_future;
     std::optional<file_off_t> lb_loader_file_offset;
+    /** The spare buffer's capacity when the preload in flight started. */
+    file_off_t lb_loader_capacity{0};
+    /**
+     * The bytes of a partial line the preload in flight started with, which
+     * the buffer before it already read.
+     */
+    size_t lb_loader_carried{0};
 
     file_off_t lb_compressed_offset{
         0}; /*< The offset into the compressed file. */

@@ -998,10 +998,17 @@ struct FindLogOptions final {
 
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
+// A statement found for a message, with its strings in the arena the
+// caller passed, so they are valid until it is reset or rolled back.
 struct FindLogResultJson final {
-  ::rust::String src;
-  ::rust::String pattern;
-  ::rust::String variables;
+  // Whether a statement was found; the rest is empty when not.
+  bool found CXX_DEFAULT_VALUE(false);
+  // The statement's source details as JSON, which the schema hashes.
+  ::string_fragment src;
+  ::string_fragment pattern;
+  // The values of the statement's variables as a JSON array, empty
+  // unless they were asked for (`FindLogOptions::extract_variables`).
+  ::string_fragment variables;
   // The statement's level, when it explains enough of the message to
   // be good evidence for the message's level, or `unknown`, like for
   // a statement that is almost all placeholders, such as `"%s: %s"`,
@@ -1226,7 +1233,7 @@ struct SourceLanguageExtension final {
 
 static_assert(
     ::rust::IsRelocatable<::string_fragment>::value,
-    "type string_fragment should be trivially move constructible and trivially destructible in C++ to be used as a return value of `arena_copy`, `try_find_src_file_frag` in Rust");
+    "type string_fragment should be trivially move constructible and trivially destructible in C++ to be used as a field of `FindLogResultJson` or return value of `arena_copy`, `try_find_src_file_frag` in Rust");
 
 namespace lnav_rs_ext {
 extern "C" {
@@ -1294,9 +1301,9 @@ void lnav_rs_ext$cxxbridge1$205$get_status(::lnav_rs_ext::ExtProgress *return$) 
 
 ::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$205$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
-::lnav_rs_ext::FindLogResultJson *lnav_rs_ext$cxxbridge1$205$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) noexcept;
+void lnav_rs_ext$cxxbridge1$205$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-::lnav_rs_ext::FindLogResultJson *lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool &busy) noexcept;
+void lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
 void lnav_rs_ext$cxxbridge1$205$get_log_statements_for(::rust::Str file, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
 
@@ -1354,15 +1361,22 @@ void discover_srcs() noexcept {
   return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$205$find_log_statement(file, line, level, body));
 }
 
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) noexcept {
-  return ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>(lnav_rs_ext$cxxbridge1$205$find_log_statement_json(file, line, level, body, options));
+// The statement that logged the message, with its strings copied into
+// `arena`, so finding one allocates nothing on either side but the
+// arena's blocks.
+::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
+  ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
+  lnav_rs_ext$cxxbridge1$205$find_log_statement_json(file, line, level, body, options, arena, &return$.value);
+  return ::std::move(return$.value);
 }
 
 // Like find_log_statement_json(), but doesn't wait for a source scan, which
-// holds the matcher for as long as it runs: `busy` is set and the result is
-// null when one is.
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool &busy) noexcept {
-  return ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>(lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(file, line, level, body, options, busy));
+// holds the matcher for as long as it runs: `busy` is set and nothing is
+// found when one is.
+::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
+  ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
+  lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(file, line, level, body, options, arena, busy, &return$.value);
+  return ::std::move(return$.value);
 }
 
 ::rust::Vec<::lnav_rs_ext::FindLogResult> get_log_statements_for(::rust::Str file) noexcept {
@@ -1548,30 +1562,6 @@ void cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResult$raw(::std::unique_ptr<::lna
 }
 void cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResult$drop(::std::unique_ptr<::lnav_rs_ext::FindLogResult> *ptr) noexcept {
   ::rust::deleter_if<::rust::detail::is_complete<::lnav_rs_ext::FindLogResult>::value>{}(ptr);
-}
-
-static_assert(::rust::detail::is_complete<::std::remove_extent<::lnav_rs_ext::FindLogResultJson>::type>::value, "definition of `::lnav_rs_ext::FindLogResultJson` is required");
-static_assert(sizeof(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>) == sizeof(void *), "");
-static_assert(alignof(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>) == alignof(void *), "");
-void cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$null(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> *ptr) noexcept {
-  ::new (ptr) ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>();
-}
-::lnav_rs_ext::FindLogResultJson *cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$uninit(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> *ptr) noexcept {
-  ::lnav_rs_ext::FindLogResultJson *uninit = reinterpret_cast<::lnav_rs_ext::FindLogResultJson *>(new ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson>);
-  ::new (ptr) ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>(uninit);
-  return uninit;
-}
-void cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$raw(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> *ptr, ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>::pointer raw) noexcept {
-  ::new (ptr) ::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>(raw);
-}
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>::element_type const *cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$get(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> const &ptr) noexcept {
-  return ptr.get();
-}
-::std::unique_ptr<::lnav_rs_ext::FindLogResultJson>::pointer cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$release(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> &ptr) noexcept {
-  return ptr.release();
-}
-void cxxbridge1$unique_ptr$lnav_rs_ext$FindLogResultJson$drop(::std::unique_ptr<::lnav_rs_ext::FindLogResultJson> *ptr) noexcept {
-  ::rust::deleter_if<::rust::detail::is_complete<::lnav_rs_ext::FindLogResultJson>::value>{}(ptr);
 }
 
 void cxxbridge1$rust_vec$lnav_rs_ext$FindLogResult$new(::rust::Vec<::lnav_rs_ext::FindLogResult> const *ptr) noexcept;
