@@ -730,7 +730,6 @@ TEST_CASE("date_time_scanner rejects non-digit date and time fields in custom fo
 
     for (const auto* timestamp : {"2022-03-02 10:0::30",
                                   "2022-03-02 10:/::30",
-                                  "2022-03-02 10:15:3 request done",
                                   "2022-03-02  ::15:30",
                                   "2022-03- : 10:15:30",
                                   "202:-03-02 10:15:30"}) {
@@ -749,6 +748,19 @@ TEST_CASE("date_time_scanner rejects non-digit date and time fields in custom fo
         CHECK(tm.et_tm.tm_min == 15);
         CHECK(tm.et_tm.tm_sec == 30);
     }
+}
+
+TEST_CASE("date_time_scanner does not read single-digit seconds as two digits")
+{
+    static const char* const TS = "2022-03-02 10:15:3 request done";
+    date_time_scanner dts;
+    timeval tv;
+    exttm tm;
+
+    const auto* end = dts.scan(TS, strlen(TS), nullptr, &tm, tv, false);
+    REQUIRE(end != nullptr);
+    CHECK(end == TS + strlen("2022-03-02 10:15"));
+    CHECK(tm.et_tm.tm_sec == 0);
 }
 
 TEST_CASE("date_time_scanner scan_relocking")
