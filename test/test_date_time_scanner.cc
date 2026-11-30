@@ -721,6 +721,36 @@ TEST_CASE("date_time_scanner same minute with a different offset")
     CHECK(tv2.tv_sec - tv1.tv_sec == 1 - 7 * 60 * 60);
 }
 
+TEST_CASE("date_time_scanner rejects non-digit date and time fields in custom formats")
+{
+    const char* const formats[] = {"%Y-%m-%d %H:%M:%S", nullptr};
+    date_time_scanner dts;
+    timeval tv;
+    exttm tm;
+
+    for (const auto* timestamp : {"2022-03-02 10:0::30",
+                                  "2022-03-02 10:/::30",
+                                  "2022-03-02 10:15:3 request done",
+                                  "2022-03-02  ::15:30",
+                                  "2022-03- : 10:15:30",
+                                  "202:-03-02 10:15:30"}) {
+        CAPTURE(timestamp);
+        CHECK(dts.scan(timestamp, strlen(timestamp), formats, &tm, tv, false)
+              == nullptr);
+    }
+
+    for (const auto* timestamp : {"2022-03-02 08:15:30", "2022-03- 2  8:15:30"}) {
+        CAPTURE(timestamp);
+        REQUIRE(dts.scan(timestamp, strlen(timestamp), formats, &tm, tv, false)
+                == timestamp + strlen(timestamp));
+        CHECK(tm.et_tm.tm_year == 122);
+        CHECK(tm.et_tm.tm_mday == 2);
+        CHECK(tm.et_tm.tm_hour == 8);
+        CHECK(tm.et_tm.tm_min == 15);
+        CHECK(tm.et_tm.tm_sec == 30);
+    }
+}
+
 TEST_CASE("date_time_scanner scan_relocking")
 {
     static const char* const TS1 = "2022-03-02T10:00";
