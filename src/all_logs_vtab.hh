@@ -46,6 +46,7 @@
 namespace lnav_rs_ext {
 struct FindLogResultJson;
 struct FindLogOptions;
+struct StatementChanges;
 struct StatementSrc;
 enum class StmtLevel : std::uint8_t;
 }
@@ -237,6 +238,20 @@ public:
         const lnav_rs_ext::FindLogOptions& parts,
         ArenaAlloc::Alloc<char>& arena,
         bool* busy = nullptr);
+
+    /**
+     * Whether a statement log2src found since [changes] were made might have
+     * logged all or part of the message, which is given like to
+     * find_statement(), so the message has to be matched again.  True when
+     * log2src doesn't know the changes, or can't tell.
+     */
+    static bool added_statements_match(
+        const lnav_rs_ext::StatementChanges& changes,
+        const shared_buffer_ref& sbr,
+        const string_attrs_t& sa,
+        const logline_value_vector& values,
+        log_level_t level,
+        const lnav_rs_ext::FindLogOptions& parts);
 
     /**
      * What find_statement() gives for the message in sbr, from the schema of

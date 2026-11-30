@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -56,6 +57,7 @@
 #include "base/map_util.hh"
 #include "base/progress.hh"
 #include "base/result.h"
+#include "base/typed_vector.hh"
 #include "bookmarks.hh"
 #include "file_options.hh"
 #include "line_buffer.hh"
@@ -303,8 +305,70 @@ public:
      * in it, kept by lnav::stmt_stats.  Cleared along with the index.
      */
     struct stmt_ids {
-        /** Statement ids by line number; 0 for lines not looked at yet. */
-        std::vector<uint32_t> si_ids;
+        /**
+         * A statement's index in lnav::stmt_stats' statement table, which
+         * also has the schemas of the messages that weren't matched to one.
+         */
+        struct stmt_index
+            : type_safe::strong_typedef<stmt_index, uint32_t>
+            , type_safe::strong_typedef_op::equality_comparison<stmt_index>
+            , type_safe::strong_typedef_op::relational_comparison<stmt_index> {
+            using strong_typedef::strong_typedef;
+        };
+
+        /**
+         * What a line's message was mapped to: a stmt_index, which is 0 for
+         * a line not looked at yet, and whether log2src found the statement
+         * by reading the message in pieces, which makes the match depend on
+         * other statements too (lnav_rs_ext::FindLogResultJson's
+         * from_reading).  That's kept in the index's high bit, since a line
+         * is matched again when it changes, so it costs no more memory.
+         */
+        class stmt_line {
+        public:
+            constexpr stmt_line() = default;
+
+            constexpr explicit stmt_line(stmt_index index,
+                                         bool from_reading = false)
+                : sl_value(type_safe::get(index)
+                           | (from_reading ? FROM_READING : 0))
+            {
+                assert((type_safe::get(index) & FROM_READING) == 0);
+            }
+
+            constexpr stmt_index index() const
+            {
+                return stmt_index(this->sl_value & ~FROM_READING);
+            }
+
+            constexpr bool from_reading() const
+            {
+                return (this->sl_value & FROM_READING) != 0;
+            }
+
+            /**
+             * Only the statements are compared: a line whose statement was
+             * found another way is still mapped to the same one.
+             */
+            constexpr bool operator==(const stmt_line& rhs) const
+            {
+                return this->index() == rhs.index();
+            }
+
+            constexpr bool operator!=(const stmt_line& rhs) const
+            {
+                return !(*this == rhs);
+            }
+
+        private:
+            static constexpr uint32_t FROM_READING = 0x8000'0000;
+
+            uint32_t sl_value{0};
+        };
+        static_assert(sizeof(stmt_line) == 4);
+
+        /** What each line was mapped to, by line number. */
+        lnav::typed_vector<stmt_line, file_line> si_ids;
         /**
          * Lines before this have been matched since the statements last
          * changed.  The rest keep what they had (if anything) until they're
@@ -312,6 +376,17 @@ public:
          * changes are applied.
          */
         size_t si_verified{0};
+        /**
+         * The lnav_rs_ext::statements_version() to check the mapped lines
+         * from si_verified on against, while they're checked again after a
+         * source re-scan, or 0 when they're matched from scratch.  Only the
+         * lines whose statement might be different are matched again (see
+         * lnav_rs_ext::statement_changes_since()).  When a re-scan comes
+         * partway through, the lines checked so far are from a later
+         * version than the rest, so the older one is kept for all of them,
+         * since its changes include the later one's.
+         */
+        uint64_t si_recheck_since{0};
 
         /**
          * A stack frame's id: its index in lnav::stmt_stats' frame table,
@@ -327,6 +402,9 @@ public:
         /** An offset into si_frame_ids. */
         struct frame_ids_offset
             : type_safe::strong_typedef<frame_ids_offset, uint32_t>
+            , type_safe::strong_typedef_op::equality_comparison<frame_ids_offset>
+            , type_safe::strong_typedef_op::relational_comparison<frame_ids_offset>
+            , type_safe::strong_typedef_op::increment<frame_ids_offset>
             , type_safe::strong_typedef_op::subtraction<frame_ids_offset> {
             using strong_typedef::strong_typedef;
         };
@@ -348,7 +426,7 @@ public:
          * them.
          */
         std::vector<frame_line> si_frame_lines;
-        std::vector<frame_id> si_frame_ids;
+        lnav::typed_vector<frame_id, frame_ids_offset> si_frame_ids;
         size_t si_frames_verified{0};
 
         /**
@@ -413,6 +491,17 @@ public:
             /** The data_parser for the messages without a statement. */
             uint64_t mc_parse_ns{0};
 
+            /**
+             * After a source re-scan, the mapped lines checked against the
+             * changes to the statements, the ones kept without reading the
+             * message, the ones kept after a look at it, and the time spent
+             * in log2src on those looks.  The rest were matched again.
+             */
+            uint64_t mc_rechecked{0};
+            uint64_t mc_kept_unread{0};
+            uint64_t mc_kept_read{0};
+            uint64_t mc_recheck_ns{0};
+
             /** Time in the workers, which is the time per file per slice. */
             uint64_t mc_worker_ns{0};
 
@@ -429,8 +518,9 @@ public:
         /** Sets the frames of line si_frames_verified and moves past it. */
         void add_frames(const std::vector<frame_id>& ids);
 
-        /** The range of si_frame_ids with the frames of [line]. */
-        std::pair<size_t, size_t> frames_of(size_t line) const;
+        /** The half-open range of si_frame_ids with the frames of [line]. */
+        std::pair<frame_ids_offset, frame_ids_offset> frames_of(
+            file_line line) const;
 
         /** Forgets the lines from [size] on, so they are matched again. */
         void truncate(size_t size);

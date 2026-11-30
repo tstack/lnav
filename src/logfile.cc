@@ -370,6 +370,10 @@ logfile::stmt_ids::counters::merge(const counters& rhs)
     this->mc_src_locations += rhs.mc_src_locations;
     this->mc_messages += rhs.mc_messages;
     this->mc_parse_ns += rhs.mc_parse_ns;
+    this->mc_rechecked += rhs.mc_rechecked;
+    this->mc_kept_unread += rhs.mc_kept_unread;
+    this->mc_kept_read += rhs.mc_kept_read;
+    this->mc_recheck_ns += rhs.mc_recheck_ns;
     this->mc_worker_ns += rhs.mc_worker_ns;
 }
 
@@ -378,6 +382,7 @@ logfile::stmt_ids::clear()
 {
     this->si_ids.clear();
     this->si_verified = 0;
+    this->si_recheck_since = 0;
     this->reset_frames();
 }
 
@@ -404,16 +409,15 @@ logfile::stmt_ids::add_frames(const std::vector<frame_id>& ids)
     this->si_frames_verified += 1;
 }
 
-std::pair<size_t, size_t>
-logfile::stmt_ids::frames_of(size_t line) const
+auto
+logfile::stmt_ids::frames_of(file_line line) const
+    -> std::pair<frame_ids_offset, frame_ids_offset>
 {
-    auto fline = to_file_line(line);
-    auto iter = this->first_frame_line(fline);
-    if (iter == this->si_frame_lines.end() || iter->fl_line != fline) {
-        return {0, 0};
+    auto iter = this->first_frame_line(line);
+    if (iter == this->si_frame_lines.end() || iter->fl_line != line) {
+        return {};
     }
-    return {type_safe::get(this->run_start(iter)),
-            type_safe::get(iter->fl_end)};
+    return {this->run_start(iter), iter->fl_end};
 }
 
 void

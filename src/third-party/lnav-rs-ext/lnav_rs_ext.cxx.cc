@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -43,8 +44,6 @@ namespace {
 template <typename T>
 class impl;
 } // namespace
-
-class Opaque;
 
 template <typename T>
 ::std::size_t size_of();
@@ -481,6 +480,162 @@ void Slice<T>::swap(Slice &rhs) noexcept {
 }
 #endif // CXXBRIDGE1_RUST_SLICE
 
+#ifndef CXXBRIDGE1_RUST_BOX
+#define CXXBRIDGE1_RUST_BOX
+template <typename T>
+class Box final {
+public:
+  using element_type = T;
+  using const_pointer =
+      typename std::add_pointer<typename std::add_const<T>::type>::type;
+  using pointer = typename std::add_pointer<T>::type;
+
+  Box() = delete;
+  Box(Box &&) noexcept;
+  ~Box() noexcept;
+
+  explicit Box(const T &);
+  explicit Box(T &&);
+
+  Box &operator=(Box &&) & noexcept;
+
+  const T *operator->() const noexcept;
+  const T &operator*() const noexcept;
+  T *operator->() noexcept;
+  T &operator*() noexcept;
+
+  template <typename... Fields>
+  static Box in_place(Fields &&...);
+
+  void swap(Box &) noexcept;
+
+  static Box from_raw(T *) noexcept;
+
+  T *into_raw() noexcept;
+
+  /* Deprecated */ using value_type = element_type;
+
+private:
+  class uninit;
+  class allocation;
+  Box(uninit) noexcept;
+  void drop() noexcept;
+
+  friend void swap(Box &lhs, Box &rhs) noexcept { lhs.swap(rhs); }
+
+  T *ptr;
+};
+
+template <typename T>
+class Box<T>::uninit {};
+
+template <typename T>
+class Box<T>::allocation {
+  static T *alloc() noexcept;
+  static void dealloc(T *) noexcept;
+
+public:
+  allocation() noexcept : ptr(alloc()) {}
+  ~allocation() noexcept {
+    if (this->ptr) {
+      dealloc(this->ptr);
+    }
+  }
+  T *ptr;
+};
+
+template <typename T>
+Box<T>::Box(Box &&other) noexcept : ptr(other.ptr) {
+  other.ptr = nullptr;
+}
+
+template <typename T>
+Box<T>::Box(const T &val) {
+  allocation alloc;
+  ::new (alloc.ptr) T(val);
+  this->ptr = alloc.ptr;
+  alloc.ptr = nullptr;
+}
+
+template <typename T>
+Box<T>::Box(T &&val) {
+  allocation alloc;
+  ::new (alloc.ptr) T(std::move(val));
+  this->ptr = alloc.ptr;
+  alloc.ptr = nullptr;
+}
+
+template <typename T>
+Box<T>::~Box() noexcept {
+  if (this->ptr) {
+    this->drop();
+  }
+}
+
+template <typename T>
+Box<T> &Box<T>::operator=(Box &&other) & noexcept {
+  if (this->ptr) {
+    this->drop();
+  }
+  this->ptr = other.ptr;
+  other.ptr = nullptr;
+  return *this;
+}
+
+template <typename T>
+const T *Box<T>::operator->() const noexcept {
+  return this->ptr;
+}
+
+template <typename T>
+const T &Box<T>::operator*() const noexcept {
+  return *this->ptr;
+}
+
+template <typename T>
+T *Box<T>::operator->() noexcept {
+  return this->ptr;
+}
+
+template <typename T>
+T &Box<T>::operator*() noexcept {
+  return *this->ptr;
+}
+
+template <typename T>
+template <typename... Fields>
+Box<T> Box<T>::in_place(Fields &&...fields) {
+  allocation alloc;
+  auto ptr = alloc.ptr;
+  ::new (ptr) T{std::forward<Fields>(fields)...};
+  alloc.ptr = nullptr;
+  return from_raw(ptr);
+}
+
+template <typename T>
+void Box<T>::swap(Box &rhs) noexcept {
+  using std::swap;
+  swap(this->ptr, rhs.ptr);
+}
+
+template <typename T>
+Box<T> Box<T>::from_raw(T *raw) noexcept {
+  Box box = uninit{};
+  box.ptr = raw;
+  return box;
+}
+
+template <typename T>
+T *Box<T>::into_raw() noexcept {
+  T *raw = this->ptr;
+  this->ptr = nullptr;
+  return raw;
+}
+
+template <typename T>
+Box<T>::Box(uninit) noexcept {}
+#endif // CXXBRIDGE1_RUST_BOX
+
 #ifndef CXXBRIDGE1_RUST_BITCOPY_T
 #define CXXBRIDGE1_RUST_BITCOPY_T
 struct unsafe_bitcopy_t final {
@@ -726,6 +881,37 @@ template <typename T>
 Vec<T>::Vec(unsafe_bitcopy_t, const Vec &bits) noexcept : repr(bits.repr) {}
 #endif // CXXBRIDGE1_RUST_VEC
 
+#ifndef CXXBRIDGE1_RUST_ERROR
+#define CXXBRIDGE1_RUST_ERROR
+class Error final : public std::exception {
+public:
+  Error(const Error &);
+  Error(Error &&) noexcept;
+  ~Error() noexcept override;
+
+  Error &operator=(const Error &) &;
+  Error &operator=(Error &&) & noexcept;
+
+  const char *what() const noexcept override;
+
+private:
+  Error() noexcept = default;
+  friend impl<Error>;
+  const char *msg;
+  std::size_t len;
+};
+#endif // CXXBRIDGE1_RUST_ERROR
+
+#ifndef CXXBRIDGE1_RUST_OPAQUE
+#define CXXBRIDGE1_RUST_OPAQUE
+class Opaque {
+public:
+  Opaque() = delete;
+  Opaque(const Opaque &) = delete;
+  ~Opaque() = delete;
+};
+#endif // CXXBRIDGE1_RUST_OPAQUE
+
 #ifndef CXXBRIDGE1_IS_COMPLETE
 #define CXXBRIDGE1_IS_COMPLETE
 namespace detail {
@@ -831,6 +1017,13 @@ struct IsRelocatable
                         std::is_trivially_destructible<T>::value>>::type {};
 #endif // CXXBRIDGE1_RELOCATABLE
 
+namespace repr {
+struct PtrLen final {
+  void *ptr;
+  ::std::size_t len;
+};
+} // namespace repr
+
 namespace detail {
 template <typename T, typename = void *>
 struct operator_new {
@@ -852,6 +1045,17 @@ union MaybeUninit {
 };
 
 namespace {
+template <>
+class impl<Error> final {
+public:
+  static Error error(repr::PtrLen repr) noexcept {
+    Error error;
+    error.msg = static_cast<char const *>(repr.ptr);
+    error.len = repr.len;
+    return error;
+  }
+};
+
 template <bool> struct deleter_if {
   template <typename T> void operator()(T *) {}
 };
@@ -891,11 +1095,13 @@ namespace lnav_rs_ext {
   struct PollResult;
   struct ExecError;
   struct ExecResult;
+  enum class StatementChange : ::std::uint8_t;
   enum class StmtLevel : ::std::uint8_t;
   enum class LnavLogLevel : ::std::uint8_t;
   using char_arena = ::lnav_rs_ext::char_arena;
   struct StartExtResult;
   struct SourceLanguageExtension;
+  struct StatementChanges;
 }
 
 namespace lnav_rs_ext {
@@ -1039,6 +1245,11 @@ struct FindLogResultJson final {
   // log2src's ID for the statement, written out: the log_msg_schema of its
   // messages, which find_log_statement_by_schema_json() takes.
   ::string_fragment schema;
+  // Whether the statement was found by reading the message in pieces,
+  // like after a prefix no statement made, so the match depends on other
+  // statements too, see StatementChange.  Always false from
+  // find_log_statement_by_schema_json().
+  bool from_reading CXX_DEFAULT_VALUE(false);
 
   using IsRelocatable = ::std::true_type;
 };
@@ -1209,6 +1420,22 @@ struct ExecResult final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecResult
 
+#ifndef CXXBRIDGE1_ENUM_lnav_rs_ext$StatementChange
+#define CXXBRIDGE1_ENUM_lnav_rs_ext$StatementChange
+// The bits StatementChanges::statement_changes() gives for a statement.
+// A message that was found to be it has to be matched again with
+// `removed`; with `moved`, when the message has a source location.  A
+// message found by reading it in pieces depends on the other statements
+// too: it has to be matched again when nothing_removed() is false, or
+// when it has a source location and nothing_moved() is false.
+enum class StatementChange : ::std::uint8_t {
+  // The statement was removed, or its level or category changed.
+  removed = 1,
+  // The statement is on other lines of its file now.
+  moved = 2,
+};
+#endif // CXXBRIDGE1_ENUM_lnav_rs_ext$StatementChange
+
 #ifndef CXXBRIDGE1_ENUM_lnav_rs_ext$StmtLevel
 #define CXXBRIDGE1_ENUM_lnav_rs_ext$StmtLevel
 // The level of a log statement or message, as far as log2src can
@@ -1255,6 +1482,62 @@ struct SourceLanguageExtension final {
   using IsRelocatable = ::std::true_type;
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$SourceLanguageExtension
+
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementChanges
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementChanges
+// What changed in the statements since an earlier
+// statements_version(), so only the messages whose match might be
+// different now have to be matched again.  It can be shared by
+// threads.  Waits for a source scan.
+struct StatementChanges final : public ::rust::Opaque {
+  // False when the changes aren't known, since it was too long ago or
+  // too much changed: every message is matched again.
+  bool known() const noexcept;
+
+  // Whether no statements were added; false when the changes aren't
+  // known.
+  bool nothing_added() const noexcept;
+
+  // Whether no statements were removed; false when the changes aren't
+  // known.
+  bool nothing_removed() const noexcept;
+
+  // Whether no statement moved to other lines of its file, which only
+  // matters to the messages with a source location, see StatementChange;
+  // false when the changes aren't known.
+  bool nothing_moved() const noexcept;
+
+  // For each of `schemas`, from earlier find_log_statement_json()s,
+  // the StatementChange bits for its statement.  Both bits are set
+  // when the changes aren't known, or the statements were scanned
+  // again since, or a schema isn't a statement's.  Takes the matcher
+  // once for all of them, so they agree with each other.
+  ::rust::Vec<::std::uint8_t> statement_changes(::rust::Slice<::rust::Str const> schemas) const;
+
+  // The schema now of the statement whose schema was `schema`, when
+  // the statement is the same but its ID changed, like after an edit
+  // elsewhere in its file, so the messages kept for it are its now.
+  // Empty when it wasn't renamed, or the changes aren't known.
+  ::rust::String renamed(::rust::Str schema) const noexcept;
+
+  // Whether a statement that was added, or for a message with a source
+  // `file`, one that moved, might have logged all or part of the
+  // message, so it has to be matched again: one has its key literal in
+  // `body`.  Much faster than matching the message.  True
+  // when the changes aren't known, or the statements were scanned again
+  // since.
+  bool added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const;
+
+  ~StatementChanges() = delete;
+
+private:
+  friend ::rust::layout;
+  struct layout {
+    static ::std::size_t size() noexcept;
+    static ::std::size_t align() noexcept;
+  };
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$StatementChanges
 } // namespace lnav_rs_ext
 
 static_assert(
@@ -1324,6 +1607,24 @@ void lnav_rs_ext$cxxbridge1$205$discover_srcs() noexcept;
 void lnav_rs_ext$cxxbridge1$205$get_status(::lnav_rs_ext::ExtProgress *return$) noexcept;
 
 ::std::uint64_t lnav_rs_ext$cxxbridge1$205$statements_version() noexcept;
+::std::size_t lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$sizeof() noexcept;
+::std::size_t lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$alignof() noexcept;
+
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$statement_changes_since(::std::uint64_t version, ::rust::Box<::lnav_rs_ext::StatementChanges> *return$) noexcept;
+
+bool lnav_rs_ext$cxxbridge1$205$StatementChanges$known(::lnav_rs_ext::StatementChanges const &self) noexcept;
+
+bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_added(::lnav_rs_ext::StatementChanges const &self) noexcept;
+
+bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_removed(::lnav_rs_ext::StatementChanges const &self) noexcept;
+
+bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_moved(::lnav_rs_ext::StatementChanges const &self) noexcept;
+
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$StatementChanges$statement_changes(::lnav_rs_ext::StatementChanges const &self, ::rust::Slice<::rust::Str const> schemas, ::rust::Vec<::std::uint8_t> *return$) noexcept;
+
+void lnav_rs_ext$cxxbridge1$205$StatementChanges$renamed(::lnav_rs_ext::StatementChanges const &self, ::rust::Str schema, ::rust::String *return$) noexcept;
+
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$StatementChanges$added_match(::lnav_rs_ext::StatementChanges const &self, ::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool *return$) noexcept;
 
 ::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$205$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
@@ -1387,6 +1688,65 @@ void discover_srcs() noexcept {
 // from them.  Read it once the scan is no longer working.
 ::std::uint64_t statements_version() noexcept {
   return lnav_rs_ext$cxxbridge1$205$statements_version();
+}
+
+::std::size_t StatementChanges::layout::size() noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$sizeof();
+}
+
+::std::size_t StatementChanges::layout::align() noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$alignof();
+}
+
+// The changes since `version`, an earlier statements_version().
+// Fails if the matcher is broken.  Waits for a source scan.
+::rust::Box<::lnav_rs_ext::StatementChanges> statement_changes_since(::std::uint64_t version) {
+  ::rust::MaybeUninit<::rust::Box<::lnav_rs_ext::StatementChanges>> return$;
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$statement_changes_since(version, &return$.value);
+  if (error$.ptr) {
+    throw ::rust::impl<::rust::Error>::error(error$);
+  }
+  return ::std::move(return$.value);
+}
+
+bool StatementChanges::known() const noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$known(*this);
+}
+
+bool StatementChanges::nothing_added() const noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_added(*this);
+}
+
+bool StatementChanges::nothing_removed() const noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_removed(*this);
+}
+
+bool StatementChanges::nothing_moved() const noexcept {
+  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_moved(*this);
+}
+
+::rust::Vec<::std::uint8_t> StatementChanges::statement_changes(::rust::Slice<::rust::Str const> schemas) const {
+  ::rust::MaybeUninit<::rust::Vec<::std::uint8_t>> return$;
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$StatementChanges$statement_changes(*this, schemas, &return$.value);
+  if (error$.ptr) {
+    throw ::rust::impl<::rust::Error>::error(error$);
+  }
+  return ::std::move(return$.value);
+}
+
+::rust::String StatementChanges::renamed(::rust::Str schema) const noexcept {
+  ::rust::MaybeUninit<::rust::String> return$;
+  lnav_rs_ext$cxxbridge1$205$StatementChanges$renamed(*this, schema, &return$.value);
+  return ::std::move(return$.value);
+}
+
+bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const {
+  ::rust::MaybeUninit<bool> return$;
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$StatementChanges$added_match(*this, file, line, level, body, options, &return$.value);
+  if (error$.ptr) {
+    throw ::rust::impl<::rust::Error>::error(error$);
+  }
+  return ::std::move(return$.value);
 }
 
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept {
@@ -1603,6 +1963,10 @@ void cxxbridge1$unique_ptr$lnav_rs_ext$ExtError$raw(::std::unique_ptr<::lnav_rs_
 void cxxbridge1$unique_ptr$lnav_rs_ext$ExtError$drop(::std::unique_ptr<::lnav_rs_ext::ExtError> *ptr) noexcept {
   ::rust::deleter_if<::rust::detail::is_complete<::lnav_rs_ext::ExtError>::value>{}(ptr);
 }
+
+::lnav_rs_ext::StatementChanges *cxxbridge1$box$lnav_rs_ext$StatementChanges$alloc() noexcept;
+void cxxbridge1$box$lnav_rs_ext$StatementChanges$dealloc(::lnav_rs_ext::StatementChanges *) noexcept;
+void cxxbridge1$box$lnav_rs_ext$StatementChanges$drop(::rust::Box<::lnav_rs_ext::StatementChanges> *ptr) noexcept;
 
 static_assert(::rust::detail::is_complete<::std::remove_extent<::lnav_rs_ext::FindLogResult>::type>::value, "definition of `::lnav_rs_ext::FindLogResult` is required");
 static_assert(sizeof(::std::unique_ptr<::lnav_rs_ext::FindLogResult>) == sizeof(void *), "");
@@ -1902,6 +2266,18 @@ void Vec<::lnav_rs_ext::SourceTreeElement>::set_len(::std::size_t len) noexcept 
 template <>
 void Vec<::lnav_rs_ext::SourceTreeElement>::truncate(::std::size_t len) {
   return cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$truncate(this, len);
+}
+template <>
+::lnav_rs_ext::StatementChanges *Box<::lnav_rs_ext::StatementChanges>::allocation::alloc() noexcept {
+  return cxxbridge1$box$lnav_rs_ext$StatementChanges$alloc();
+}
+template <>
+void Box<::lnav_rs_ext::StatementChanges>::allocation::dealloc(::lnav_rs_ext::StatementChanges *ptr) noexcept {
+  cxxbridge1$box$lnav_rs_ext$StatementChanges$dealloc(ptr);
+}
+template <>
+void Box<::lnav_rs_ext::StatementChanges>::drop() noexcept {
+  cxxbridge1$box$lnav_rs_ext$StatementChanges$drop(this);
 }
 template <>
 Vec<::lnav_rs_ext::FindLogResult>::Vec() noexcept {

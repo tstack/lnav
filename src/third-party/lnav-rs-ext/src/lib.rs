@@ -8,14 +8,15 @@ use crate::arena::{ArenaWriter, StringFragment};
 use crate::ext_access::{set_login_otp, start_server, stop_server};
 use crate::ffi::{
     get_lnav_log_level, notify_completion, notify_pollers, ExtError, ExtProgress, FindLogOptions,
-    FindLogResult, FindLogResultJson, LnavLogLevel, SourceDetails, StartExtResult, StatementSrc,
-    Status, StmtLevel, VarPair,
+    FindLogResult, FindLogResultJson, LnavLogLevel, SourceDetails, StartExtResult, StatementChange,
+    StatementSrc, Status, StmtLevel, VarPair,
 };
 use cxx::UniquePtr;
 use log::{info, Level, Log, Metadata, Record};
 use log2src::{
-    Cache, LogError, LogLevel, LogMapping, LogMatchOptions, LogMatcher, LogRefBuilder,
-    ProgressTracker, ProgressUpdate, StatementId, StatementRef, VariablePair, WorkInfo,
+    Cache, DetachedChanges, LogError, LogLevel, LogMapping, LogMatchOptions, LogMatcher, LogRef,
+    LogRefBuilder, PreviousMatch, ProgressTracker, ProgressUpdate, Recheck, StatementId,
+    StatementRef, VariablePair, WorkInfo,
 };
 use miette::Diagnostic;
 use prqlc::{DisplayOptions, Target};
@@ -249,6 +250,11 @@ mod ffi {
         /// log2src's ID for the statement, written out: the log_msg_schema of its
         /// messages, which find_log_statement_by_schema_json() takes.
         pub schema: string_fragment,
+        /// Whether the statement was found by reading the message in pieces,
+        /// like after a prefix no statement made, so the match depends on other
+        /// statements too, see StatementChange.  Always false from
+        /// find_log_statement_by_schema_json().
+        pub from_reading: bool,
     }
 
     struct VarPair {
@@ -374,6 +380,20 @@ mod ffi {
         pub error: ExecError,
     }
 
+    /// The bits StatementChanges::statement_changes() gives for a statement.
+    /// A message that was found to be it has to be matched again with
+    /// `removed`; with `moved`, when the message has a source location.  A
+    /// message found by reading it in pieces depends on the other statements
+    /// too: it has to be matched again when nothing_removed() is false, or
+    /// when it has a source location and nothing_moved() is false.
+    #[repr(u8)]
+    enum StatementChange {
+        /// The statement was removed, or its level or category changed.
+        removed = 1,
+        /// The statement is on other lines of its file now.
+        moved = 2,
+    }
+
     /// The level of a log statement or message, as far as log2src can
     /// tell them apart.
     #[derive(Debug)]
@@ -457,6 +477,61 @@ mod ffi {
         /// roots; read it, not `ExtProgress::version`, to know whether to redo what comes
         /// from them.  Read it once the scan is no longer working.
         fn statements_version() -> u64;
+
+        /// What changed in the statements since an earlier
+        /// statements_version(), so only the messages whose match might be
+        /// different now have to be matched again.  It can be shared by
+        /// threads.  Waits for a source scan.
+        type StatementChanges;
+
+        /// The changes since `version`, an earlier statements_version().
+        /// Fails if the matcher is broken.  Waits for a source scan.
+        fn statement_changes_since(version: u64) -> Result<Box<StatementChanges>>;
+
+        /// False when the changes aren't known, since it was too long ago or
+        /// too much changed: every message is matched again.
+        fn known(self: &StatementChanges) -> bool;
+
+        /// Whether no statements were added; false when the changes aren't
+        /// known.
+        fn nothing_added(self: &StatementChanges) -> bool;
+
+        /// Whether no statements were removed; false when the changes aren't
+        /// known.
+        fn nothing_removed(self: &StatementChanges) -> bool;
+
+        /// Whether no statement moved to other lines of its file, which only
+        /// matters to the messages with a source location, see StatementChange;
+        /// false when the changes aren't known.
+        fn nothing_moved(self: &StatementChanges) -> bool;
+
+        /// For each of `schemas`, from earlier find_log_statement_json()s,
+        /// the StatementChange bits for its statement.  Both bits are set
+        /// when the changes aren't known, or the statements were scanned
+        /// again since, or a schema isn't a statement's.  Takes the matcher
+        /// once for all of them, so they agree with each other.
+        fn statement_changes(self: &StatementChanges, schemas: &[&str]) -> Result<Vec<u8>>;
+
+        /// The schema now of the statement whose schema was `schema`, when
+        /// the statement is the same but its ID changed, like after an edit
+        /// elsewhere in its file, so the messages kept for it are its now.
+        /// Empty when it wasn't renamed, or the changes aren't known.
+        fn renamed(self: &StatementChanges, schema: &str) -> String;
+
+        /// Whether a statement that was added, or for a message with a source
+        /// `file`, one that moved, might have logged all or part of the
+        /// message, so it has to be matched again: one has its key literal in
+        /// `body`.  Much faster than matching the message.  True
+        /// when the changes aren't known, or the statements were scanned again
+        /// since.
+        fn added_match(
+            self: &StatementChanges,
+            file: &str,
+            line: usize,
+            level: StmtLevel,
+            body: &str,
+            options: &FindLogOptions,
+        ) -> Result<bool>;
 
         fn find_log_statement(
             file: &str,
@@ -741,6 +816,142 @@ fn statements_version() -> u64 {
     STATEMENTS_VERSION.load(Relaxed)
 }
 
+/// See ffi::StatementChanges.
+pub struct StatementChanges {
+    /// None when the changes aren't known.
+    changes: Option<DetachedChanges>,
+    nothing_added: bool,
+    nothing_removed: bool,
+    nothing_moved: bool,
+}
+
+// C++ shares one between the threads mapping log messages.
+const _: fn() = || {
+    fn is_sync<T: Sync>() {}
+    is_sync::<StatementChanges>();
+};
+
+/// The matcher, for reading, or an error if a thread panicked while
+/// holding it.
+fn read_matcher() -> Result<RwLockReadGuard<'static, LogMatcher>, String> {
+    LOG_MATCHER
+        .read()
+        .map_err(|_| "the log statement matcher is broken".to_string())
+}
+
+fn statement_changes_since(version: u64) -> Result<Box<StatementChanges>, String> {
+    let log_matcher = read_matcher()?;
+    let changes = log_matcher.changes_since(version);
+    Ok(Box::new(StatementChanges {
+        nothing_added: changes.as_ref().is_some_and(|c| c.nothing_added()),
+        nothing_removed: changes.as_ref().is_some_and(|c| c.nothing_removed()),
+        nothing_moved: changes.as_ref().is_some_and(|c| c.nothing_moved()),
+        changes: changes.map(|c| c.detach()),
+    }))
+}
+
+impl StatementChanges {
+    fn known(&self) -> bool {
+        self.changes.is_some()
+    }
+
+    fn nothing_added(&self) -> bool {
+        self.nothing_added
+    }
+
+    fn nothing_removed(&self) -> bool {
+        self.nothing_removed
+    }
+
+    fn nothing_moved(&self) -> bool {
+        self.nothing_moved
+    }
+
+    fn statement_changes(&self, schemas: &[&str]) -> Result<Vec<u8>, String> {
+        const REMOVED: u8 = StatementChange::removed.repr;
+        const MOVED: u8 = StatementChange::moved.repr;
+        const ALL: u8 = REMOVED | MOVED;
+
+        let Some(detached) = &self.changes else {
+            return Ok(vec![ALL; schemas.len()]);
+        };
+        let log_matcher = read_matcher()?;
+        let Some(changes) = log_matcher.attach_changes(detached) else {
+            return Ok(vec![ALL; schemas.len()]);
+        };
+        Ok(schemas
+            .iter()
+            .map(|schema| {
+                let Ok(id) = schema.parse::<StatementId>() else {
+                    return ALL;
+                };
+                let previous = PreviousMatch {
+                    id,
+                    from_reading: false,
+                };
+                if changes.removed(Some(&previous), false) {
+                    ALL
+                } else if changes.removed(Some(&previous), true) {
+                    MOVED
+                } else {
+                    0
+                }
+            })
+            .collect())
+    }
+
+    fn renamed(&self, schema: &str) -> String {
+        let Some(detached) = &self.changes else {
+            return String::new();
+        };
+        let Ok(id) = schema.parse::<StatementId>() else {
+            return String::new();
+        };
+        let Ok(log_matcher) = read_matcher() else {
+            return String::new();
+        };
+        log_matcher
+            .attach_changes(detached)
+            .and_then(|changes| changes.renamed(id))
+            .map_or_else(String::new, |id| id.to_string())
+    }
+
+    fn added_match(
+        &self,
+        file: &str,
+        lineno: usize,
+        level: StmtLevel,
+        body: &str,
+        options: &FindLogOptions,
+    ) -> Result<bool, String> {
+        let Some(detached) = &self.changes else {
+            return Ok(true);
+        };
+        // A message gets a line number with its file, see log_ref_for().
+        if self.nothing_added && (self.nothing_moved || file.is_empty()) {
+            return Ok(false);
+        }
+        let log_matcher = read_matcher()?;
+        let Some(changes) = log_matcher.attach_changes(detached) else {
+            return Ok(true);
+        };
+        let log_ref = log_ref_for(file, lineno, level, body);
+        // Only the added and moved statements: the caller already checked
+        // the removed ones, and the message's own, with statement_changes().
+        Ok(changes.recheck(&log_ref, options.fallback, None) == Recheck::Rematch)
+    }
+}
+
+/// The message to match, as find_log_statement_json() gets it.
+fn log_ref_for<'a>(file: &'a str, lineno: usize, level: StmtLevel, body: &'a str) -> LogRef<'a> {
+    LogRefBuilder::new()
+        .with_file(if file.is_empty() { None } else { Some(file) })
+        .with_lineno(if file.is_empty() { None } else { Some(lineno) })
+        .with_log_level(Some(level.into()))
+        .with_body(Some(body))
+        .build(body)
+}
+
 fn get_status() -> ExtProgress {
     let retval = EXT_PROGRESS.lock().unwrap().clone();
     retval
@@ -909,6 +1120,7 @@ impl FindLogResultJson {
             variables: StringFragment::empty(),
             level: StmtLevel::unknown,
             schema: StringFragment::empty(),
+            from_reading: false,
         }
     }
 
@@ -920,6 +1132,7 @@ impl FindLogResultJson {
         pattern: bool,
         variables: Option<&[VariablePair]>,
         level: StmtLevel,
+        from_reading: bool,
     ) -> Self {
         Self {
             found: true,
@@ -935,6 +1148,7 @@ impl FindLogResultJson {
             }),
             level,
             schema: writer.copy_display(&id),
+            from_reading,
         }
     }
 }
@@ -948,12 +1162,7 @@ fn match_log_statement_json(
     options: &FindLogOptions,
     arena: Pin<&mut ffi::char_arena>,
 ) -> FindLogResultJson {
-    let log_ref = LogRefBuilder::new()
-        .with_file(if file.is_empty() { None } else { Some(file) })
-        .with_lineno(if file.is_empty() { None } else { Some(lineno) })
-        .with_log_level(Some(level.into()))
-        .with_body(Some(body))
-        .build(body);
+    let log_ref = log_ref_for(file, lineno, level, body);
 
     // Only the statement is found here; its values are extracted after, and
     // only when asked for, from the message and the statement's id.
@@ -981,6 +1190,7 @@ fn match_log_statement_json(
         options.pattern,
         variables.as_deref(),
         level,
+        found.from_reading,
     )
 }
 
@@ -1013,6 +1223,7 @@ fn find_log_statement_by_schema_json(
         options.pattern,
         variables.as_deref(),
         StmtLevel::unknown,
+        false,
     )
 }
 

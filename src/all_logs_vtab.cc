@@ -334,6 +334,52 @@ all_logs_vtab::level_hint(const logfile& lf, logfile::const_iterator ll)
 }
 
 #ifdef HAVE_RUST_DEPS
+/** The line number in the message's source location, or 0. */
+static unsigned long
+src_lineno(const logline_value_vector& values)
+{
+    auto lineno = 0UL;
+    if (values.lvv_src_line_value) {
+        auto scan_res = scn::scan_int<decltype(lineno)>(
+            values.lvv_src_line_value->to_string_view());
+        if (scan_res) {
+            lineno = scan_res->value();
+        }
+    }
+    return lineno;
+}
+
+bool
+all_logs_vtab::added_statements_match(
+    const lnav_rs_ext::StatementChanges& changes,
+    const shared_buffer_ref& sbr,
+    const string_attrs_t& sa,
+    const logline_value_vector& values,
+    log_level_t level,
+    const lnav_rs_ext::FindLogOptions& parts)
+{
+    // Not matched by find_statement() either, see there.
+    if (!sbr.get_metadata().m_valid_utf) {
+        return false;
+    }
+    auto body_sf = schema_body(sbr, sa);
+    if (body_sf.empty()) {
+        return false;
+    }
+
+    try {
+        return changes.added_match(
+            lnav_rs_ext::to_rust_str(values.lvv_src_file_value),
+            src_lineno(values),
+            to_stmt_level(level),
+            lnav_rs_ext::to_rust_str(body_sf),
+            parts);
+    } catch (const rust::Error& e) {
+        log_error("added_statements_match failed: %s", e.what());
+        return true;
+    }
+}
+
 std::optional<lnav_rs_ext::FindLogResultJson>
 all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
                               const string_attrs_t& sa,
@@ -352,14 +398,7 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
         return std::nullopt;
     }
 
-    auto lineno = 0UL;
-    if (values.lvv_src_line_value) {
-        auto scan_res = scn::scan_int<decltype(lineno)>(
-            values.lvv_src_line_value->to_string_view());
-        if (scan_res) {
-            lineno = scan_res->value();
-        }
-    }
+    auto lineno = src_lineno(values);
 
     try {
         auto file_rust_str

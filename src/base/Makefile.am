@@ -90,6 +90,7 @@ noinst_HEADERS = \
     strnatcmp.h \
     text_format_enum.hh \
     time_util.hh \
+    typed_vector.hh \
     types.hh \
     widening_histogram.hh
 

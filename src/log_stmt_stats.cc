@@ -38,6 +38,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -56,6 +57,7 @@
 #include "base/parallel_for.hh"
 #include "base/progress.hh"
 #include "base/string_attr_type.hh"
+#include "base/typed_vector.hh"
 #include "base/widening_histogram.hh"
 #include "config.h"
 #include "data_parser.hh"
@@ -65,6 +67,7 @@
 #include "lnav.hh"
 #include "log_data_table.hh"
 #include "log_format.hh"
+#include "log_format_ext.hh"
 #include "logfile.hh"
 #include "logfile_sub_source.cfg.hh"
 #include "logfile_sub_source.hh"
@@ -97,9 +100,41 @@ const lnav_rs_ext::FindLogOptions SAMPLE_PARTS{
  * The per-line values in a file's map: not looked at yet, no statement (also
  * used for continuation lines, which never start a message), or a statement.
  */
-constexpr uint32_t UNMAPPED = 0;
-constexpr uint32_t NO_STATEMENT = 1;
-constexpr uint32_t FIRST_STATEMENT = 2;
+using stmt_index = logfile::stmt_ids::stmt_index;
+using stmt_line = logfile::stmt_ids::stmt_line;
+
+constexpr stmt_index UNMAPPED{0};
+constexpr stmt_index NO_STATEMENT{1};
+constexpr stmt_index FIRST_STATEMENT{2};
+
+/** The lnav_rs_ext::StatementChange bits. */
+constexpr uint8_t STMT_REMOVED = 0x01;
+constexpr uint8_t STMT_MOVED = 0x02;
+#ifdef HAVE_RUST_DEPS
+static_assert(STMT_REMOVED
+              == static_cast<uint8_t>(lnav_rs_ext::StatementChange::removed));
+static_assert(STMT_MOVED
+              == static_cast<uint8_t>(lnav_rs_ext::StatementChange::moved));
+#endif
+
+/**
+ * Whether the messages of [lf] can have a source file, which log2src is given
+ * with a line number (see lnav_rs_ext::find_log_statement_json()), so where
+ * the statements are in their files matters to matching them.
+ */
+bool
+has_src_location(const logfile* lf)
+{
+    const auto* format = lf->get_format_ptr();
+    if (format == nullptr) {
+        return false;
+    }
+    if (format->lf_has_src_location) {
+        return true;
+    }
+    const auto* elf = dynamic_cast<const external_log_format*>(format);
+    return elf != nullptr && !elf->elf_src_file_field.empty();
+}
 
 /** At most this many time buckets per statement in the summary. */
 constexpr int64_t MAX_BUCKETS = 32;
@@ -389,10 +424,305 @@ struct stmt_map {
     // a copy (SQLITE_STATIC, permanent_fragment).  A deque, so a statement
     // never moves either: statements can be interned while a cursor still
     // holds them (schema_lines() steps the map in xFilter).
-    std::deque<statement> sm_statements = std::deque<statement>(2);
+    lnav::typed_deque<statement, stmt_index> sm_statements
+        = lnav::typed_deque<statement, stmt_index>(2);
+    /**
+     * What changed in the statements since a statements_version(), for
+     * checking the lines that were mapped with it again after a source
+     * re-scan: only the ones whose statement might be different now are
+     * matched again.
+     */
+    struct recheck_info {
+        bool ri_nothing_added{false};
+        bool ri_nothing_removed{false};
+        /** See lnav_rs_ext::StatementChanges::nothing_moved(). */
+        bool ri_nothing_moved{false};
+
+        /**
+         * What changed in each statement since then, as the
+         * lnav_rs_ext::StatementChange bits, by statement index; 0 for the
+         * schemas that aren't log2src statements.
+         */
+        lnav::typed_vector<uint8_t, stmt_index> ri_rematch;
+#ifdef HAVE_RUST_DEPS
+        rust::Box<lnav_rs_ext::StatementChanges> ri_changes;
+
+        explicit recheck_info(rust::Box<lnav_rs_ext::StatementChanges> changes)
+            : ri_changes(std::move(changes))
+        {
+        }
+#endif
+
+        enum class verdict {
+            /** The line's mapping is still what matching it would give. */
+            keep,
+            /** The line has to be matched again. */
+            rematch,
+            /** Only reading the message can tell, see read_says_keep(). */
+            read,
+        };
+
+        /**
+         * Whether none of a file's lines have to be looked at again, so it
+         * can keep its mappings as they are.  With [lineno], its messages
+         * can have a source location.
+         */
+        bool nothing_to_recheck(bool lineno) const
+        {
+            return this->ri_nothing_added && this->ri_nothing_removed
+                && (!lineno || this->ri_nothing_moved);
+        }
+
+        /**
+         * What to do with a line that was mapped to [prev], in a file whose
+         * messages can have a source location with [lineno].
+         */
+        verdict without_reading(stmt_line prev, bool lineno) const
+        {
+            // A continuation line, or a message without a format or a body,
+            // isn't matched at all.
+            if (prev.index() == NO_STATEMENT) {
+                return verdict::keep;
+            }
+            const auto index = prev.index();
+            if (!this->ri_rematch.contains(index)) {
+                return verdict::rematch;
+            }
+            const auto changed = this->ri_rematch[index];
+            if ((changed & STMT_REMOVED) != 0
+                || (lineno && (changed & STMT_MOVED) != 0))
+            {
+                return verdict::rematch;
+            }
+            // A match found by reading the message in pieces depends on the
+            // other statements too.
+            if (prev.from_reading()
+                && (!this->ri_nothing_removed
+                    || (lineno && !this->ri_nothing_moved)))
+            {
+                return verdict::rematch;
+            }
+            if (this->ri_nothing_added && (!lineno || this->ri_nothing_moved))
+            {
+                return verdict::keep;
+            }
+            return verdict::read;
+        }
+    };
+
+    /**
+     * The recheck_info for each file's si_recheck_since, made on the main
+     * thread when the statements change, so the workers only read it.  A
+     * version whose changes log2src doesn't know has none, and its files'
+     * lines are all matched again.
+     */
+    std::map<uint64_t, std::shared_ptr<const recheck_info>> sm_rechecks;
+
+    const recheck_info* recheck_for(const logfile::stmt_ids& si) const
+    {
+        if (si.si_recheck_since == 0) {
+            return nullptr;
+        }
+        auto iter = this->sm_rechecks.find(si.si_recheck_since);
+        return iter == this->sm_rechecks.end() ? nullptr : iter->second.get();
+    }
+
 #ifdef HAVE_RUST_DEPS
     /** The lnav_rs_ext::statements_version() the statements are from. */
     std::optional<size_t> sm_scan_version;
+
+    /**
+     * Gets the changes since each file's si_recheck_since from log2src,
+     * which has the statements of the new version, and moves the lines of
+     * the statements it renamed to them, see apply_renames().
+     */
+    void update_rechecks(logfile_sub_source& lss)
+    {
+        std::set<uint64_t> versions;
+        for (const auto& ld : lss) {
+            const auto* lf = ld->get_file_ptr();
+            if (lf != nullptr && lf->get_stmt_ids().si_recheck_since != 0) {
+                versions.insert(lf->get_stmt_ids().si_recheck_since);
+            }
+        }
+
+        this->sm_rechecks.clear();
+        std::vector<std::pair<uint64_t, std::shared_ptr<recheck_info>>> known;
+        for (const auto since : versions) {
+            // Without an entry, the version's lines are all matched again.
+            try {
+                auto changes = lnav_rs_ext::statement_changes_since(since);
+                if (!changes->known()) {
+                    log_info("the statements changed too much since %llu, "
+                             "matching their messages again",
+                             (unsigned long long) since);
+                    continue;
+                }
+                auto ri = std::make_shared<recheck_info>(std::move(changes));
+                ri->ri_nothing_added = ri->ri_changes->nothing_added();
+                ri->ri_nothing_removed = ri->ri_changes->nothing_removed();
+                ri->ri_nothing_moved = ri->ri_changes->nothing_moved();
+                known.emplace_back(since, std::move(ri));
+            } catch (const rust::Error& e) {
+                log_error("cannot get the statement changes since %llu: %s",
+                          (unsigned long long) since,
+                          e.what());
+            }
+        }
+        if (known.empty()) {
+            return;
+        }
+
+        // The oldest changes have the renames of the later ones too.
+        const auto mapped_count = this->sm_statements.size();
+        const auto renamed_to
+            = this->apply_renames(*known.front().second->ri_changes, lss);
+
+        // The schemas of the mapped statements, for asking about all of
+        // them at once.
+        std::vector<rust::Str> schemas;
+        std::vector<stmt_index> schema_indexes;
+        for (size_t offset = type_safe::get(FIRST_STATEMENT);
+             offset < mapped_count;
+             offset++)
+        {
+            const auto index = stmt_index(static_cast<uint32_t>(offset));
+            const auto& st = this->sm_statements[index];
+            if (st.s_kind != all_logs_vtab::schema_kind::statement) {
+                continue;
+            }
+            schemas.emplace_back(st.s_schema.data(), st.s_schema.length());
+            schema_indexes.emplace_back(index);
+        }
+
+        for (auto& [since, ri] : known) {
+            ri->ri_rematch.resize(this->sm_statements.size(), 0);
+            size_t removed = 0;
+            size_t moved = 0;
+            if (!ri->ri_nothing_removed || !ri->ri_nothing_moved) {
+                try {
+                    const auto changed = ri->ri_changes->statement_changes(
+                        rust::Slice<const rust::Str>(schemas.data(),
+                                                     schemas.size()));
+                    for (size_t lpc = 0; lpc < schema_indexes.size(); lpc++) {
+                        const auto index = schema_indexes[lpc];
+                        const auto bits = changed[lpc];
+                        if ((bits & STMT_REMOVED) != 0) {
+                            removed += 1;
+                        } else if ((bits & STMT_MOVED) != 0) {
+                            moved += 1;
+                        }
+                        ri->ri_rematch[index] = bits;
+                        // The lines are the renamed statement's now.
+                        if (renamed_to.contains(index)) {
+                            ri->ri_rematch[renamed_to[index]] |= bits;
+                        }
+                    }
+                } catch (const rust::Error& e) {
+                    log_error(
+                        "cannot check the statement changes since %llu: %s",
+                        (unsigned long long) since,
+                        e.what());
+                    continue;
+                }
+            }
+            log_info(
+                "statements changed since %llu: %s added, %zu of the %zu "
+                "mapped ones removed, %zu moved",
+                (unsigned long long) since,
+                ri->ri_nothing_added ? "none" : "some",
+                removed,
+                mapped_count - type_safe::get(FIRST_STATEMENT),
+                moved);
+            this->sm_rechecks.emplace(since, std::move(ri));
+        }
+    }
+
+    /**
+     * Moves the lines of the statements that log2src renamed in [changes]
+     * (see lnav_rs_ext::StatementChanges::renamed()) to the statements'
+     * schemas now, which is what matching them would give.  A statement's
+     * strings never change (see sm_statements), so a renamed one is interned
+     * again, with its source details now, and gets the sampled values.
+     * Returns the index each statement's lines are mapped to now, by the
+     * index they were mapped to, or nothing when none were renamed.
+     */
+    lnav::typed_vector<stmt_index, stmt_index> apply_renames(
+        const lnav_rs_ext::StatementChanges& changes, logfile_sub_source& lss)
+    {
+        lnav::typed_vector<stmt_index, stmt_index> renamed_to;
+        ArenaAlloc::Alloc<char> arena{4 * 1024};
+        const auto count = this->sm_statements.size();
+        size_t renamed = 0;
+        for (size_t offset = type_safe::get(FIRST_STATEMENT);
+             offset < count;
+             offset++)
+        {
+            const auto index = stmt_index(static_cast<uint32_t>(offset));
+            auto& st = this->sm_statements[index];
+            if (st.s_kind != all_logs_vtab::schema_kind::statement) {
+                continue;
+            }
+            const auto schema
+                = std::string(changes.renamed(rust::Str(st.s_schema)));
+            if (schema.empty()) {
+                continue;
+            }
+
+            const auto schema_sf = string_fragment::from(schema);
+            src_details details;
+            auto src = all_logs_vtab::statement_src(schema_sf, arena);
+            if (src.found) {
+                details = {src.json, src.file, src.begin_line};
+            }
+            stmt_index id;
+            {
+                std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
+                id = this->intern(all_logs_vtab::schema_kind::statement,
+                                  details,
+                                  schema_sf,
+                                  ""_frag);
+            }
+            // A deque, so st is still there.
+            auto& renamed_st = this->sm_statements[id];
+            if (renamed_st.s_vars.sample_count() == 0) {
+                renamed_st.s_vars = std::move(st.s_vars);
+            }
+            if (renamed_to.empty()) {
+                renamed_to.reserve(count);
+                for (size_t from = 0; from < count; from++) {
+                    renamed_to.emplace_back(static_cast<uint32_t>(from));
+                }
+            }
+            renamed_to[index] = id;
+            renamed += 1;
+            arena.reset();
+        }
+        if (renamed == 0) {
+            return renamed_to;
+        }
+
+        size_t lines = 0;
+        for (const auto& ld : lss) {
+            auto* lf = ld->get_file_ptr();
+            if (lf == nullptr) {
+                continue;
+            }
+            for (auto& sl : lf->get_stmt_ids().si_ids) {
+                const auto from = sl.index();
+                if (renamed_to.contains(from) && renamed_to[from] != from) {
+                    sl = stmt_line(renamed_to[from], sl.from_reading());
+                    lines += 1;
+                }
+            }
+        }
+        log_info("%zu statements were renamed, %zu lines moved to them",
+                 renamed,
+                 lines);
+        this->sm_changes += 1;
+        this->sm_remaps += 1;
+        return renamed_to;
+    }
 #endif
 
     // Read by the progress reporter on the external-access threads.
@@ -450,7 +780,7 @@ struct stmt_map {
      * statements, they are only ever appended, so an id stays valid while
      * the files' frame ids are thrown away and found again.
      */
-    std::deque<stack_frame> sm_frames;
+    lnav::typed_deque<stack_frame, frame_id> sm_frames;
     /** The ids of sm_frames, keyed by copies of them. */
     stack_frame_ids sm_frame_ids;
     /**
@@ -480,7 +810,7 @@ struct stmt_map {
          * since are checked on the next call; the rows already read can't
          * have them, since a row's frames are found before it's read.
          */
-        std::vector<bool> fr_frames;
+        lnav::typed_vector<bool, frame_id> fr_frames;
         std::vector<vis_line_t> fr_rows;
         bool fr_valid{false};
         uint64_t fr_index_change_seq{0};
@@ -524,12 +854,12 @@ struct stmt_map {
      * The frames' source locations, by location id.  Only ever appended: a
      * location keeps its id while lnav runs, even once no frame is at it.
      */
-    std::deque<frame_location> sm_locations;
+    lnav::typed_deque<frame_location, location_id> sm_locations;
     /** The ids of sm_locations. */
     std::unordered_map<location_key, location_id, location_key_hasher>
         sm_location_ids;
     /** Each of sm_frames' location, by frame id. */
-    std::vector<location_id> sm_frame_locations;
+    lnav::typed_vector<location_id, frame_id> sm_frame_locations;
     /** The sm_frame_src_generation that sm_frame_locations is from. */
     size_t sm_frame_locations_src_generation{0};
     /**
@@ -552,14 +882,16 @@ struct stmt_map {
     std::unordered_map<string_key, uint32_t, frag_hasher, frag_equal>
         sm_func_ids;
     /** Each of sm_frames' function name id, by frame id. */
-    std::vector<uint32_t> sm_frame_funcs;
+    lnav::typed_vector<uint32_t, frame_id> sm_frame_funcs;
 
     /** Gives the frames found since their function name ids. */
     void sync_frame_funcs()
     {
-        for (auto id = this->sm_frame_funcs.size(); id < this->sm_frames.size();
-             id++)
+        for (auto offset = this->sm_frame_funcs.size();
+             offset < this->sm_frames.size();
+             offset++)
         {
+            const auto id = frame_id(static_cast<uint32_t>(offset));
             const auto& func = this->sm_frames[id].f_func;
             if (!func.is_valid() || func.to_frag().empty()) {
                 this->sm_frame_funcs.push_back(0);
@@ -579,7 +911,7 @@ struct stmt_map {
     }
 
     /** The location of frame [id], added to sm_locations if it's new. */
-    location_id locate_frame(size_t id, bool& pending)
+    location_id locate_frame(frame_id id, bool& pending)
     {
         const auto& frame = this->sm_frames[id];
         auto src = this->frame_src(frame.f_path, pending);
@@ -625,10 +957,11 @@ struct stmt_map {
             this->sm_frame_locations_generation += 1;
         }
         auto pending = false;
-        for (auto id = this->sm_frame_locations.size();
-             id < this->sm_frames.size();
-             id++)
+        for (auto offset = this->sm_frame_locations.size();
+             offset < this->sm_frames.size();
+             offset++)
         {
+            const auto id = frame_id(static_cast<uint32_t>(offset));
             this->sm_frame_locations.push_back(this->locate_frame(id, pending));
         }
         this->sm_frame_locations_pending = pending;
@@ -693,7 +1026,7 @@ struct stmt_map {
      * as the source details, so a statement whose message changes in a source
      * re-scan gets a new id.
      */
-    std::unordered_map<std::string, uint32_t> sm_schema_ids;
+    std::unordered_map<std::string, stmt_index> sm_schema_ids;
 
     /**
      * Each statement's LOG view rows, ascending, for all_logs' schema
@@ -705,7 +1038,7 @@ struct stmt_map {
 
         // A cursor can hold the current list while the map updates.  Copy
         // only the lists that an update changes while a cursor holds them.
-        std::vector<std::shared_ptr<row_list>> sr_rows;
+        lnav::typed_vector<std::shared_ptr<row_list>, stmt_index> sr_rows;
         bool sr_valid{false};
         uint64_t sr_index_change_seq{0};
         uint32_t sr_index_generation{0};
@@ -725,8 +1058,8 @@ struct stmt_map {
      * used the first time, when a statement's source details are looked up,
      * since matching doesn't give them.
      */
-    uint32_t intern_cached(
-        std::unordered_map<string_fragment, uint32_t, frag_hasher, frag_equal>&
+    stmt_index intern_cached(
+        std::unordered_map<string_fragment, stmt_index, frag_hasher, frag_equal>&
             cache,
         ArenaAlloc::Alloc<char>& arena,
         all_logs_vtab::schema_kind kind,
@@ -757,7 +1090,7 @@ struct stmt_map {
             }
         }
 #endif
-        uint32_t id;
+        stmt_index id;
         {
             std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
             id = this->intern(kind, details, schema, pairs_schema);
@@ -811,7 +1144,7 @@ struct stmt_map {
     };
 
     /** Callers hold sm_intern_mutex while files are being mapped. */
-    uint32_t intern(all_logs_vtab::schema_kind kind,
+    stmt_index intern(all_logs_vtab::schema_kind kind,
                     const src_details& src,
                     const string_fragment& schema,
                     const string_fragment& pairs_schema)
@@ -822,7 +1155,7 @@ struct stmt_map {
             return iter->second;
         }
 
-        auto id = static_cast<uint32_t>(this->sm_statements.size());
+        auto id = stmt_index(static_cast<uint32_t>(this->sm_statements.size()));
         auto& st = this->sm_statements.emplace_back();
         st.s_kind = kind;
         st.s_src = src.sd_json.to_string();
@@ -850,7 +1183,7 @@ struct stmt_map {
             if (si.si_ids.size() > lf->size()) {
                 si.truncate(lf->size());
             }
-            si.si_ids.resize(lf->size(), UNMAPPED);
+            si.si_ids.resize(lf->size(), stmt_line(UNMAPPED));
         }
     }
 
@@ -874,7 +1207,7 @@ struct stmt_map {
 
     /** A worker's buffers for match_line(), reused from line to line. */
     struct match_scratch {
-        std::unordered_map<string_fragment, uint32_t, frag_hasher, frag_equal>
+        std::unordered_map<string_fragment, stmt_index, frag_hasher, frag_equal>
             ms_cache;
         /** Holds the schemas the cache is keyed by. */
         ArenaAlloc::Alloc<char> ms_arena{4 * 1024};
@@ -901,6 +1234,18 @@ struct stmt_map {
          * without a level of its own, or LEVEL_UNKNOWN.
          */
         log_level_t ms_level{LEVEL_UNKNOWN};
+        /**
+         * Whether match_line() kept the line's mapping after checking it
+         * against the changes to the statements, so the line, and its
+         * level, are left as they are.
+         */
+        bool ms_kept{false};
+        /**
+         * Whether the file's messages can have a source location, see
+         * has_src_location(), for checking its lines against the changes to
+         * the statements.
+         */
+        bool ms_src_location{false};
         map_counters ms_counters;
     };
 
@@ -993,7 +1338,7 @@ struct stmt_map {
      * log2src can't find the statement's text in the message from the ID
      * alone, the message is matched again.
      */
-    void sample_vars(uint32_t id,
+    void sample_vars(stmt_index id,
                      const string_fragment& schema,
                      const shared_buffer_ref& sbr,
                      const string_attrs_t& sa,
@@ -1001,7 +1346,8 @@ struct stmt_map {
                      log_level_t level,
                      match_scratch& ms)
     {
-        if (id < FIRST_STATEMENT || ms.ms_sampled.count(id) > 0) {
+        if (id < FIRST_STATEMENT || ms.ms_sampled.count(type_safe::get(id)) > 0)
+        {
             return;
         }
         scoped_ns timer(ms.ms_counters.mc_sample_ns);
@@ -1011,7 +1357,7 @@ struct stmt_map {
             if (st.s_kind != all_logs_vtab::schema_kind::statement
                 || st.s_vars.sample_count() >= VAR_SAMPLES)
             {
-                ms.ms_sampled.insert(id);
+                ms.ms_sampled.insert(type_safe::get(id));
                 return;
             }
         }
@@ -1035,7 +1381,7 @@ struct stmt_map {
             (void) st.s_vars.add_sample(res->variables);
         }
         if (st.s_vars.sample_count() >= VAR_SAMPLES) {
-            ms.ms_sampled.insert(id);
+            ms.ms_sampled.insert(type_safe::get(id));
         }
     }
 #endif
@@ -1044,18 +1390,42 @@ struct stmt_map {
      * The schema of the message starting at line_number of lf: its
      * statement, or else what all_logs falls back to, its source location
      * or its text.  With [want_frames], the message's stack frames go in
-     * ms.ms_frames; without [want_stmt], only those are looked for.
+     * ms.ms_frames; without [want_stmt], only those are looked for.  With
+     * [rc], a line that was mapped before is only matched again if its
+     * statement might be different now; otherwise ms.ms_kept is set and its
+     * mapping returned.
      */
-    uint32_t match_line(logfile* lf,
-                        size_t line_number,
-                        match_scratch& ms,
-                        bool want_stmt,
-                        bool want_frames)
+    stmt_line match_line(logfile* lf,
+                         size_t line_number,
+                         match_scratch& ms,
+                         bool want_stmt,
+                         bool want_frames,
+                         const recheck_info* rc = nullptr)
     {
         using kind = all_logs_vtab::schema_kind;
+        using verdict = recheck_info::verdict;
 
         auto& mc = ms.ms_counters;
+        auto check = verdict::rematch;
+        stmt_line prev;
+        if (want_stmt && rc != nullptr) {
+            prev = lf->get_stmt_ids().si_ids[logfile::to_file_line(line_number)];
+            if (prev.index() != UNMAPPED) {
+                mc.mc_rechecked += 1;
+                check = rc->without_reading(prev, ms.ms_src_location);
+            }
+        }
+        if (check == verdict::keep) {
+            mc.mc_kept_unread += 1;
+            if (want_frames) {
+                this->match_line(lf, line_number, ms, false, true);
+            }
+            ms.ms_kept = true;
+            return prev;
+        }
+
         mc.mc_lines += 1;
+        ms.ms_kept = false;
         ms.ms_frames.clear();
         // Nothing found for the last message is used past its match_line().
         ms.ms_find_arena.reset();
@@ -1063,7 +1433,7 @@ struct stmt_map {
         auto ll = lf->begin() + line_number;
         if (ll->is_continued()) {
             mc.mc_continued += 1;
-            return NO_STATEMENT;
+            return stmt_line(NO_STATEMENT);
         }
 
         if (!ll->is_valid_utf()) {
@@ -1073,14 +1443,14 @@ struct stmt_map {
         auto* format = lf->get_format_ptr();
         if (format == nullptr) {
             mc.mc_no_format += 1;
-            return NO_STATEMENT;
+            return stmt_line(NO_STATEMENT);
         }
 
         if (!want_stmt) {
             mc.mc_frames_only += 1;
             auto next = std::next(ll);
             if (next == lf->end() || !next->is_continued()) {
-                return NO_STATEMENT;
+                return stmt_line(NO_STATEMENT);
             }
         }
 
@@ -1115,19 +1485,32 @@ struct stmt_map {
             this->find_frames(lf, ll, format, ms);
         }
         if (!want_stmt) {
-            return NO_STATEMENT;
+            return stmt_line(NO_STATEMENT);
         }
         // A message without a body, like a line from a pattern without one,
         // is all fields, so there's nothing to match.
         const auto body = all_logs_vtab::schema_body(sbr, sa);
         if (body.empty()) {
             mc.mc_no_body += 1;
-            return NO_STATEMENT;
+            return stmt_line(NO_STATEMENT);
         }
 
 #ifdef HAVE_RUST_DEPS
         // The same hint all_logs gives, so they find the same statement.
         const auto msg_level = all_logs_vtab::level_hint(*lf, ll);
+        if (check == verdict::read) {
+            bool added;
+            {
+                scoped_ns timer(mc.mc_recheck_ns);
+                added = all_logs_vtab::added_statements_match(
+                    *rc->ri_changes, sbr, sa, values, msg_level, MATCH_PARTS);
+            }
+            if (!added) {
+                mc.mc_kept_read += 1;
+                ms.ms_kept = true;
+                return prev;
+            }
+        }
         const auto find_start = std::chrono::steady_clock::now();
         auto find_res = all_logs_vtab::find_statement(
             sbr, sa, values, msg_level, MATCH_PARTS, ms.ms_find_arena);
@@ -1143,7 +1526,7 @@ struct stmt_map {
                 ms.ms_level = all_logs_vtab::from_stmt_level(find_res->level);
                 mc.mc_stmt_levels += 1;
             }
-            uint32_t id;
+            stmt_index id;
             {
                 scoped_ns timer(mc.mc_intern_ns);
                 id = this->intern_cached(ms.ms_cache,
@@ -1155,19 +1538,20 @@ struct stmt_map {
             }
             this->sample_vars(
                 id, find_res->schema, sbr, sa, values, msg_level, ms);
-            return id;
+            return stmt_line(id, find_res->from_reading);
         }
 #endif
 
         auto loc_schema = all_logs_vtab::src_location_schema(format, values);
         if (loc_schema) {
             mc.mc_src_locations += 1;
-            return this->intern_cached(ms.ms_cache,
-                                       ms.ms_arena,
-                                       kind::src_location,
-                                       string_fragment::from(*loc_schema),
-                                       ""_frag,
-                                       &mc.mc_shared_interns);
+            return stmt_line(
+                this->intern_cached(ms.ms_cache,
+                                    ms.ms_arena,
+                                    kind::src_location,
+                                    string_fragment::from(*loc_schema),
+                                    ""_frag,
+                                    &mc.mc_shared_interns));
         }
 
         // Parsed as all_logs does, with the message format, which goes into
@@ -1181,12 +1565,13 @@ struct stmt_map {
         dp.parse();
         auto msg_schema = dp.dp_schema_id.to_string();
         auto pairs_schema = dp.dp_pairs_schema_id.to_string();
-        return this->intern_cached(ms.ms_cache,
-                                   ms.ms_arena,
-                                   kind::message,
-                                   string_fragment::from(msg_schema),
-                                   string_fragment::from(pairs_schema),
-                                   &mc.mc_shared_interns);
+        return stmt_line(
+            this->intern_cached(ms.ms_cache,
+                                ms.ms_arena,
+                                kind::message,
+                                string_fragment::from(msg_schema),
+                                string_fragment::from(pairs_schema),
+                                &mc.mc_shared_interns));
     }
 
     /** Logs where the initial pass spent its time. */
@@ -1278,6 +1663,18 @@ struct stmt_map {
             (unsigned long long) mc.mc_sample_rematches,
             to_ms(mc.mc_parse_ns),
             pct(mc.mc_parse_ns, in_lines));
+        if (mc.mc_rechecked > 0) {
+            const auto kept = mc.mc_kept_unread + mc.mc_kept_read;
+            log_info(
+                "  rechecked %llu mapped lines after a source re-scan: kept "
+                "%llu without reading them and %llu after a look "
+                "(%.1fms in log2src), matched %llu again",
+                (unsigned long long) mc.mc_rechecked,
+                (unsigned long long) mc.mc_kept_unread,
+                (unsigned long long) mc.mc_kept_read,
+                to_ms(mc.mc_recheck_ns),
+                (unsigned long long) (mc.mc_rechecked - kept));
+        }
 
         // The slowest files first, since that's what's being looked for.
         // The files closed during the pass took their counts with them.
@@ -1439,7 +1836,7 @@ struct stmt_totals {
 
 struct log_stmt_stats_vtab : public tvt_iterator_cursor<log_stmt_stats_vtab> {
     struct row {
-        uint32_t r_id;
+        stmt_index r_id;
         int64_t r_hits;
         time_range r_time_range;
         line_range r_buckets;
@@ -1534,7 +1931,8 @@ CREATE TABLE lnav_db.log_stmt_stats (
         }
         this->lss_rows_key = key;
 
-        std::vector<stmt_totals> totals(sm.sm_statements.size());
+        lnav::typed_vector<stmt_totals, stmt_index> totals(
+            sm.sm_statements.size());
         int64_t mapped = 0;
         int64_t total = 0;
         const auto row_count = lss.text_line_count();
@@ -1560,7 +1958,7 @@ CREATE TABLE lnav_db.log_stmt_stats (
             if (line_number >= ids.size()) {
                 continue;
             }
-            auto id = ids[line_number];
+            auto id = ids[logfile::to_file_line(line_number)].index();
             if (id == UNMAPPED) {
                 continue;
             }
@@ -1581,7 +1979,11 @@ CREATE TABLE lnav_db.log_stmt_stats (
         this->lss_rows.clear();
         this->lss_buckets.clear();
         size_t buckets_size = 0;
-        for (uint32_t id = FIRST_STATEMENT; id < totals.size(); id++) {
+        for (auto offset = type_safe::get(FIRST_STATEMENT);
+             offset < totals.size();
+             offset++)
+        {
+            const auto id = stmt_index(offset);
             if (totals[id].st_hits > 0) {
                 buckets_size += totals[id].buckets_json_size();
             }
@@ -1589,7 +1991,11 @@ CREATE TABLE lnav_db.log_stmt_stats (
         this->lss_buckets.expand_to(buckets_size);
         this->lss_mapped = mapped;
         this->lss_total = total;
-        for (uint32_t id = FIRST_STATEMENT; id < totals.size(); id++) {
+        for (auto offset = type_safe::get(FIRST_STATEMENT);
+             offset < totals.size();
+             offset++)
+        {
+            const auto id = stmt_index(offset);
             auto& st = totals[id];
             if (st.st_hits == 0) {
                 continue;
@@ -1797,8 +2203,9 @@ CREATE TABLE lnav_db.log_stack_frames (
         log_debug("refreshing log_stack_frames: syncing frame functions");
         sm.sync_frame_funcs();
 
-        std::vector<stmt_totals> totals(sm.sm_locations.size());
-        std::vector<uint32_t> locs;
+        lnav::typed_vector<stmt_totals, location_id> totals(
+            sm.sm_locations.size());
+        std::vector<location_id> locs;
         // A message's (location, function name id) pairs, and their counts.
         std::vector<uint64_t> loc_funcs;
         std::unordered_map<uint64_t, int64_t> func_hits;
@@ -1828,7 +2235,7 @@ CREATE TABLE lnav_db.log_stack_frames (
                 continue;
             }
             mapped += 1;
-            auto [lo, hi] = si.frames_of(line_number);
+            auto [lo, hi] = si.frames_of(logfile::to_file_line(line_number));
             if (lo == hi) {
                 continue;
             }
@@ -1836,13 +2243,14 @@ CREATE TABLE lnav_db.log_stack_frames (
             // counted once there.
             locs.clear();
             loc_funcs.clear();
-            for (auto index = lo; index < hi; index++) {
-                auto fid = type_safe::get(si.si_frame_ids[index]);
-                auto loc = type_safe::get(sm.sm_frame_locations[fid]);
+            for (auto index = lo; index < hi; ++index) {
+                auto fid = si.si_frame_ids[index];
+                auto loc = sm.sm_frame_locations[fid];
                 locs.push_back(loc);
                 auto func = sm.sm_frame_funcs[fid];
                 if (func != 0) {
-                    loc_funcs.push_back((uint64_t) loc << 32 | func);
+                    loc_funcs.push_back(uint64_t{type_safe::get(loc)} << 32
+                                        | func);
                 }
             }
             std::sort(locs.begin(), locs.end());
@@ -1880,7 +2288,8 @@ CREATE TABLE lnav_db.log_stack_frames (
         this->lsf_total = total;
         log_debug("refreshing log_stack_frames: %zu locations", totals.size());
         for (uint32_t id = 0; id < totals.size(); id++) {
-            auto& st = totals[id];
+            const auto loc_id = location_id(id);
+            auto& st = totals[loc_id];
             if (st.st_hits == 0) {
                 continue;
             }
@@ -1913,7 +2322,7 @@ CREATE TABLE lnav_db.log_stack_frames (
             }
 
             auto [buckets, shift] = st.buckets(this->lsf_buckets);
-            this->lsf_rows.emplace(location_id(id),
+            this->lsf_rows.emplace(loc_id,
                                    row{
                                        st.st_hits,
                                        st.st_time_range,
@@ -1940,7 +2349,7 @@ CREATE TABLE lnav_db.log_stack_frames (
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
     {
         const auto& [id, r] = *vc.iter;
-        const auto& loc = get_map().sm_locations[type_safe::get(id)];
+        const auto& loc = get_map().sm_locations[id];
 
         switch (col) {
             // A frame's path is never freed or changed (see sm_frames), so
@@ -2150,10 +2559,14 @@ catch_up_schema_rows(logfile_sub_source& lss)
             continue;
         }
         const auto& ids = lf->get_stmt_ids().si_ids;
-        if (line_number >= ids.size() || ids[line_number] < FIRST_STATEMENT) {
+        if (line_number >= ids.size()) {
             continue;
         }
-        auto& rows = sr.sr_rows[ids[line_number]];
+        const auto id = ids[logfile::to_file_line(line_number)].index();
+        if (id < FIRST_STATEMENT) {
+            continue;
+        }
+        auto& rows = sr.sr_rows[id];
         if (!rows) {
             rows = std::make_shared<stmt_map::statement_rows::row_list>();
         } else if (rows.use_count() > 1) {
@@ -2204,13 +2617,13 @@ schema_lines(const std::vector<std::string>& schemas,
 
 /** Whether frame [id]'s location matches [q]. */
 static bool
-frame_matches(const stmt_map& sm, const frame_query& q, size_t id)
+frame_matches(const stmt_map& sm, const frame_query& q, frame_id id)
 {
     auto loc_id = sm.sm_frame_locations[id];
     if (q.fq_frame && q.fq_frame.value() != (int64_t) type_safe::get(loc_id)) {
         return false;
     }
-    const auto& loc = sm.sm_locations[type_safe::get(loc_id)];
+    const auto& loc = sm.sm_locations[loc_id];
     if (q.fq_line && q.fq_line.value() != loc.loc_line) {
         return false;
     }
@@ -2256,7 +2669,10 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
         fr.fr_row_count = 0;
     }
 
-    for (auto id = fr.fr_frames.size(); id < sm.sm_frames.size(); id++) {
+    for (auto offset = fr.fr_frames.size(); offset < sm.sm_frames.size();
+         offset++)
+    {
+        const auto id = frame_id(static_cast<uint32_t>(offset));
         fr.fr_frames.push_back(frame_matches(sm, q, id));
     }
 
@@ -2295,9 +2711,9 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
         if (line_number >= si.si_frames_verified) {
             break;
         }
-        auto [lo, hi] = si.frames_of(line_number);
-        for (auto index = lo; index < hi; index++) {
-            if (fr.fr_frames[type_safe::get(si.si_frame_ids[index])]) {
+        auto [lo, hi] = si.frames_of(logfile::to_file_line(line_number));
+        for (auto index = lo; index < hi; ++index) {
+            if (fr.fr_frames[si.si_frame_ids[index]]) {
                 fr.fr_rows.emplace_back(vl);
                 break;
             }
@@ -2888,13 +3304,14 @@ line_stmt(const logfile* lf, uint64_t line_number)
 {
     const auto& sm = get_map();
     const auto& si = lf->get_stmt_ids();
-    if (!sm.sm_active || line_number >= si.si_verified
-        || si.si_ids[line_number] == UNMAPPED || !statements_current())
-    {
+    if (!sm.sm_active || line_number >= si.si_verified || !statements_current()) {
         return all_logs_vtab::line_stmt_unmapped{};
     }
 
-    const auto id = si.si_ids[line_number];
+    const auto id = si.si_ids[logfile::to_file_line(line_number)].index();
+    if (id == UNMAPPED) {
+        return all_logs_vtab::line_stmt_unmapped{};
+    }
     if (id < FIRST_STATEMENT) {
         return all_logs_vtab::line_stmt_unmatched{};
     }
@@ -2924,13 +3341,15 @@ check_schema(const logfile* lf, uint64_t line_number, const std::string& schema)
 {
     const auto& sm = get_map();
     const auto& ids = lf->get_stmt_ids().si_ids;
-    if (!sm.sm_active || line_number >= ids.size()
-        || ids[line_number] < FIRST_STATEMENT)
-    {
+    if (!sm.sm_active || line_number >= ids.size()) {
+        return log_data_table::schema_check::unknown;
+    }
+    const auto id = ids[logfile::to_file_line(line_number)].index();
+    if (id < FIRST_STATEMENT) {
         return log_data_table::schema_check::unknown;
     }
 
-    const auto& st = sm.sm_statements[ids[line_number]];
+    const auto& st = sm.sm_statements[id];
     if (st.s_kind != all_logs_vtab::schema_kind::message) {
         return log_data_table::schema_check::unknown;
     }
@@ -3080,13 +3499,45 @@ step(std::chrono::steady_clock::time_point deadline)
         }
         languages_changed = true;
         if (sm.sm_scan_version) {
-            log_info("statements changed, re-mapping the log messages");
+            log_info("statements changed, checking the log messages again");
+            // The files whose lines were all mapped with the last version.
+            std::vector<logfile*> up_to_date;
             for (const auto& ld : lss) {
                 auto* lf = ld->get_file_ptr();
                 if (lf != nullptr) {
-                    lf->get_stmt_ids().si_verified = 0;
+                    auto& si = lf->get_stmt_ids();
+                    // Partway through checking them after an earlier
+                    // re-scan, the rest of the lines are still from the
+                    // version before that.
+                    if (si.si_recheck_since == 0) {
+                        si.si_recheck_since = *sm.sm_scan_version;
+                        if (si.si_verified == si.si_ids.size()) {
+                            up_to_date.emplace_back(lf);
+                        }
+                    }
+                    si.si_verified = 0;
                 }
             }
+            sm.update_rechecks(lss);
+            // The files that none of the changes matter to keep their lines
+            // as they are, without a pass over them.
+            size_t unchanged = 0;
+            for (auto* lf : up_to_date) {
+                auto& si = lf->get_stmt_ids();
+                const auto* rc = sm.recheck_for(si);
+                if (rc != nullptr
+                    && rc->nothing_to_recheck(has_src_location(lf)))
+                {
+                    si.si_verified = si.si_ids.size();
+                    si.si_recheck_since = 0;
+                    unchanged += 1;
+                }
+            }
+            if (unchanged > 0) {
+                log_info("  %zu of the files need no checking", unchanged);
+            }
+            // So the stats of checking them again are logged.
+            sm.sm_pass_logged = false;
         }
         sm.sm_scan_version = stmts_version;
     }
@@ -3157,8 +3608,9 @@ step(std::chrono::steady_clock::time_point deadline)
             if (si.si_verified < si.si_ids.size()) {
                 std::fill(si.si_ids.begin() + si.si_verified,
                           si.si_ids.end(),
-                          NO_STATEMENT);
+                          stmt_line(NO_STATEMENT));
                 si.si_verified = si.si_ids.size();
+                si.si_recheck_since = 0;
                 sm.sm_changes += 1;
             }
             if (si.si_frames_verified < si.si_ids.size()) {
@@ -3245,7 +3697,9 @@ step(std::chrono::steady_clock::time_point deadline)
         lnav::parallel_for_each(work.size(), width, [&](size_t index) {
             auto* lf = work[index];
             auto& si = lf->get_stmt_ids();
+            const auto* rc = sm.recheck_for(si);
             stmt_map::match_scratch ms;
+            ms.ms_src_location = has_src_location(lf);
             size_t done = 0;
             const auto worker_start = std::chrono::steady_clock::now();
             // Whatever way the worker leaves, its counts go in the map's.
@@ -3286,22 +3740,32 @@ step(std::chrono::steady_clock::time_point deadline)
                 }
                 auto want_stmt = line == si.si_verified;
                 auto want_frames = line == si.si_frames_verified;
-                auto id = sm.match_line(lf, line, ms, want_stmt, want_frames);
-                if (want_stmt) {
-                    auto old_id = si.si_ids[line];
+                auto id = sm.match_line(
+                    lf, line, ms, want_stmt, want_frames, rc);
+                if (want_stmt && !ms.ms_kept) {
+                    const auto fline = logfile::to_file_line(line);
+                    auto old_id = si.si_ids[fline];
                     if (old_id != id) {
-                        si.si_ids[line] = id;
                         changed[index] = 1;
-                        if (old_id != UNMAPPED) {
+                        if (old_id.index() != UNMAPPED) {
                             remapped[index] = 1;
                         }
                     }
+                    // Even for the same statement, since how it was found
+                    // might have changed.
+                    si.si_ids[fline] = id;
                     // Only this worker has the file during the slice, so its
                     // lines can be changed here.
                     if (lf->apply_stmt_level(line, ms.ms_level)) {
                         levels_changed[index] = 1;
                     }
+                }
+                if (want_stmt) {
                     si.si_verified += 1;
+                    if (si.si_verified == si.si_ids.size()) {
+                        // Every line is from this version now.
+                        si.si_recheck_since = 0;
+                    }
                 }
                 if (want_frames) {
                     si.add_frames(ms.ms_frames);
@@ -3376,6 +3840,25 @@ step(std::chrono::steady_clock::time_point deadline)
             const auto& si = lf->get_stmt_ids();
             completed += std::min(si.si_verified, si.si_frames_verified);
             total += si.si_ids.size();
+        }
+    }
+    // The versions no file is being checked against anymore.
+    if (!sm.sm_rechecks.empty()) {
+        std::set<uint64_t> in_use;
+        for (const auto& ld : lss) {
+            const auto* lf = ld->get_file_ptr();
+            if (lf != nullptr) {
+                in_use.insert(lf->get_stmt_ids().si_recheck_since);
+            }
+        }
+        for (auto iter = sm.sm_rechecks.begin();
+             iter != sm.sm_rechecks.end();)
+        {
+            if (in_use.count(iter->first) == 0) {
+                iter = sm.sm_rechecks.erase(iter);
+            } else {
+                ++iter;
+            }
         }
     }
 
