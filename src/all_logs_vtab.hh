@@ -128,21 +128,21 @@ public:
     struct line_stmt_mapped {
         /**
          * log2src's description of the statement, like log_msg_src, or
-         * nullptr when the schema isn't a statement's, or log2src no longer
+         * nullopt when the schema isn't a statement's, or log2src no longer
          * had the statement when the map looked its description up.  The
          * statement map keeps its strings for good, in place, so all_logs
          * passes them on as fragments, without copying.
          */
-        const std::string* lsm_src;
+        std::optional<string_fragment> lsm_src;
         /**
          * The statement's file and first line, from the same details as
-         * lsm_src, so they needn't be parsed out of it; nullptr and 0 when
-         * lsm_src is nullptr.
+         * lsm_src, so they needn't be parsed out of it; nullopt and 0 when
+         * lsm_src is absent.
          */
-        const std::string* lsm_file;
+        std::optional<string_fragment> lsm_file;
         size_t lsm_begin_line;
         /** Like log_msg_schema. */
-        const std::string* lsm_schema;
+        string_fragment lsm_schema;
         schema_kind lsm_kind;
     };
     using line_stmt = mapbox::util::

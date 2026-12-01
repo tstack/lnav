@@ -31,7 +31,6 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
-#include <deque>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -49,6 +48,7 @@
 #include "all_logs_vtab.hh"
 #include "ArenaAlloc/arenaalloc.h"
 #include "base/auto_mem.hh"
+#include "base/error_type.hh"
 #include "base/guard_util.hh"
 #include "base/injector.bind.hh"
 #include "base/line_range.hh"
@@ -57,13 +57,13 @@
 #include "base/parallel_for.hh"
 #include "base/progress.hh"
 #include "base/string_attr_type.hh"
+#include "base/time_util.hh"
 #include "base/typed_vector.hh"
 #include "base/widening_histogram.hh"
 #include "config.h"
 #include "data_parser.hh"
 #include "fmt/format.h"
 #include "hasher.hh"
-#include "base/error_type.hh"
 #include "lnav.hh"
 #include "log_data_table.hh"
 #include "log_format.hh"
@@ -90,22 +90,11 @@ namespace {
  * What the map asks log2src for: matching a line only needs the statement's
  * schema and level, and sampling needs its variables, never its pattern.
  */
-const lnav_rs_ext::FindLogOptions MATCH_PARTS{};
-const lnav_rs_ext::FindLogOptions SAMPLE_PARTS{
+constexpr lnav_rs_ext::FindLogOptions MATCH_PARTS{};
+constexpr lnav_rs_ext::FindLogOptions SAMPLE_PARTS{
     .extract_variables = true,
 };
 #endif
-
-/**
- * The per-line values in a file's map: not looked at yet, no statement (also
- * used for continuation lines, which never start a message), or a statement.
- */
-using stmt_index = logfile::stmt_ids::stmt_index;
-using stmt_line = logfile::stmt_ids::stmt_line;
-
-constexpr stmt_index UNMAPPED{0};
-constexpr stmt_index NO_STATEMENT{1};
-constexpr stmt_index FIRST_STATEMENT{2};
 
 /** The lnav_rs_ext::StatementChange bits. */
 constexpr uint8_t STMT_REMOVED = 0x01;
@@ -153,25 +142,8 @@ constexpr size_t STEP_CLOCK_LINES = 16;
 
 using steady_ns = std::chrono::nanoseconds;
 
-uint64_t
-ns_since(std::chrono::steady_clock::time_point start)
-{
-    return std::chrono::duration_cast<steady_ns>(
-               std::chrono::steady_clock::now() - start)
-        .count();
-}
-
-/** Adds the time from its construction to its destruction to [dst]. */
-struct scoped_ns {
-    explicit scoped_ns(uint64_t& dst) : sn_dst(dst) {}
-    scoped_ns(const scoped_ns&) = delete;
-    scoped_ns& operator=(const scoped_ns&) = delete;
-    ~scoped_ns() { this->sn_dst += ns_since(this->sn_start); }
-
-    uint64_t& sn_dst;
-    std::chrono::steady_clock::time_point sn_start{
-        std::chrono::steady_clock::now()};
-};
+using lnav::ns_since;
+using lnav::scoped_ns;
 
 using map_counters = logfile::stmt_ids::counters;
 
@@ -183,11 +155,11 @@ struct pass_counters {
     std::optional<std::chrono::steady_clock::time_point> pc_start;
     uint64_t pc_slices{0};
     /** Time in step()'s parallel_for_each(), the main loop being held. */
-    uint64_t pc_slice_ns{0};
-    uint64_t pc_max_slice_ns{0};
+    steady_ns pc_slice_ns{0};
+    steady_ns pc_max_slice_ns{0};
     /** How far past their deadline the slices ran, at most and in all. */
-    uint64_t pc_max_overrun_ns{0};
-    uint64_t pc_overrun_ns{0};
+    steady_ns pc_max_overrun_ns{0};
+    steady_ns pc_overrun_ns{0};
     /** Slices that ran out of time with files left. */
     uint64_t pc_short_slices{0};
     /** Files given to the workers, and the ones left for a later slice. */
@@ -197,15 +169,23 @@ struct pass_counters {
 };
 
 double
-to_ms(uint64_t ns)
+to_ms(steady_ns ns)
 {
-    return static_cast<double>(ns) / 1e6;
+    return static_cast<double>(ns.count()) / 1e6;
 }
 
 double
 pct(uint64_t part, uint64_t total)
 {
     return total == 0 ? 0.0 : static_cast<double>(part) * 100.0 / total;
+}
+
+double
+pct(steady_ns part, steady_ns total)
+{
+    return total == steady_ns::zero()
+        ? 0.0
+        : static_cast<double>(part.count()) * 100.0 / total.count();
 }
 
 /**
@@ -219,20 +199,20 @@ struct statement {
      * log2src's source details, as JSON, like all_logs.log_msg_src; empty
      * when the schema isn't a statement's.
      */
-    std::string s_src;
+    string_fragment s_src;
     /**
      * The statement's file and first line, from the same details as s_src,
      * so they needn't be parsed out of it; empty and 0 along with it.
      */
-    std::string s_file;
+    string_fragment s_file;
     size_t s_begin_line{0};
     /** Like all_logs.log_msg_schema: log2src's ID for a statement. */
-    std::string s_schema;
+    string_fragment s_schema;
     /**
      * For a message-kind schema, the data_parser schema of its pairs alone
      * (dp_pairs_schema_id), as a logline table has it; else empty.
      */
-    std::string s_pairs_schema;
+    string_fragment s_pairs_schema;
     /**
      * The argument values of sampled messages, from log2src's variables:
      * [{"expr": ..., "value": ...}, ...].  The values are always text.
@@ -289,6 +269,21 @@ struct statement {
 };
 
 /**
+ * The per-line values in a file's map: not looked at yet, no statement (also
+ * used for continuation lines, which never start a message), or a statement.
+ */
+using stmt_index = logfile::stmt_ids::stmt_index;
+using stmt_line = logfile::stmt_ids::stmt_line;
+using schema_ids
+    = std::unordered_map<string_key, stmt_index, frag_hasher, frag_equal>;
+
+using statement_vector = lnav::typed_vector<statement, stmt_index>;
+
+constexpr auto RESERVED_STMT_INDEXES = statement_vector::reserve<3>();
+
+const auto [UNMAPPED, NO_STATEMENT, FIRST_STATEMENT] = RESERVED_STMT_INDEXES;
+
+/**
  * A location in a stack trace: a path as the trace has it and a line, and the
  * function the trace says it's in, if the pattern captures one (invalid when
  * not).  In sm_frames, the path and function are in stmt_map's
@@ -339,6 +334,26 @@ struct location_id
     using strong_typedef::strong_typedef;
 };
 
+struct function_name_id
+    : type_safe::strong_typedef<function_name_id, uint32_t>
+    , type_safe::strong_typedef_op::equality_comparison<function_name_id>
+    , type_safe::strong_typedef_op::relational_comparison<function_name_id> {
+    using strong_typedef::strong_typedef;
+};
+
+constexpr function_name_id NO_FUNCTION_NAME{0};
+
+using location_function_key = std::pair<location_id, function_name_id>;
+
+struct location_function_hasher {
+    size_t operator()(const location_function_key& key) const
+    {
+        const auto h1 = type_safe::hashable<location_id>{}(key.first);
+        const auto h2 = type_safe::hashable<function_name_id>{}(key.second);
+        return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+    }
+};
+
 /**
  * Where frames are in the source: a line of a file under the source roots,
  * which frames with different paths in their traces can be at, or, for a
@@ -387,7 +402,7 @@ struct frame_query {
     /** The frame's line, as the trace has it. */
     std::optional<int64_t> fq_line;
     /** The frame's location, as its log_stack_frames rowid. */
-    std::optional<int64_t> fq_frame;
+    std::optional<location_id> fq_frame;
 
     bool operator==(const frame_query& rhs) const
     {
@@ -418,14 +433,10 @@ struct stmt_map {
      */
     std::optional<size_t> sm_levels_checked_version;
     bool sm_levels_have_statements{false};
-    // Statements are only ever appended: none is removed, and a statement's
-    // s_src and s_schema never change once it's interned, so they last as
-    // long as lnav.  all_logs and log_stmt_stats hand them to SQLite without
-    // a copy (SQLITE_STATIC, permanent_fragment).  A deque, so a statement
-    // never moves either: statements can be interned while a cursor still
-    // holds them (schema_lines() steps the map in xFilter).
-    lnav::typed_deque<statement, stmt_index> sm_statements
-        = lnav::typed_deque<statement, stmt_index>(2);
+    // Statement text and schema keys share this arena for the life of the map.
+    // SQLite can borrow the bytes even when the statement vector grows.
+    ArenaAlloc::Alloc<char> sm_statement_arena{16 * 1024};
+    statement_vector sm_statements = statement_vector(2);
     /**
      * What changed in the statements since a statements_version(), for
      * checking the lines that were mapped with it again after a source
@@ -502,8 +513,7 @@ struct stmt_map {
             {
                 return verdict::rematch;
             }
-            if (this->ri_nothing_added && (!lineno || this->ri_nothing_moved))
-            {
+            if (this->ri_nothing_added && (!lineno || this->ri_nothing_moved)) {
                 return verdict::keep;
             }
             return verdict::read;
@@ -553,9 +563,10 @@ struct stmt_map {
             try {
                 auto changes = lnav_rs_ext::statement_changes_since(since);
                 if (!changes->known()) {
-                    log_info("the statements changed too much since %llu, "
-                             "matching their messages again",
-                             (unsigned long long) since);
+                    log_info(
+                        "the statements changed too much since %llu, "
+                        "matching their messages again",
+                        (unsigned long long) since);
                     continue;
                 }
                 auto ri = std::make_shared<recheck_info>(std::move(changes));
@@ -582,17 +593,18 @@ struct stmt_map {
         // them at once.
         std::vector<rust::Str> schemas;
         std::vector<stmt_index> schema_indexes;
-        for (size_t offset = type_safe::get(FIRST_STATEMENT);
-             offset < mapped_count;
-             offset++)
+        const auto begin = this->sm_statements.cbegin();
+        const auto mapped_end = begin + mapped_count;
+        for (auto iter = this->sm_statements.cbegin_at(FIRST_STATEMENT);
+             iter != mapped_end;
+             ++iter)
         {
-            const auto index = stmt_index(static_cast<uint32_t>(offset));
-            const auto& st = this->sm_statements[index];
+            const auto& st = *iter;
             if (st.s_kind != all_logs_vtab::schema_kind::statement) {
                 continue;
             }
             schemas.emplace_back(st.s_schema.data(), st.s_schema.length());
-            schema_indexes.emplace_back(index);
+            schema_indexes.emplace_back(iter.index());
         }
 
         for (auto& [since, ri] : known) {
@@ -653,22 +665,23 @@ struct stmt_map {
         lnav::typed_vector<stmt_index, stmt_index> renamed_to;
         ArenaAlloc::Alloc<char> arena{4 * 1024};
         const auto count = this->sm_statements.size();
+        const auto end = stmt_index(static_cast<uint32_t>(count));
         size_t renamed = 0;
-        for (size_t offset = type_safe::get(FIRST_STATEMENT);
-             offset < count;
-             offset++)
+        for (auto iter = this->sm_statements.begin_at(FIRST_STATEMENT);
+             iter.index() < end;
+             ++iter)
         {
-            const auto index = stmt_index(static_cast<uint32_t>(offset));
-            auto& st = this->sm_statements[index];
-            if (st.s_kind != all_logs_vtab::schema_kind::statement) {
+            if (iter->s_kind != all_logs_vtab::schema_kind::statement) {
                 continue;
             }
-            const auto schema
-                = std::string(changes.renamed(rust::Str(st.s_schema)));
+            const auto& old_schema = iter->s_schema;
+            const auto schema = std::string(changes.renamed(
+                rust::Str(old_schema.data(), old_schema.length())));
             if (schema.empty()) {
                 continue;
             }
 
+            const auto index = iter.index();
             const auto schema_sf = string_fragment::from(schema);
             src_details details;
             auto src = all_logs_vtab::statement_src(schema_sf, arena);
@@ -678,20 +691,23 @@ struct stmt_map {
             stmt_index id;
             {
                 std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
-                id = this->intern(all_logs_vtab::schema_kind::statement,
-                                  details,
-                                  schema_sf,
-                                  ""_frag);
+                const auto interned
+                    = this->intern(all_logs_vtab::schema_kind::statement,
+                                   details,
+                                   string_key::from(schema_sf),
+                                   ""_frag);
+                id = interned.second;
             }
-            // A deque, so st is still there.
+            // intern() can append and invalidate the iterator.
+            iter = this->sm_statements.begin_at(index);
             auto& renamed_st = this->sm_statements[id];
             if (renamed_st.s_vars.sample_count() == 0) {
-                renamed_st.s_vars = std::move(st.s_vars);
+                renamed_st.s_vars = std::move(iter->s_vars);
             }
             if (renamed_to.empty()) {
                 renamed_to.reserve(count);
-                for (size_t from = 0; from < count; from++) {
-                    renamed_to.emplace_back(static_cast<uint32_t>(from));
+                for (auto from = UNMAPPED; from < end; ++from) {
+                    renamed_to.push_back(from);
                 }
             }
             renamed_to[index] = id;
@@ -773,19 +789,19 @@ struct stmt_map {
     /** Counts the times the log view was told, for map_levels_headless(). */
     size_t sm_level_updates{0};
     std::chrono::steady_clock::time_point sm_last_level_rebuild;
-    static constexpr auto LEVEL_REBUILD_INTERVAL = std::chrono::seconds(2);
+    static constexpr auto LEVEL_REBUILD_INTERVAL = 2s;
 
     /**
      * The stack frames found in multi-line messages, by id.  Like the
      * statements, they are only ever appended, so an id stays valid while
      * the files' frame ids are thrown away and found again.
      */
-    lnav::typed_deque<stack_frame, frame_id> sm_frames;
+    lnav::typed_vector<stack_frame, frame_id> sm_frames;
     /** The ids of sm_frames, keyed by copies of them. */
     stack_frame_ids sm_frame_ids;
     /**
-     * Holds the frames' paths.  Never reset: frames are only appended, and
-     * SQLite is handed their paths without a copy.
+     * Holds frame paths and function names.  Never reset: frames are only
+     * appended, and SQLite borrows their paths without a copy.
      */
     ArenaAlloc::Alloc<char> sm_frame_arena{16 * 1024};
     /**
@@ -854,7 +870,7 @@ struct stmt_map {
      * The frames' source locations, by location id.  Only ever appended: a
      * location keeps its id while lnav runs, even once no frame is at it.
      */
-    lnav::typed_deque<frame_location, location_id> sm_locations;
+    lnav::typed_vector<frame_location, location_id> sm_locations;
     /** The ids of sm_locations. */
     std::unordered_map<location_key, location_id, location_key_hasher>
         sm_location_ids;
@@ -874,15 +890,16 @@ struct stmt_map {
     size_t sm_frame_locations_generation{0};
 
     /**
-     * The function names in the frames, for log_stack_frames.functions: name
-     * id - 1 is the index in sm_func_names, and 0 is no name.  Only appended,
-     * like the frames, whose arena holds the names.
+     * The function names in the frames, for log_stack_frames.functions.
+     * Slot zero is reserved for frames without a name. The frame arena holds
+     * the names.
      */
-    std::deque<string_key> sm_func_names;
-    std::unordered_map<string_key, uint32_t, frag_hasher, frag_equal>
+    lnav::typed_vector<string_key, function_name_id> sm_func_names{
+        string_key::invalid()};
+    std::unordered_map<string_key, function_name_id, frag_hasher, frag_equal>
         sm_func_ids;
     /** Each of sm_frames' function name id, by frame id. */
-    lnav::typed_vector<uint32_t, frame_id> sm_frame_funcs;
+    lnav::typed_vector<function_name_id, frame_id> sm_frame_funcs;
 
     /** Gives the frames found since their function name ids. */
     void sync_frame_funcs()
@@ -894,17 +911,14 @@ struct stmt_map {
             const auto id = frame_id(static_cast<uint32_t>(offset));
             const auto& func = this->sm_frames[id].f_func;
             if (!func.is_valid() || func.to_frag().empty()) {
-                this->sm_frame_funcs.push_back(0);
+                this->sm_frame_funcs.push_back(NO_FUNCTION_NAME);
                 continue;
             }
             auto iter = this->sm_func_ids.find(func);
             if (iter == this->sm_func_ids.end()) {
-                this->sm_func_names.push_back(func);
-                iter = this->sm_func_ids
-                           .emplace(func,
-                                    static_cast<uint32_t>(
-                                        this->sm_func_names.size()))
-                           .first;
+                const auto func_id
+                    = this->sm_func_names.emplace_back(func).first;
+                iter = this->sm_func_ids.emplace(func, func_id).first;
             }
             this->sm_frame_funcs.push_back(iter->second);
         }
@@ -928,15 +942,13 @@ struct stmt_map {
         if (iter != this->sm_location_ids.end()) {
             return iter->second;
         }
-        auto retval
-            = location_id(static_cast<uint32_t>(this->sm_locations.size()));
-        this->sm_locations.emplace_back(frame_location{
+        const auto inserted = this->sm_locations.emplace_back(frame_location{
             src ? std::make_optional(src->to_string()) : std::nullopt,
             frame.f_path,
             frame.f_line,
         });
-        this->sm_location_ids.emplace(std::move(key), retval);
-        return retval;
+        this->sm_location_ids.emplace(std::move(key), inserted.first);
+        return inserted.first;
     }
 
     /**
@@ -976,8 +988,7 @@ struct stmt_map {
 #ifdef HAVE_RUST_DEPS
         auto ext = lnav_rs_ext::get_status();
         if (ext.status != lnav_rs_ext::Status::working
-            && this->sm_frame_src_version
-                != lnav_rs_ext::statements_version())
+            && this->sm_frame_src_version != lnav_rs_ext::statements_version())
         {
             this->sm_frame_src.clear();
             this->sm_frame_src_arena.reset();
@@ -1026,7 +1037,7 @@ struct stmt_map {
      * as the source details, so a statement whose message changes in a source
      * re-scan gets a new id.
      */
-    std::unordered_map<std::string, stmt_index> sm_schema_ids;
+    schema_ids sm_schema_ids;
 
     /**
      * Each statement's LOG view rows, ascending, for all_logs' schema
@@ -1058,16 +1069,15 @@ struct stmt_map {
      * used the first time, when a statement's source details are looked up,
      * since matching doesn't give them.
      */
-    stmt_index intern_cached(
-        std::unordered_map<string_fragment, stmt_index, frag_hasher, frag_equal>&
-            cache,
-        ArenaAlloc::Alloc<char>& arena,
-        all_logs_vtab::schema_kind kind,
-        const string_fragment& schema,
-        const string_fragment& pairs_schema,
-        uint64_t* shared_count = nullptr)
+    stmt_index intern_cached(schema_ids& cache,
+                             ArenaAlloc::Alloc<char>& src_arena,
+                             all_logs_vtab::schema_kind kind,
+                             const string_fragment& schema,
+                             const string_fragment& pairs_schema,
+                             uint64_t* shared_count = nullptr)
     {
-        auto iter = cache.find(schema);
+        const auto schema_key = string_key::from(schema);
+        auto iter = cache.find(schema_key);
         if (iter != cache.end()) {
             return iter->second;
         }
@@ -1080,7 +1090,8 @@ struct stmt_map {
         // Looked up the first time this worker sees the statement, outside
         // the lock.
         if (kind == all_logs_vtab::schema_kind::statement) {
-            auto src = all_logs_vtab::statement_src(schema, arena);
+            src_arena.reset();
+            auto src = all_logs_vtab::statement_src(schema, src_arena);
             if (src.found) {
                 details = {src.json, src.file, src.begin_line};
             } else {
@@ -1090,13 +1101,13 @@ struct stmt_map {
             }
         }
 #endif
-        stmt_index id;
+        std::pair<string_key, stmt_index> interned;
         {
             std::lock_guard<std::mutex> lg(this->sm_intern_mutex);
-            id = this->intern(kind, details, schema, pairs_schema);
+            interned = this->intern(kind, details, schema_key, pairs_schema);
         }
-        cache.emplace(schema.to_owned(arena), id);
-        return id;
+        cache.emplace(interned);
+        return interned.second;
     }
 
     /**
@@ -1122,13 +1133,12 @@ struct stmt_map {
                 id = shared_iter->second;
                 owned = shared_iter->first;
             } else {
-                id = frame_id(static_cast<uint32_t>(this->sm_frames.size()));
                 owned = stack_frame{
                     frame.f_path.to_owned(this->sm_frame_arena),
                     frame.f_line,
                     frame.f_func.to_owned(this->sm_frame_arena),
                 };
-                this->sm_frames.emplace_back(owned);
+                id = this->sm_frames.emplace_back(owned).first;
                 this->sm_frame_ids.emplace(owned, id);
             }
         }
@@ -1143,28 +1153,33 @@ struct stmt_map {
         size_t sd_begin_line{0};
     };
 
-    /** Callers hold sm_intern_mutex while files are being mapped. */
-    stmt_index intern(all_logs_vtab::schema_kind kind,
-                    const src_details& src,
-                    const string_fragment& schema,
-                    const string_fragment& pairs_schema)
+    /** Returns the shared arena key and ID. Callers hold sm_intern_mutex. */
+    std::pair<string_key, stmt_index> intern(
+        all_logs_vtab::schema_kind kind,
+        const src_details& src,
+        const string_key& schema_key,
+        const string_fragment& pairs_schema)
     {
-        auto schema_str = schema.to_string();
-        auto iter = this->sm_schema_ids.find(schema_str);
+        auto iter = this->sm_schema_ids.find(schema_key);
         if (iter != this->sm_schema_ids.end()) {
-            return iter->second;
+            return *iter;
         }
 
-        auto id = stmt_index(static_cast<uint32_t>(this->sm_statements.size()));
-        auto& st = this->sm_statements.emplace_back();
+        const auto stored_schema
+            = schema_key.to_owned(this->sm_statement_arena);
+        const auto stored_src = src.sd_json.to_owned(this->sm_statement_arena);
+        const auto stored_file = src.sd_file.to_owned(this->sm_statement_arena);
+        const auto stored_pairs
+            = pairs_schema.to_owned(this->sm_statement_arena);
+        auto [id, st] = this->sm_statements.emplace_back();
         st.s_kind = kind;
-        st.s_src = src.sd_json.to_string();
-        st.s_file = src.sd_file.to_string();
+        st.s_src = stored_src;
+        st.s_file = stored_file;
         st.s_begin_line = src.sd_begin_line;
-        st.s_schema = schema_str;
-        st.s_pairs_schema = pairs_schema.to_string();
-        this->sm_schema_ids.emplace(std::move(schema_str), id);
-        return id;
+        st.s_schema = stored_schema.to_frag();
+        st.s_pairs_schema = stored_pairs;
+        this->sm_schema_ids.emplace(stored_schema, id);
+        return {stored_schema, id};
     }
 
     /**
@@ -1207,10 +1222,9 @@ struct stmt_map {
 
     /** A worker's buffers for match_line(), reused from line to line. */
     struct match_scratch {
-        std::unordered_map<string_fragment, stmt_index, frag_hasher, frag_equal>
-            ms_cache;
-        /** Holds the schemas the cache is keyed by. */
-        ArenaAlloc::Alloc<char> ms_arena{4 * 1024};
+        schema_ids ms_cache;
+        /** Temporary source details for a schema being interned. */
+        ArenaAlloc::Alloc<char> ms_src_arena{4 * 1024};
         /**
          * Holds what find_statement() found for the message being matched,
          * reset for each one.
@@ -1222,7 +1236,8 @@ struct stmt_map {
         /** What annotate() gave, on a copy of ms_line. */
         logline_value_vector ms_values;
         /** Statements this worker has seen with all of their samples. */
-        std::unordered_set<uint32_t> ms_sampled;
+        std::unordered_set<stmt_index, type_safe::hashable<stmt_index>>
+            ms_sampled;
         /** Frame ids, like ms_cache. */
         stack_frame_ids ms_frame_cache;
         /** The path of the frame being looked up. */
@@ -1346,8 +1361,7 @@ struct stmt_map {
                      log_level_t level,
                      match_scratch& ms)
     {
-        if (id < FIRST_STATEMENT || ms.ms_sampled.count(type_safe::get(id)) > 0)
-        {
+        if (id < FIRST_STATEMENT || ms.ms_sampled.count(id) > 0) {
             return;
         }
         scoped_ns timer(ms.ms_counters.mc_sample_ns);
@@ -1357,7 +1371,7 @@ struct stmt_map {
             if (st.s_kind != all_logs_vtab::schema_kind::statement
                 || st.s_vars.sample_count() >= VAR_SAMPLES)
             {
-                ms.ms_sampled.insert(type_safe::get(id));
+                ms.ms_sampled.insert(id);
                 return;
             }
         }
@@ -1381,7 +1395,7 @@ struct stmt_map {
             (void) st.s_vars.add_sample(res->variables);
         }
         if (st.s_vars.sample_count() >= VAR_SAMPLES) {
-            ms.ms_sampled.insert(type_safe::get(id));
+            ms.ms_sampled.insert(id);
         }
     }
 #endif
@@ -1409,7 +1423,8 @@ struct stmt_map {
         auto check = verdict::rematch;
         stmt_line prev;
         if (want_stmt && rc != nullptr) {
-            prev = lf->get_stmt_ids().si_ids[logfile::to_file_line(line_number)];
+            prev
+                = lf->get_stmt_ids().si_ids[logfile::to_file_line(line_number)];
             if (prev.index() != UNMAPPED) {
                 mc.mc_rechecked += 1;
                 check = rc->without_reading(prev, ms.ms_src_location);
@@ -1530,7 +1545,7 @@ struct stmt_map {
             {
                 scoped_ns timer(mc.mc_intern_ns);
                 id = this->intern_cached(ms.ms_cache,
-                                         ms.ms_arena,
+                                         ms.ms_src_arena,
                                          kind::statement,
                                          find_res->schema,
                                          ""_frag,
@@ -1547,7 +1562,7 @@ struct stmt_map {
             mc.mc_src_locations += 1;
             return stmt_line(
                 this->intern_cached(ms.ms_cache,
-                                    ms.ms_arena,
+                                    ms.ms_src_arena,
                                     kind::src_location,
                                     string_fragment::from(*loc_schema),
                                     ""_frag,
@@ -1567,7 +1582,7 @@ struct stmt_map {
         auto pairs_schema = dp.dp_pairs_schema_id.to_string();
         return stmt_line(
             this->intern_cached(ms.ms_cache,
-                                ms.ms_arena,
+                                ms.ms_src_arena,
                                 kind::message,
                                 string_fragment::from(msg_schema),
                                 string_fragment::from(pairs_schema),
@@ -1583,7 +1598,8 @@ struct stmt_map {
             mc = std::exchange(this->sm_counters, map_counters{});
         }
         auto pc = std::exchange(this->sm_pass, pass_counters{});
-        const auto wall_ns = pc.pc_start ? ns_since(*pc.pc_start) : 0;
+        const auto wall_ns
+            = pc.pc_start ? ns_since(*pc.pc_start) : steady_ns::zero();
         const auto in_lines = mc.mc_worker_ns;
         const auto matched_lines
             = mc.mc_lines - mc.mc_continued - mc.mc_no_format;
@@ -1598,10 +1614,16 @@ struct stmt_map {
             pct(pc.pc_slice_ns, wall_ns),
             to_ms(pc.pc_max_slice_ns),
             to_ms(mc.mc_worker_ns),
-            pc.pc_slice_ns == 0
+            pc.pc_slice_ns == steady_ns::zero()
                 ? 0.0
-                : static_cast<double>(mc.mc_worker_ns) / pc.pc_slice_ns,
+                : static_cast<double>(mc.mc_worker_ns.count())
+                    / pc.pc_slice_ns.count(),
             (unsigned long long) pc.pc_max_width);
+        log_info("stmt map pass:   arena bytes used: statements %zu, "
+                 "frames %zu, frame sources %zu",
+                 this->sm_statement_arena.getNumBytesAllocated(),
+                 this->sm_frame_arena.getNumBytesAllocated(),
+                 this->sm_frame_src_arena.getNumBytesAllocated());
         log_info(
             "stmt map pass:   slices: %llu ran out of time, overran deadline "
             "by %.1fms in all (max %.1fms); %llu file runs, %llu deferred",
@@ -1652,7 +1674,7 @@ struct stmt_map {
             pct(mc.mc_find_ns, in_lines),
             mc.mc_find_calls == 0
                 ? 0.0
-                : static_cast<double>(mc.mc_find_ns) / 1e3 / mc.mc_find_calls,
+                : static_cast<double>(mc.mc_find_ns.count()) / 1e3 / mc.mc_find_calls,
             to_ms(mc.mc_max_find_ns),
             to_ms(mc.mc_intern_ns),
             pct(mc.mc_intern_ns, in_lines),
@@ -1708,8 +1730,9 @@ struct stmt_map {
                 pct(fc.mc_worker_ns, mc.mc_worker_ns),
                 to_ms(fc.mc_find_ns),
                 fc.mc_find_calls == 0 ? 0.0
-                                      : static_cast<double>(fc.mc_find_ns) / 1e3
-                        / fc.mc_find_calls,
+                                      : static_cast<double>(
+                                            fc.mc_find_ns.count())
+                        / 1e3 / fc.mc_find_calls,
                 (unsigned long long) fc.mc_lines,
                 static_cast<double>(fc.mc_read_bytes) / (1024.0 * 1024.0),
                 (unsigned long long) with_body,
@@ -1979,11 +2002,8 @@ CREATE TABLE lnav_db.log_stmt_stats (
         this->lss_rows.clear();
         this->lss_buckets.clear();
         size_t buckets_size = 0;
-        for (auto offset = type_safe::get(FIRST_STATEMENT);
-             offset < totals.size();
-             offset++)
-        {
-            const auto id = stmt_index(offset);
+        const auto end = stmt_index(static_cast<uint32_t>(totals.size()));
+        for (auto id = FIRST_STATEMENT; id < end; ++id) {
             if (totals[id].st_hits > 0) {
                 buckets_size += totals[id].buckets_json_size();
             }
@@ -1991,11 +2011,7 @@ CREATE TABLE lnav_db.log_stmt_stats (
         this->lss_buckets.expand_to(buckets_size);
         this->lss_mapped = mapped;
         this->lss_total = total;
-        for (auto offset = type_safe::get(FIRST_STATEMENT);
-             offset < totals.size();
-             offset++)
-        {
-            const auto id = stmt_index(offset);
+        for (auto id = FIRST_STATEMENT; id < end; ++id) {
             auto& st = totals[id];
             if (st.st_hits == 0) {
                 continue;
@@ -2030,13 +2046,13 @@ CREATE TABLE lnav_db.log_stmt_stats (
             // sm_statements), so SQLite can take them without a copy.
             case 0:
                 sqlite3_result_text(
-                    ctx, stmt.s_src.data(), stmt.s_src.size(), SQLITE_STATIC);
+                    ctx, stmt.s_src.data(), stmt.s_src.length(), SQLITE_STATIC);
                 sqlite3_result_subtype(ctx, JSON_SUBTYPE);
                 break;
             case 1:
                 sqlite3_result_text(ctx,
                                     stmt.s_schema.data(),
-                                    stmt.s_schema.size(),
+                                    stmt.s_schema.length(),
                                     SQLITE_STATIC);
                 break;
             case 2:
@@ -2179,7 +2195,7 @@ CREATE TABLE lnav_db.log_stack_frames (
 
         log_debug("refreshing log_stack_frames: %zu locations, %zu functions",
                   sm.sm_frame_locations.size(),
-                  sm.sm_func_names.size());
+                  sm.sm_func_ids.size());
         sm.sync_frame_locations();
 
         if (lss.is_rebuild_forced() || !lss.is_merge_complete()) {
@@ -2207,8 +2223,11 @@ CREATE TABLE lnav_db.log_stack_frames (
             sm.sm_locations.size());
         std::vector<location_id> locs;
         // A message's (location, function name id) pairs, and their counts.
-        std::vector<uint64_t> loc_funcs;
-        std::unordered_map<uint64_t, int64_t> func_hits;
+        std::vector<location_function_key> loc_funcs;
+        std::unordered_map<location_function_key,
+                           int64_t,
+                           location_function_hasher>
+            func_hits;
         int64_t mapped = 0;
         int64_t total = 0;
         const auto row_count = lss.text_line_count();
@@ -2243,14 +2262,15 @@ CREATE TABLE lnav_db.log_stack_frames (
             // counted once there.
             locs.clear();
             loc_funcs.clear();
-            for (auto index = lo; index < hi; ++index) {
-                auto fid = si.si_frame_ids[index];
+            const auto end = si.si_frame_ids.cbegin_at(hi);
+            for (auto iter = si.si_frame_ids.cbegin_at(lo); iter != end; ++iter)
+            {
+                auto fid = *iter;
                 auto loc = sm.sm_frame_locations[fid];
                 locs.push_back(loc);
                 auto func = sm.sm_frame_funcs[fid];
-                if (func != 0) {
-                    loc_funcs.push_back(uint64_t{type_safe::get(loc)} << 32
-                                        | func);
+                if (func != NO_FUNCTION_NAME) {
+                    loc_funcs.emplace_back(loc, func);
                 }
             }
             std::sort(locs.begin(), locs.end());
@@ -2262,17 +2282,19 @@ CREATE TABLE lnav_db.log_stack_frames (
             std::sort(loc_funcs.begin(), loc_funcs.end());
             loc_funcs.erase(std::unique(loc_funcs.begin(), loc_funcs.end()),
                             loc_funcs.end());
-            for (auto lf_pair : loc_funcs) {
-                func_hits[lf_pair] += 1;
+            for (const auto& key : loc_funcs) {
+                func_hits[key] += 1;
             }
         }
 
         // Each location's function names and counts.
-        std::unordered_map<uint32_t, std::vector<std::pair<uint32_t, int64_t>>>
+        std::unordered_map<location_id,
+                           std::vector<std::pair<function_name_id, int64_t>>,
+                           type_safe::hashable<location_id>>
             loc_func_counts;
-        for (const auto& [lf_pair, n] : func_hits) {
-            loc_func_counts[(uint32_t) (lf_pair >> 32)].emplace_back(
-                (uint32_t) (lf_pair & 0xffffffff), n);
+        for (const auto& [key, n] : func_hits) {
+            const auto& [loc, func] = key;
+            loc_func_counts[loc].emplace_back(func, n);
         }
 
         this->lsf_rows.clear();
@@ -2287,15 +2309,17 @@ CREATE TABLE lnav_db.log_stack_frames (
         this->lsf_mapped = mapped;
         this->lsf_total = total;
         log_debug("refreshing log_stack_frames: %zu locations", totals.size());
-        for (uint32_t id = 0; id < totals.size(); id++) {
-            const auto loc_id = location_id(id);
-            auto& st = totals[loc_id];
+        for (auto iter = totals.begin(), end = totals.end(); iter != end;
+             ++iter)
+        {
+            auto& st = *iter;
             if (st.st_hits == 0) {
                 continue;
             }
 
+            const auto loc_id = iter.index();
             std::optional<std::string> functions;
-            auto lfc_iter = loc_func_counts.find(id);
+            auto lfc_iter = loc_func_counts.find(loc_id);
             if (lfc_iter != loc_func_counts.end()) {
                 auto& counts = lfc_iter->second;
                 // Most messages first, then by name, so the order is stable.
@@ -2305,8 +2329,8 @@ CREATE TABLE lnav_db.log_stack_frames (
                               if (lhs.second != rhs.second) {
                                   return lhs.second > rhs.second;
                               }
-                              return sm.sm_func_names[lhs.first - 1]
-                                  < sm.sm_func_names[rhs.first - 1];
+                              return sm.sm_func_names[lhs.first]
+                                  < sm.sm_func_names[rhs.first];
                           });
                 yajlpp_gen gen;
                 yajl_gen_config(gen, yajl_gen_beautify, false);
@@ -2314,7 +2338,7 @@ CREATE TABLE lnav_db.log_stack_frames (
                     yajlpp_array arr(gen);
                     for (const auto& [func, n] : counts) {
                         yajlpp_array pair(gen);
-                        pair.gen(sm.sm_func_names[func - 1].to_frag());
+                        pair.gen(sm.sm_func_names[func].to_frag());
                         pair.gen(n);
                     }
                 }
@@ -2352,7 +2376,7 @@ CREATE TABLE lnav_db.log_stack_frames (
         const auto& loc = get_map().sm_locations[id];
 
         switch (col) {
-            // A frame's path is never freed or changed (see sm_frames), so
+            // A frame's path lives in sm_frame_arena, so
             // SQLite can take it without a copy.
             case 0:
                 sqlite3_result_text(ctx,
@@ -2380,8 +2404,8 @@ CREATE TABLE lnav_db.log_stack_frames (
                 to_sqlite(ctx, r.r_time_range.tr_end.count());
                 break;
             case 6: {
-                const auto buckets_sf = to_string_fragment(
-                    this->lsf_buckets, r.r_buckets);
+                const auto buckets_sf
+                    = to_string_fragment(this->lsf_buckets, r.r_buckets);
                 to_sqlite(ctx, buckets_sf);
                 sqlite3_result_subtype(ctx, JSON_SUBTYPE);
                 break;
@@ -2603,7 +2627,8 @@ schema_lines(const std::vector<std::string>& schemas,
     const auto& sm = get_map();
     const auto& sr = sm.sm_rows;
     for (const auto& schema : schemas) {
-        auto id_iter = sm.sm_schema_ids.find(schema);
+        auto id_iter = sm.sm_schema_ids.find(
+            string_key::from(string_fragment::from(schema)));
         if (id_iter == sm.sm_schema_ids.end()) {
             unknown_out.emplace_back(schema);
             continue;
@@ -2620,7 +2645,7 @@ static bool
 frame_matches(const stmt_map& sm, const frame_query& q, frame_id id)
 {
     auto loc_id = sm.sm_frame_locations[id];
-    if (q.fq_frame && q.fq_frame.value() != (int64_t) type_safe::get(loc_id)) {
+    if (q.fq_frame && q.fq_frame.value() != loc_id) {
         return false;
     }
     const auto& loc = sm.sm_locations[loc_id];
@@ -2712,8 +2737,9 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
             break;
         }
         auto [lo, hi] = si.frames_of(logfile::to_file_line(line_number));
-        for (auto index = lo; index < hi; ++index) {
-            if (fr.fr_frames[si.si_frame_ids[index]]) {
+        const auto end = si.si_frame_ids.cbegin_at(hi);
+        for (auto iter = si.si_frame_ids.cbegin_at(lo); iter != end; ++iter) {
+            if (fr.fr_frames[*iter]) {
                 fr.fr_rows.emplace_back(vl);
                 break;
             }
@@ -2818,7 +2844,14 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
             if (idxNum & HAS_FRAME) {
                 auto* val = argv[argi++];
                 if (sqlite3_value_type(val) != SQLITE_NULL) {
-                    this->c_query.fq_frame = sqlite3_value_int64(val);
+                    const auto rowid = sqlite3_value_int64(val);
+                    if (rowid < 0
+                        || rowid > std::numeric_limits<uint32_t>::max())
+                    {
+                        return SQLITE_OK;
+                    }
+                    this->c_query.fq_frame
+                        = location_id(static_cast<uint32_t>(rowid));
                 }
             }
             // Without a file or a frame, it would be every message with a
@@ -2853,7 +2886,12 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
                 to_sqlite(ctx, vc.c_query.fq_line);
                 break;
             case frame_rows_col::frame:
-                to_sqlite(ctx, vc.c_query.fq_frame);
+                if (vc.c_query.fq_frame) {
+                    sqlite3_result_int64(ctx,
+                                         type_safe::get(*vc.c_query.fq_frame));
+                } else {
+                    sqlite3_result_null(ctx);
+                }
                 break;
         }
         return SQLITE_OK;
@@ -3021,7 +3059,8 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
             }
 
             const auto& sm = get_map();
-            auto id_iter = sm.sm_schema_ids.find(this->c_schema);
+            auto id_iter = sm.sm_schema_ids.find(
+                string_key::from(string_fragment::from(this->c_schema)));
             if (id_iter == sm.sm_schema_ids.end()) {
                 return SQLITE_OK;
             }
@@ -3039,26 +3078,24 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
             int64_t lo = 0;
             int64_t hi = row_count;
             const auto first_at_or_after = [&rows](int64_t line) {
-                return (int64_t) (std::lower_bound(rows.begin(),
-                                                   rows.end(),
-                                                   line,
-                                                   [](vis_line_t row,
-                                                      int64_t l) {
-                                                       return (int64_t) row
-                                                           < l;
-                                                   })
-                                  - rows.begin());
+                return (
+                    int64_t) (std::lower_bound(rows.begin(),
+                                               rows.end(),
+                                               line,
+                                               [](vis_line_t row, int64_t l) {
+                                                   return (int64_t) row < l;
+                                               })
+                              - rows.begin());
             };
             const auto first_after = [&rows](int64_t line) {
-                return (int64_t) (std::upper_bound(rows.begin(),
-                                                   rows.end(),
-                                                   line,
-                                                   [](int64_t l,
-                                                      vis_line_t row) {
-                                                       return l
-                                                           < (int64_t) row;
-                                                   })
-                                  - rows.begin());
+                return (
+                    int64_t) (std::upper_bound(rows.begin(),
+                                               rows.end(),
+                                               line,
+                                               [](int64_t l, vis_line_t row) {
+                                                   return l < (int64_t) row;
+                                               })
+                              - rows.begin());
             };
             const auto* spec = idxStr != nullptr ? idxStr : "";
             for (int argi = 1; spec[0] != '\0' && spec[1] != '\0';
@@ -3098,9 +3135,9 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
                                    : std::clamp(v, int64_t{0}, row_count);
                 };
                 const auto after = [&](int64_t v) {
-                    return is_line ? first_after(v)
-                                   : std::clamp(v, int64_t{-1}, row_count - 1)
-                            + 1;
+                    return is_line
+                        ? first_after(v)
+                        : std::clamp(v, int64_t{-1}, row_count - 1) + 1;
                 };
                 switch (spec[1]) {
                     case '=':
@@ -3132,16 +3169,13 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
             return SQLITE_OK;
         }
 
-        int eof() const
-        {
-            return this->c_index >= this->c_end - this->c_first;
-        }
+        int eof() const { return this->c_index >= this->c_end - this->c_first; }
 
         int get_rowid(sqlite3_int64& rowid_out)
         {
             // Unlike msg_index, log_line is unique across schemas.
-            rowid_out = static_cast<sqlite3_int64>(
-                (*this->c_rows)[this->position()]);
+            rowid_out
+                = static_cast<sqlite3_int64>((*this->c_rows)[this->position()]);
             return SQLITE_OK;
         }
     };
@@ -3304,7 +3338,8 @@ line_stmt(const logfile* lf, uint64_t line_number)
 {
     const auto& sm = get_map();
     const auto& si = lf->get_stmt_ids();
-    if (!sm.sm_active || line_number >= si.si_verified || !statements_current()) {
+    if (!sm.sm_active || line_number >= si.si_verified || !statements_current())
+    {
         return all_logs_vtab::line_stmt_unmapped{};
     }
 
@@ -3322,10 +3357,10 @@ line_stmt(const logfile* lf, uint64_t line_number)
     return all_logs_vtab::line_stmt_mapped{
         // Empty when the statement went away before its details were
         // looked up, in a source scan.
-        has_src ? &st.s_src : nullptr,
-        has_src ? &st.s_file : nullptr,
+        has_src ? std::make_optional(st.s_src) : std::nullopt,
+        has_src ? std::make_optional(st.s_file) : std::nullopt,
         has_src ? st.s_begin_line : 0,
-        &st.s_schema,
+        st.s_schema,
         st.s_kind,
     };
 }
@@ -3647,8 +3682,7 @@ step(std::chrono::steady_clock::time_point deadline)
                 lnav_data.ld_bottom_source.update_loading(1, 1, "Caching");
             }
             lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
-            return lnav_data.ld_status_refresher(
-                lnav::func::op_type::blocking);
+            return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
         };
         auto needs_cache = std::any_of(work.begin(), work.end(), [](auto* lf) {
             return lf->needs_cache();
@@ -3740,8 +3774,8 @@ step(std::chrono::steady_clock::time_point deadline)
                 }
                 auto want_stmt = line == si.si_verified;
                 auto want_frames = line == si.si_frames_verified;
-                auto id = sm.match_line(
-                    lf, line, ms, want_stmt, want_frames, rc);
+                auto id
+                    = sm.match_line(lf, line, ms, want_stmt, want_frames, rc);
                 if (want_stmt && !ms.ms_kept) {
                     const auto fline = logfile::to_file_line(line);
                     auto old_id = si.si_ids[fline];
@@ -3777,16 +3811,14 @@ step(std::chrono::steady_clock::time_point deadline)
         });
         const auto slice_end = std::chrono::steady_clock::now();
         const auto slice_ns
-            = std::chrono::duration_cast<steady_ns>(slice_end - slice_start)
-                  .count();
+            = std::chrono::duration_cast<steady_ns>(slice_end - slice_start);
         sm.sm_pass.pc_slices += 1;
         sm.sm_pass.pc_slice_ns += slice_ns;
         sm.sm_pass.pc_max_slice_ns
-            = std::max<uint64_t>(sm.sm_pass.pc_max_slice_ns, slice_ns);
+            = std::max(sm.sm_pass.pc_max_slice_ns, slice_ns);
         if (slice_end > deadline) {
-            const uint64_t overrun_ns
-                = std::chrono::duration_cast<steady_ns>(slice_end - deadline)
-                      .count();
+            const auto overrun_ns
+                = std::chrono::duration_cast<steady_ns>(slice_end - deadline);
             sm.sm_pass.pc_overrun_ns += overrun_ns;
             sm.sm_pass.pc_max_overrun_ns
                 = std::max(sm.sm_pass.pc_max_overrun_ns, overrun_ns);
@@ -3851,8 +3883,7 @@ step(std::chrono::steady_clock::time_point deadline)
                 in_use.insert(lf->get_stmt_ids().si_recheck_since);
             }
         }
-        for (auto iter = sm.sm_rechecks.begin();
-             iter != sm.sm_rechecks.end();)
+        for (auto iter = sm.sm_rechecks.begin(); iter != sm.sm_rechecks.end();)
         {
             if (in_use.count(iter->first) == 0) {
                 iter = sm.sm_rechecks.erase(iter);

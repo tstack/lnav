@@ -147,7 +147,7 @@ struct string_fragment {
         return string_fragment{bytes, (int) begin, (int) end};
     }
 
-    constexpr string_fragment() : sf_string(nullptr), sf_begin(0), sf_end(0) {}
+    constexpr string_fragment() : sf_string(""), sf_begin(0), sf_end(0) {}
 
     explicit constexpr string_fragment(const char* str,
                                        int begin = 0,
@@ -819,12 +819,15 @@ struct string_fragment {
         return retval;
     }
 
-    /** A copy in the allocator's memory; an invalid fragment stays invalid. */
+    /** Copies nonempty text into the allocator. Invalid fragments stay invalid. */
     template<typename A>
     string_fragment to_owned(A allocator) const
     {
         if (!this->is_valid()) {
             return *this;
+        }
+        if (this->empty()) {
+            return {};
         }
         return string_fragment{
             this->to_c_str(allocator),

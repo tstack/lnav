@@ -312,7 +312,8 @@ public:
         struct stmt_index
             : type_safe::strong_typedef<stmt_index, uint32_t>
             , type_safe::strong_typedef_op::equality_comparison<stmt_index>
-            , type_safe::strong_typedef_op::relational_comparison<stmt_index> {
+            , type_safe::strong_typedef_op::relational_comparison<stmt_index>
+            , type_safe::strong_typedef_op::increment<stmt_index> {
             using strong_typedef::strong_typedef;
         };
 
@@ -403,8 +404,6 @@ public:
         struct frame_ids_offset
             : type_safe::strong_typedef<frame_ids_offset, uint32_t>
             , type_safe::strong_typedef_op::equality_comparison<frame_ids_offset>
-            , type_safe::strong_typedef_op::relational_comparison<frame_ids_offset>
-            , type_safe::strong_typedef_op::increment<frame_ids_offset>
             , type_safe::strong_typedef_op::subtraction<frame_ids_offset> {
             using strong_typedef::strong_typedef;
         };
@@ -452,11 +451,11 @@ public:
             uint64_t mc_no_body{0};
 
             /** read_full_message() and erase_ansi(). */
-            uint64_t mc_read_ns{0};
+            std::chrono::nanoseconds mc_read_ns{0};
             uint64_t mc_read_bytes{0};
             uint64_t mc_max_message_bytes{0};
-            uint64_t mc_annotate_ns{0};
-            uint64_t mc_frames_ns{0};
+            std::chrono::nanoseconds mc_annotate_ns{0};
+            std::chrono::nanoseconds mc_frames_ns{0};
 
             /**
              * The calls to log2src from match_line(), including the trip
@@ -464,14 +463,14 @@ public:
              * with log2src's own time to see how much that costs.
              */
             uint64_t mc_find_calls{0};
-            uint64_t mc_find_ns{0};
-            uint64_t mc_max_find_ns{0};
+            std::chrono::nanoseconds mc_find_ns{0};
+            std::chrono::nanoseconds mc_max_find_ns{0};
             /** Hashing the statement's schema and getting its id. */
-            uint64_t mc_intern_ns{0};
+            std::chrono::nanoseconds mc_intern_ns{0};
             /** Interns that weren't in the worker's own cache. */
             uint64_t mc_shared_interns{0};
             /** sample_vars(), and how many messages it sampled. */
-            uint64_t mc_sample_ns{0};
+            std::chrono::nanoseconds mc_sample_ns{0};
             uint64_t mc_samples{0};
             /**
              * Samples whose variables log2src couldn't find from the
@@ -489,7 +488,7 @@ public:
             uint64_t mc_src_locations{0};
             uint64_t mc_messages{0};
             /** The data_parser for the messages without a statement. */
-            uint64_t mc_parse_ns{0};
+            std::chrono::nanoseconds mc_parse_ns{0};
 
             /**
              * After a source re-scan, the mapped lines checked against the
@@ -500,10 +499,10 @@ public:
             uint64_t mc_rechecked{0};
             uint64_t mc_kept_unread{0};
             uint64_t mc_kept_read{0};
-            uint64_t mc_recheck_ns{0};
+            std::chrono::nanoseconds mc_recheck_ns{0};
 
             /** Time in the workers, which is the time per file per slice. */
-            uint64_t mc_worker_ns{0};
+            std::chrono::nanoseconds mc_worker_ns{0};
 
             void merge(const counters& rhs);
         };

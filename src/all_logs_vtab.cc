@@ -246,12 +246,11 @@ all_logs_vtab::statement_location_at(logfile& lf, logfile::const_iterator ll)
     if (stmt.is<line_stmt_mapped>()) {
         // The map's copy, which it has even while a source scan runs.
         const auto& mapped = stmt.get<line_stmt_mapped>();
-        if (mapped.lsm_kind != schema_kind::statement
-            || mapped.lsm_file == nullptr)
-        {
+        if (mapped.lsm_kind != schema_kind::statement || !mapped.lsm_file) {
             return std::nullopt;
         }
-        return src_location{*mapped.lsm_file, mapped.lsm_begin_line};
+        return src_location{mapped.lsm_file->to_string(),
+                            mapped.lsm_begin_line};
     }
     if (stmt.is<line_stmt_unmatched>()) {
         return std::nullopt;
@@ -287,7 +286,7 @@ all_logs_vtab::statement_schema_at(logfile& lf, logfile::const_iterator ll)
         if (mapped.lsm_kind != schema_kind::statement) {
             return stmt_lookup_none{};
         }
-        return *mapped.lsm_schema;
+        return mapped.lsm_schema.to_string();
     }
     if (stmt.is<line_stmt_unmatched>()) {
         return stmt_lookup_none{};
@@ -686,13 +685,13 @@ log_stmt_columns::cached_column(int col,
         // The statement map's strings are never freed or changed, so SQLite
         // can take them without a copy.
         const auto& mapped = stmt.get<line_stmt_mapped>();
-        if (is_src && mapped.lsm_src == nullptr) {
+        if (is_src && !mapped.lsm_src) {
             // Not a statement, so there's no source to describe.
             sqlite3_result_null(ctx);
             return true;
         }
-        const auto& str = is_src ? *mapped.lsm_src : *mapped.lsm_schema;
-        sqlite3_result_text(ctx, str.data(), str.size(), SQLITE_STATIC);
+        const auto& str = is_src ? *mapped.lsm_src : mapped.lsm_schema;
+        sqlite3_result_text(ctx, str.data(), str.length(), SQLITE_STATIC);
         if (is_src) {
             sqlite3_result_subtype(ctx, JSON_SUBTYPE);
         }
@@ -761,11 +760,11 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
             // The statement map's strings are never freed or changed.
             values.lvv_values.emplace_back(
                 this->lsc_schema_meta,
-                permanent_fragment{string_fragment::from(*mapped.lsm_schema)});
-            if (is_statement && mapped.lsm_src != nullptr) {
+                permanent_fragment{mapped.lsm_schema});
+            if (is_statement && mapped.lsm_src) {
                 values.lvv_values.emplace_back(
                     this->lsc_src_meta,
-                    permanent_fragment{string_fragment::from(*mapped.lsm_src)});
+                    permanent_fragment{*mapped.lsm_src});
             }
             values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
                                            kind_name(mapped.lsm_kind));
@@ -796,12 +795,12 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
     std::optional<lnav_rs_ext::FindLogResultJson> find_res;
     // The map's copy of the statement's source details, when find_res is
     // the map's statement.
-    const std::string* map_src = nullptr;
+    std::optional<string_fragment> map_src;
     if (is_statement) {
         // A statement's schema is log2src's ID for it, so its pattern and
         // the values in this message don't take matching the message again.
         find_res = all_logs_vtab::find_statement_by_schema(
-            string_fragment::from(*stmt.get<line_stmt_mapped>().lsm_schema),
+            stmt.get<line_stmt_mapped>().lsm_schema,
             line,
             sa,
             parts,
@@ -830,10 +829,10 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
                                        find_res->variables);
         // Not in what was found, since it's the same for each message of
         // the statement: from the map, or looked up when the column is read.
-        if (map_src != nullptr) {
+        if (map_src) {
             values.lvv_values.emplace_back(
                 this->lsc_src_meta,
-                permanent_fragment{string_fragment::from(*map_src)});
+                permanent_fragment{*map_src});
         } else if (ec.is_column_used(this->lsc_src_meta)) {
             values.lvv_values.emplace_back(
                 this->lsc_src_meta,

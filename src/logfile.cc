@@ -424,12 +424,15 @@ void
 logfile::stmt_ids::truncate(size_t size)
 {
     if (size < this->si_ids.size()) {
-        this->si_ids.resize(size);
+        this->si_ids.erase(this->si_ids.cbegin_at(to_file_line(size)),
+                           this->si_ids.cend());
     }
     this->si_verified = std::min(this->si_verified, size);
     if (size < this->si_frames_verified) {
         auto iter = this->first_frame_line(to_file_line(size));
-        this->si_frame_ids.resize(type_safe::get(this->run_start(iter)));
+        this->si_frame_ids.erase(
+            this->si_frame_ids.cbegin_at(this->run_start(iter)),
+            this->si_frame_ids.cend());
         this->si_frame_lines.erase(iter, this->si_frame_lines.end());
         this->si_frames_verified = size;
     }
@@ -442,8 +445,8 @@ logfile::stmt_ids::discard_front(size_t count)
     auto kept = this->first_frame_line(count_lines);
     auto first_kept = this->run_start(kept);
     this->si_frame_ids.erase(
-        this->si_frame_ids.begin(),
-        this->si_frame_ids.begin() + type_safe::get(first_kept));
+        this->si_frame_ids.cbegin(),
+        this->si_frame_ids.cbegin_at(first_kept));
     this->si_frame_lines.erase(this->si_frame_lines.begin(), kept);
     for (auto& fl : this->si_frame_lines) {
         fl.fl_line -= count_lines;
@@ -452,7 +455,8 @@ logfile::stmt_ids::discard_front(size_t count)
     this->si_frames_verified -= std::min(this->si_frames_verified, count);
 
     count = std::min(count, this->si_ids.size());
-    this->si_ids.erase(this->si_ids.begin(), this->si_ids.begin() + count);
+    this->si_ids.erase(this->si_ids.cbegin(),
+                       this->si_ids.cbegin_at(to_file_line(count)));
     this->si_verified -= std::min(this->si_verified, count);
 }
 

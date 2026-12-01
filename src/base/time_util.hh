@@ -64,6 +64,25 @@ namespace lnav {
 
 using time64_t = uint64_t;
 
+inline std::chrono::nanoseconds
+ns_since(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start);
+}
+
+/** Adds the time from its construction to its destruction to [dst]. */
+struct scoped_ns {
+    explicit scoped_ns(std::chrono::nanoseconds& dst) : sn_dst(dst) {}
+    scoped_ns(const scoped_ns&) = delete;
+    scoped_ns& operator=(const scoped_ns&) = delete;
+    ~scoped_ns() { this->sn_dst += ns_since(this->sn_start); }
+
+    std::chrono::nanoseconds& sn_dst;
+    std::chrono::steady_clock::time_point sn_start{
+        std::chrono::steady_clock::now()};
+};
+
 ssize_t strftime_rfc3339(char* buffer,
                          size_t buffer_size,
                          const struct tm& tm,
