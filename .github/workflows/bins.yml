@@ -145,7 +145,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runs-on: macos-14
+          - runs-on: macos-15
             arch: aarch64
     runs-on: ${{ matrix.runs-on }}
     env:
@@ -226,7 +226,7 @@ jobs:
       - name: Setup Rust
         uses: moonrepo/setup-rust@v1
         with:
-          rust-version: stable
+          channel: stable
       - name: "${{ matrix.icon }} Setup MSYS2"
         uses: msys2/setup-msys2@v2
         with:
@@ -241,11 +241,17 @@ jobs:
             zip
             msys/libarchive-devel
             msys/libbz2-devel
+            msys/brotli-devel
             msys/libcurl-devel
+            msys/libexpat-devel
             msys/libidn2-devel
+            msys/liblz4-devel
             msys/liblzma-devel
             msys/libsqlite-devel
+            msys/libssh2-devel
             msys/libunistring-devel
+            msys/libzstd-devel
+            msys/openssl-devel
             msys/pcre2-devel
             msys/zlib-devel
       - name: "🔧 Generate and configure"
