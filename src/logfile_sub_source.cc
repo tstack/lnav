@@ -283,7 +283,10 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
     line = this->at(vis_line_t(row));
 
     if (flags & RF_RAW) {
-        auto lf = this->find(line);
+        // find() turns its argument into a file-local line, but `line` is
+        // still needed as a content line by the compose path below.
+        auto file_line = line;
+        auto lf = this->find(file_line);
         // Metric rows render as a composed `<ts> <col>=<val> ...`
         // line, not the raw CSV bytes, so returning the raw row
         // here would make search (which goes through `RF_RAW`) miss
@@ -291,7 +294,7 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
         // column names aren't in the raw bytes at all.  Fall through
         // to the compose path so search sees what the user sees.
         if (!lf->get_format_ptr()->lf_is_metric) {
-            auto ll = lf->begin() + line;
+            auto ll = lf->begin() + file_line;
             retval.li_file_range = lf->get_file_range(ll, false);
             retval.li_level = ll->get_msg_level();
             retval.li_partial = false;
