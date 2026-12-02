@@ -445,7 +445,17 @@ ftime_b(char* dst, off_t& off_inout, ssize_t len, const struct exttm& tm)
     }
 }
 
+inline bool
+ptime_is_digit(char ch)
+{
+    return ch >= '0' && ch <= '9';
+}
+
 #define PTIME_CHECK_S(dst, str, off, fmt_index) \
+    if (!ptime_is_digit(str[off]) || !ptime_is_digit(str[off + 1])) { \
+        off_inout = off; \
+        return fmt_index; \
+    } \
     dst->et_tm.tm_sec = (str[off] - '0') * 10 + (str[off + 1] - '0'); \
     if (dst->et_tm.tm_sec < 0 || dst->et_tm.tm_sec >= 60) { \
         off_inout = off; \
@@ -619,6 +629,10 @@ ftime_L(char* dst, off_t& off_inout, ssize_t len, const struct exttm& tm)
 }
 
 #define PTIME_CHECK_M(dst, str, off, fmt_index) \
+    if (!ptime_is_digit(str[off]) || !ptime_is_digit(str[off + 1])) { \
+        off_inout = off; \
+        return fmt_index; \
+    } \
     dst->et_tm.tm_min = (str[off] - '0') * 10 + (str[off + 1] - '0'); \
     if (dst->et_tm.tm_min < 0 || dst->et_tm.tm_min >= 60) { \
         off_inout = off; \
@@ -642,6 +656,11 @@ ftime_M(char* dst, off_t& off_inout, ssize_t len, const struct exttm& tm)
 }
 
 #define PTIME_CHECK_H(dst, str, off, fmt_index) \
+    if ((str[off] != ' ' && !ptime_is_digit(str[off])) \
+        || !ptime_is_digit(str[off + 1])) { \
+        off_inout = off; \
+        return fmt_index; \
+    } \
     if (str[off] == ' ') { \
         dst->et_tm.tm_hour = 0; \
     } else { \
@@ -889,6 +908,11 @@ ftime_I(char* dst, off_t& off_inout, ssize_t len, const struct exttm& tm)
 }
 
 #define PTIME_CHECK_d(dst, str, off, fmt_index) \
+    if ((str[off] != ' ' && !ptime_is_digit(str[off])) \
+        || !ptime_is_digit(str[off + 1])) { \
+        off_inout = off; \
+        return fmt_index; \
+    } \
     dst->et_tm.tm_yday = -1; \
     if (str[off] == ' ') { \
         dst->et_tm.tm_mday = 0; \
@@ -1223,6 +1247,11 @@ ftime_p(char* dst, off_t& off_inout, ssize_t len, const struct exttm& tm)
 }
 
 #define PTIME_CHECK_Y(dst, str, off, fmt_index) \
+    if (!ptime_is_digit(str[off]) || !ptime_is_digit(str[off + 1]) \
+        || !ptime_is_digit(str[off + 2]) || !ptime_is_digit(str[off + 3])) { \
+        off_inout = off; \
+        return fmt_index; \
+    } \
     dst->et_tm.tm_year \
         = ((str[off + 0] - '0') * 1000 + (str[off + 1] - '0') * 100 \
            + (str[off + 2] - '0') * 10 + (str[off + 3] - '0') * 1) \
