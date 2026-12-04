@@ -1376,9 +1376,19 @@ struct json_log_userdata {
     std::optional<std::chrono::microseconds> jlu_start_time;
     std::optional<std::chrono::microseconds> jlu_end_time;
     /** The line's metric name and value, for a format with a metric. */
-    std::optional<std::string> jlu_metric_name;
+    /**
+     * The line's metric name.  It is interned as soon as it is read once the
+     * format is the file's, since the line is then almost always a sample.
+     * While the format is only being tried, it is copied instead, so that
+     * the lines of other files do not fill the intern table.
+     */
+    intern_string_t jlu_metric_name;
+    std::optional<std::string> jlu_metric_name_copy;
     std::optional<double> jlu_metric_value;
-    std::optional<std::string> jlu_metric_kind;
+    /** The value, when it is written as an integer. */
+    std::optional<int64_t> jlu_metric_int;
+    /** Whether the line's metric kind is one of the format's counter kinds. */
+    bool jlu_metric_counter{false};
     exttm jlu_exttm;
     size_t jlu_read_order_index{0};
     subline_options jlu_subline_opts;
@@ -1573,6 +1583,20 @@ read_json_number(yajlpp_parse_context* ypc,
             }
             if (jlu->jlu_format->elf_metric.md_value_field == field_name) {
                 jlu->jlu_metric_value = val;
+                // annotate() gets an integer for a number written without
+                // a fraction or an exponent, whatever the field's kind.
+                jlu->jlu_metric_int = std::nullopt;
+                if (!std::any_of(
+                        number_frag.begin(), number_frag.end(), [](char ch) {
+                            return ch == '.' || ch == 'e' || ch == 'E';
+                        }))
+                {
+                    auto int_res = scn::scan_value<int64_t>(
+                        number_frag.to_string_view());
+                    if (int_res && int_res->range().empty()) {
+                        jlu->jlu_metric_int = int_res->value();
+                    }
+                }
             }
         }
     }
@@ -2024,14 +2048,24 @@ external_log_format::scan_json(std::vector<logline>& dst,
                 "JSON message does not have expected timestamp property"};
         }
 
-        if (jlu.jlu_metric_name && jlu.jlu_metric_value
-            && !jlu.jlu_metric_name->empty())
+        const auto has_metric_name = !jlu.jlu_metric_name.empty()
+            || (jlu.jlu_metric_name_copy
+                && !jlu.jlu_metric_name_copy->empty());
+        if (this->elf_metric.is_defined() && !this->lf_specialized
+            && (!has_metric_name || !jlu.jlu_metric_value))
         {
-            const auto counter = jlu.jlu_metric_kind
-                && this->elf_metric.is_counter_kind(
-                    string_fragment::from_str(jlu.jlu_metric_kind.value()));
-            const intern_string_t metric_name
-                = intern_string::lookup(jlu.jlu_metric_name.value());
+            // Any JSON log with the timestamp field would match otherwise,
+            // and a line of a metrics log is a sample.
+            ll.set_ignore(true);
+            return scan_no_match{
+                "JSON message does not have a metric name and value"};
+        }
+
+        if (has_metric_name && jlu.jlu_metric_value) {
+            const auto counter = jlu.jlu_metric_counter;
+            const intern_string_t metric_name = jlu.jlu_metric_name.empty()
+                ? intern_string::lookup(jlu.jlu_metric_name_copy.value())
+                : jlu.jlu_metric_name;
             auto unit_suffix = string_fragment{};
             auto unit_divisor = 1.0;
             auto vd_iter
@@ -2041,8 +2075,8 @@ external_log_format::scan_json(std::vector<logline>& dst,
                                   .to_string_fragment();
                 unit_divisor = vd_iter->second->vd_meta.lvm_unit_divisor;
             }
-            const auto settings = this->elf_metric.display_settings_for(
-                metric_name.to_string_fragment());
+            const auto settings
+                = this->elf_metric.display_settings_for(metric_name);
             if (!settings.ds_unit_suffix.empty()) {
                 unit_suffix = settings.ds_unit_suffix.to_string_fragment();
             }
@@ -2056,6 +2090,18 @@ external_log_format::scan_json(std::vector<logline>& dst,
                                        ll.get_time<std::chrono::microseconds>(),
                                        unit_suffix,
                                        unit_divisor);
+
+            auto& sample = sbc.sbc_metric_samples.emplace_back();
+            sample.sms_line = line_index;
+            sample.sms_name = metric_name;
+            if (jlu.jlu_metric_int) {
+                sample.sms_value = jlu.jlu_metric_int.value();
+            } else {
+                sample.sms_value = scanned_metric_sample::float_value{
+                    jlu.jlu_metric_value.value(),
+                    intern_string_t{},
+                };
+            }
         }
 
         if (jlu.jlu_tid_frag) {
@@ -2172,6 +2218,11 @@ external_log_format::scan_json(std::vector<logline>& dst,
         sbc.sbc_line_opid = jlu.jlu_opid_frag;
 
         jlu.jlu_sub_line_count += this->jlf_line_format_init_count;
+        if (this->elf_metric.is_defined()) {
+            // A metric's lines are shown as samples, not rendered by the
+            // format, so they never have more than one line.
+            jlu.jlu_sub_line_count = 1;
+        }
         ll.set_has_ansi(jlu.jlu_has_ansi);
         // The parser doesn't validate strings (yajl_dont_validate_strings),
         // so the values drawn on every sub-line are only as valid as the raw
@@ -3519,13 +3570,18 @@ read_json_field(yajlpp_parse_context* ypc,
     if (!field_name.empty()
         && jlu->jlu_format->elf_metric.md_name_field == field_name)
     {
-        // yajl may hand over a decode buffer that a later string reuses.
-        jlu->jlu_metric_name = frag.to_string();
+        if (jlu->jlu_format->lf_specialized) {
+            jlu->jlu_metric_name = intern_string::lookup(frag);
+        } else {
+            // yajl may hand over a decode buffer that a later string reuses.
+            jlu->jlu_metric_name_copy = frag.to_string();
+        }
     }
     if (!field_name.empty()
         && jlu->jlu_format->elf_metric.md_kind_field == field_name)
     {
-        jlu->jlu_metric_kind = frag.to_string();
+        jlu->jlu_metric_counter
+            = jlu->jlu_format->elf_metric.is_counter_kind(frag);
     }
     if (!field_name.empty()
         && jlu->jlu_format->elf_duration_field == field_name)
@@ -5298,6 +5354,10 @@ external_log_format::build(std::vector<lnav::console::user_message>& errors)
 {
     auto& vc = view_colors::singleton();
 
+    // md_display is loaded by now, and may differ from what was memoized
+    // under the old id.
+    this->elf_metric.md_settings_id = metric_def::next_settings_id();
+
     if (!this->lf_timestamp_field.empty()) {
         auto& vd = this->elf_value_defs[this->lf_timestamp_field];
         if (vd.get() == nullptr) {
@@ -6830,7 +6890,11 @@ external_log_format::value_line_count(scan_batch_context& sbc,
         return retval;
     }
 
-    if (vd->vd_meta.lvm_values_index) {
+    // The samples of a metric are kept per metric by metric_table, and stats
+    // of every metric's samples together would mean nothing.
+    if (vd->vd_meta.lvm_values_index
+        && !this->elf_metric.is_sample_field(vd->vd_meta.lvm_name))
+    {
         auto& lvs = sbc.sbc_value_stats[vd->vd_meta.lvm_values_index.value()];
         if (len > lvs.lvs_width) {
             lvs.lvs_width = len;
@@ -7130,7 +7194,7 @@ logline_value_stats::merge(const logline_value_stats& other)
     }
     this->lvs_count += other.lvs_count;
     this->lvs_total += other.lvs_total;
-    if (other.lvs_tdigest) {
+    if (other.lvs_tdigest && this->lvs_keep_digest) {
         if (!this->lvs_tdigest) {
             this->lvs_tdigest.emplace(TDIGEST_SIZE);
         }
@@ -7141,7 +7205,7 @@ logline_value_stats::merge(const logline_value_stats& other)
 }
 
 void
-logline_value_stats::add_value(double value, with_digest wd)
+logline_value_stats::add_value(double value)
 {
     if (value < this->lvs_min_value) {
         this->lvs_min_value = value;
@@ -7151,7 +7215,7 @@ logline_value_stats::add_value(double value, with_digest wd)
     }
     this->lvs_count += 1;
     this->lvs_total += value;
-    if (wd == with_digest::no) {
+    if (!this->lvs_keep_digest) {
         return;
     }
     if (!this->lvs_tdigest) {
@@ -7217,7 +7281,7 @@ metric_table::add_sample(intern_string_t name,
 
     si.si_counter = si.si_counter || counter;
     if (!counter) {
-        si.si_stats.add_value(value, logline_value_stats::with_digest::no);
+        si.si_stats.add_value(value);
         const auto width = shown_width(value);
         if (width > si.si_stats.lvs_width) {
             si.si_stats.lvs_width = width;
@@ -7231,7 +7295,7 @@ metric_table::add_sample(intern_string_t name,
     // A total that went down was reset, e.g. by a restart, so the new value
     // is all that was counted since.
     const auto change = value < prev.value() ? value : value - prev.value();
-    si.si_stats.add_value(change, logline_value_stats::with_digest::no);
+    si.si_stats.add_value(change);
     const auto change_width = shown_width(change);
     if (change_width > si.si_stats.lvs_width) {
         si.si_stats.lvs_width = change_width;
@@ -7462,6 +7526,21 @@ external_log_format::get_metric_values(
     return scratch;
 }
 
+const logline_value_meta*
+external_log_format::get_metric_hidden_source(intern_string_t name) const
+{
+    if (!this->elf_metric.is_defined()) {
+        return nullptr;
+    }
+
+    // Every sample is a copy of the value field, see get_metric_values().
+    auto vd_iter = this->elf_value_defs.find(this->elf_metric.md_value_field);
+    if (vd_iter == this->elf_value_defs.end()) {
+        return nullptr;
+    }
+    return &vd_iter->second->vd_meta;
+}
+
 std::optional<logline_value_meta>
 external_log_format::get_metric_meta(intern_string_t name) const
 {
@@ -7483,8 +7562,7 @@ external_log_format::get_metric_meta(intern_string_t name) const
 void
 external_log_format::apply_metric_unit(logline_value_meta& meta) const
 {
-    const auto settings = this->elf_metric.display_settings_for(
-        meta.lvm_name.to_string_fragment());
+    const auto settings = this->elf_metric.display_settings_for(meta.lvm_name);
     if (!settings.ds_unit_suffix.empty()) {
         meta.lvm_unit_suffix = settings.ds_unit_suffix;
     }
@@ -7564,7 +7642,8 @@ external_log_format::is_metric_shown(string_fragment name) const
 metric_range
 external_log_format::get_metric_range(string_fragment name) const
 {
-    const auto settings = this->elf_metric.display_settings_for(name);
+    const auto settings = this->elf_metric.display_settings_for(
+        intern_string::lookup(name));
 
     // The bounds are in the unit the values are shown in, and the values
     // they are compared with are not.

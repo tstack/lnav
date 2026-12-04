@@ -200,14 +200,15 @@ run_test ${lnav_test} -n \
                 json_type(stats, '\$.index.\"wall-us\"')         AS wall, \
                 json_type(stats, '\$.index.\"cpu-us\"')          AS cpu, \
                 json_type(stats, '\$.index.\"memory-bytes\"')    AS mem, \
-                json_type(stats, '\$.\"line-buffer-memory-bytes\"') AS lb \
+                json_type(stats, '\$.\"line-buffer-memory-bytes\"') AS lb, \
+                json_type(stats, '\$.\"metric-cache-memory-bytes\"') AS mc \
          FROM lnav_file LIMIT 1" \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_access_log.0
 
 check_output "lnav_file.stats JSON shape changed?" <<EOF
-valid,polls,reads,idx,wall,cpu,mem,lb
-1,integer,integer,object,integer,integer,integer,integer
+valid,polls,reads,idx,wall,cpu,mem,lb,mc
+1,integer,integer,object,integer,integer,integer,integer,integer
 EOF
 
 run_cap_test ${lnav_test} -n \

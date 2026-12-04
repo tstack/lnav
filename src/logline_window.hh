@@ -154,7 +154,7 @@ public:
             const logline_value_vector& get_values() const
             {
                 this->load();
-                return this->si_values;
+                return *this->si_values;
             }
             const string_attrs_t& get_attrs() const
             {
@@ -172,7 +172,9 @@ public:
             logfile* si_lf{nullptr};
             uint64_t si_line_number{0};
             content_line_t si_cl{0};
-            mutable logline_value_vector si_values;
+            // Made by load(), since an empty one allocates its arena.
+            // Shared by the copies of this record.
+            mutable std::shared_ptr<logline_value_vector> si_values;
             mutable string_attrs_t si_attrs;
             mutable bool si_loaded{false};
             mutable std::vector<logline_value> si_metric_scratch;

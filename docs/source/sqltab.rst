@@ -228,7 +228,7 @@ table:
 
 :filepath: The path to the file.
 :format: The name of the file's log format.
-:source: The file's stem, as in :code:`all_metrics`.
+:source: The file's unique path, as in :code:`all_metrics`.
 :metric: The name of the metric, as in :code:`all_metrics`.
 :kind: :code:`counter` if the metric's samples are running totals,
   otherwise :code:`gauge`.
@@ -764,9 +764,10 @@ The columns are as follows:
   value is shared across all metrics at that timestamp, including
   sibling files whose rows were folded into the visible line.
 :log_time: The timestamp for the metric sample.
-:log_path: The path of the file the sample came from.
-:source: The file stem shown above the sample's column in the
-  focused-row overlay.
+:source: The shortest path that tells the file apart from the other open
+  files, which is also shown above the sample's column in the focused-row
+  overlay.  It can change as files are opened, so use :code:`log_path` to
+  refer to a particular file.
 :metric: The column name from the source file, or the name of the metric
   in the message, with any labels.
 :value: The parsed numeric value.  For a counter, this is the running total
@@ -791,6 +792,7 @@ The columns are as follows:
 :unit_divisor: (hidden) What the value is divided by to be in the unit of
   the suffix, e.g. :code:`1000` for milliseconds shown as seconds, or
   :code:`1` if it isn't divided.
+:log_path: (hidden) The path of the file the sample came from.
 
 Constraints on :code:`log_time` (:code:`=`, :code:`<`, :code:`<=`,
 :code:`>`, :code:`>=`, :code:`BETWEEN`) narrow the scan to that time range,

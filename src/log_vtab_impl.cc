@@ -66,6 +66,12 @@ static log_cursor_summary log_cursor_latest;
 
 thread_local _log_vtab_data log_vtab_data;
 
+void
+log_vtab_set_progress_line(vis_line_t vl)
+{
+    log_cursor_latest.lcs_curr_line = vl;
+}
+
 const std::unordered_set<string_fragment, frag_hasher>
     log_vtab_impl::RESERVED_COLUMNS = {
         "log_line"_frag,

@@ -79,6 +79,8 @@ const typed_json_path_container<logfile_activity> activity_handlers = {
         .with_children(index_stats_handlers),
     yajlpp::property_handler("line-buffer-memory-bytes")
         .for_field(&logfile_activity::la_line_buffer_memory_bytes),
+    yajlpp::property_handler("metric-cache-memory-bytes")
+        .for_field(&logfile_activity::la_metric_cache_memory_bytes),
 };
 
 const char*
@@ -1269,7 +1271,7 @@ struct lnav_file_metrics {
 CREATE TABLE lnav_db.lnav_file_metrics (
     filepath text,                 -- The path to the file.
     format text,                   -- The name of the file's log format.
-    source text,                   -- The file's stem, as in all_metrics.
+    source text,                   -- The file's unique path, as in all_metrics.
     metric text,                   -- The name of the metric, as in all_metrics.
     kind text,                     -- 'counter' if the samples are running totals, otherwise 'gauge'.
     count integer,                 -- The number of values: samples for a gauge, changes for a counter.
@@ -1412,7 +1414,7 @@ CREATE TABLE lnav_db.lnav_file_metrics (
                 to_sqlite(ctx, mr.mr_format);
                 break;
             case 2:
-                to_sqlite(ctx, mr.mr_logfile->get_unique_path().stem());
+                to_sqlite(ctx, mr.mr_logfile->get_unique_path());
                 break;
             case 3:
                 to_sqlite(ctx, mr.mr_name);

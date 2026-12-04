@@ -53,8 +53,6 @@
 
 using namespace lnav::roles::literals;
 
-const unsigned char db_label_source::NULL_STR[] = "<NULL>";
-
 constexpr ssize_t MAX_JSON_WIDTH = 16 * 1024;
 
 struct user_row_style {
@@ -407,10 +405,30 @@ db_label_source::update_time_column(std::chrono::microseconds us)
 void
 db_label_source::update_time_column(const string_fragment& sf)
 {
-    date_time_scanner dts;
+    auto& dts = this->dls_time_scanner;
+    exttm tm;
     timeval tv;
 
-    if (!dts.convert_to_timeval(sf.data(), sf.length(), nullptr, tv)) {
+    // The locked format is only trusted when it takes in the whole value: a
+    // shorter format, like a date alone, can match the start of a longer
+    // value and drop the rest.  Otherwise, the formats are searched again,
+    // which gives what a new scanner would.
+    const auto was_locked = dts.dts_fmt_lock != -1;
+    const auto* end = dts.scan(sf.data(), sf.length(), nullptr, &tm, tv);
+    if (was_locked && end != sf.end()) {
+        const auto ls = dts.unlock();
+        exttm rescan_tm;
+        timeval rescan_tv;
+        const auto* rescan_end
+            = dts.scan(sf.data(), sf.length(), nullptr, &rescan_tm, rescan_tv);
+        if (rescan_end != nullptr) {
+            end = rescan_end;
+            tv = rescan_tv;
+        } else {
+            dts.relock(ls);
+        }
+    }
+    if (end == nullptr) {
         tv.tv_sec = -1;
         tv.tv_usec = -1;
     }
@@ -456,8 +474,7 @@ db_label_source::push_column(const column_value_t& sv)
                         break;
                 }
             }
-            width = utf8_string_length(sf.data(), sf.length())
-                        .unwrapOr(sf.length());
+            width = sf.column_width();
             if (hm.is_graphable()
                 && sf.length() < lnav::cell_container::SHORT_TEXT_LENGTH)
             {
@@ -699,6 +716,7 @@ db_label_source::clear()
     this->dls_row_cursors.clear();
     this->dls_cell_container.reset();
     this->dls_time_column.clear();
+    this->dls_time_scanner.clear();
     this->dls_time_column_index = SIZE_MAX;
     this->dls_time_column_usecs = false;
     this->dls_cell_width.clear();
@@ -855,10 +873,10 @@ db_label_source::text_row_details(const textview_curses& tc)
                                 value_map.gen(cursor->get_int());
                                 break;
                             case lnav::cell_type::CT_FLOAT:
-                                if (cursor->get_sub_value() == 0) {
-                                    value_map.gen(cursor->get_float());
-                                } else {
+                                if (cursor->has_float_text()) {
                                     value_map.gen(cursor->get_float_as_text());
+                                } else {
+                                    value_map.gen(cursor->get_float());
                                 }
                                 break;
                             case lnav::cell_type::CT_TEXT:
@@ -1295,10 +1313,10 @@ db_overlay_source::list_value_for_overlay(const listview_curses& lv,
                         root.gen(cursor->get_int());
                         break;
                     case lnav::cell_type::CT_FLOAT:
-                        if (cursor->get_sub_value() == 0) {
-                            root.gen(cursor->get_float());
-                        } else {
+                        if (cursor->has_float_text()) {
                             root.gen(cursor->get_float_as_text());
+                        } else {
+                            root.gen(cursor->get_float());
                         }
                         break;
                     case lnav::cell_type::CT_TEXT:

@@ -29,9 +29,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,6 +41,10 @@
 #include "cell_container.hh"
 
 #include <zlib.h>
+
+#if defined(__aarch64__)
+#    include <arm_neon.h>
+#endif
 
 #include "auto_mem.hh"
 #include "injector.bind.hh"
@@ -73,6 +79,10 @@ namespace lnav {
 static constexpr auto DEFAULT_CHUNK_SIZE = size_t{32 * 1024};
 static constexpr auto NULL_CELL_SUB = 0x1;
 static constexpr auto COMPRESSION_LEVEL = 2;
+static constexpr uint8_t INT8_WIDTH_CODE = 0;
+static constexpr uint8_t INT16_WIDTH_CODE = 1;
+static constexpr uint8_t INT32_WIDTH_CODE = 2;
+static constexpr uint8_t INT64_WIDTH_CODE = 3;
 /**
  * How many of a container's full chunks can wait for the compression looper
  * before a push waits for it, which bounds the uncompressed data held for a
@@ -160,15 +170,30 @@ struct cell_container::compress_state {
 cell_chunk::cell_chunk(cell_container* parent,
                        std::unique_ptr<unsigned char[]> data,
                        size_t capacity)
-    : cc_parent(parent), cc_data(std::move(data)), cc_capacity(capacity)
+    : cc_parent(parent), cc_data(std::move(data)), cc_capacity(capacity),
+      cc_tag_end(capacity)
 {
+}
+
+void
+cell_chunk::seal()
+{
+    const auto tags_start = this->cc_tag_end - this->cc_tag_count;
+    if (tags_start != this->cc_payload_size) {
+        memmove(&this->cc_data[this->cc_payload_size],
+                &this->cc_data[tags_start],
+                this->cc_tag_count);
+        this->cc_tag_end = this->used();
+    }
 }
 
 void
 cell_chunk::reset()
 {
     this->cc_next.reset();
-    this->cc_size = 0;
+    this->cc_payload_size = 0;
+    this->cc_tag_count = 0;
+    this->cc_tag_end = this->cc_capacity;
     if (this->cc_data == nullptr) {
         this->cc_data = this->cc_parent->take_buffer(this->cc_capacity);
     }
@@ -190,6 +215,7 @@ cell_chunk::load() const
                          this->cc_compressed.get(),
                          this->cc_compressed_size);
     ensure(rc == Z_OK);
+    ensure(cap == this->used());
 }
 
 void
@@ -239,6 +265,31 @@ cell_container::give_buffer(std::unique_ptr<unsigned char[]> buf,
     }
 }
 
+size_t
+cell_container::memory_bytes() const
+{
+    auto retval = sizeof(*this)
+        + this->cc_spare_buffers.capacity()
+            * sizeof(decltype(this->cc_spare_buffers)::value_type)
+        + this->cc_spare_buffers.size() * DEFAULT_CHUNK_SIZE;
+    for (const auto* cc = this->cc_first.get(); cc != nullptr;
+         cc = cc->cc_next.get())
+    {
+        retval += sizeof(*cc) + cc->cc_compressed_size;
+        if (cc->cc_data != nullptr) {
+            retval += cc->cc_capacity;
+        }
+    }
+    if (this->cc_compress_state != nullptr) {
+        std::lock_guard<std::mutex> lk(this->cc_compress_state->cs_mutex);
+        for (const auto& res : this->cc_compress_state->cs_results) {
+            retval += res.r_data.cd_size;
+        }
+    }
+
+    return retval;
+}
+
 bool
 cell_container::in_cache(const cell_chunk* cc) const
 {
@@ -252,7 +303,7 @@ cell_container::compress_chunk(cell_chunk* cc)
 {
     auto& looper = injector::get<compression_looper&, compression_looper_tag>();
     if (!looper.is_started() || !looper.is_looping()) {
-        auto res = compress_data(cc->cc_data.get(), cc->cc_size);
+        auto res = compress_data(cc->cc_data.get(), cc->used());
         cc->cc_compressed = std::move(res.cd_data);
         cc->cc_compressed_size = res.cd_size;
         this->give_buffer(std::move(cc->cc_data), cc->cc_capacity);
@@ -280,7 +331,7 @@ cell_container::compress_chunk(cell_chunk* cc)
     looper.send([state_ptr = this->cc_compress_state,
                  cc,
                  data = static_cast<const unsigned char*>(cc->cc_data.get()),
-                 size = cc->cc_size,
+                 size = cc->used(),
                  gen](auto& looper) {
         auto& state = *state_ptr;
         {
@@ -352,26 +403,68 @@ cell_container::cancel_compression()
 }
 
 unsigned char*
-cell_container::alloc(size_t amount)
+cell_container::alloc(uint8_t tag, size_t payload_size)
 {
+    const auto amount = payload_size + 1;
+    // Cursors hold payload offsets in 32 bits.
+    require(amount <= UINT32_MAX);
     if (this->cc_last->available() < amount) {
-        auto last = this->cc_last;
+        // A row that is moved below takes a buffer for the new chunk
+        // before the collect further down, so the chunks that have
+        // finished free their data first.
+        this->collect_compressed();
 
+        auto* last = this->cc_last;
+        size_t moved_tags = 0;
+        size_t moved_payload = 0;
+        auto chunk_size = std::max(amount, DEFAULT_CHUNK_SIZE);
+        if (this->cc_row_open) {
+            moved_tags = last->cc_tag_count - this->cc_row_tag;
+            moved_payload = last->cc_payload_size - this->cc_row_payload;
+            chunk_size = std::max(amount + moved_tags + moved_payload,
+                                  DEFAULT_CHUNK_SIZE);
+            if (moved_tags > 0 && this->cc_row_tag == 0) {
+                // The row fills the chunk by itself, so grow geometrically
+                // to keep the copies linear in the row size.
+                chunk_size = std::max(chunk_size, 2 * last->cc_capacity);
+            }
+            this->cc_row_tag = 0;
+            this->cc_row_payload = 0;
+        }
+
+        std::unique_ptr<cell_chunk> next;
+        if (moved_tags > 0) {
+            next = std::make_unique<cell_chunk>(
+                this, this->take_buffer(chunk_size), chunk_size);
+            memcpy(next->cc_data.get(),
+                   &last->cc_data[last->cc_payload_size - moved_payload],
+                   moved_payload);
+            memcpy(&next->cc_data[chunk_size - moved_tags],
+                   &last->cc_data[last->cc_tag_end - last->cc_tag_count],
+                   moved_tags);
+            next->cc_payload_size = moved_payload;
+            next->cc_tag_count = moved_tags;
+            last->cc_payload_size -= moved_payload;
+            last->cc_tag_count -= moved_tags;
+        }
+
+        last->seal();
         this->compress_chunk(last);
         // After the wait in compress_chunk(), so the chunks that finished
         // during it free their data before the new chunk takes a buffer.
         this->collect_compressed();
 
-        auto chunk_size = std::max(amount, DEFAULT_CHUNK_SIZE);
-        last->cc_next = std::make_unique<cell_chunk>(
-            this, this->take_buffer(chunk_size), chunk_size);
+        if (next == nullptr) {
+            next = std::make_unique<cell_chunk>(
+                this, this->take_buffer(chunk_size), chunk_size);
+        }
+        last->cc_next = std::move(next);
         this->cc_last = last->cc_next.get();
-        // log_debug("allocating chunk with %lu %p", chunk_size, this->cc_last);
 
-        ensure(this->cc_last->cc_capacity >= chunk_size);
+        ensure(this->cc_last->available() >= amount);
     }
 
-    return this->cc_last->alloc(amount);
+    return this->cc_last->alloc(tag, payload_size);
 }
 
 void
@@ -400,6 +493,7 @@ void
 cell_container::reset()
 {
     this->cancel_compression();
+    this->cc_row_open = false;
     this->cc_last = this->cc_first.get();
     this->cc_first->reset();
     this->cc_chunk_cache = {};
@@ -408,48 +502,59 @@ cell_container::reset()
 void
 cell_container::push_null_cell()
 {
-    auto* cell_data = this->alloc(1);
-
-    // log_debug("push null");
-    cell_data[0] = combine_type_value(cell_type::CT_NULL, NULL_CELL_SUB);
+    this->alloc(combine_type_value(cell_type::CT_NULL, NULL_CELL_SUB), 0);
 }
 
 void
 cell_container::push_int_cell(int64_t i)
 {
-    // Pick the narrowest little-endian two's-complement width that
-    // can hold `i`, and stash that width in the tag's sub-value.
-    // Common log columns (status codes, counts, log_line) fit in 1–4
-    // bytes, saving 4–7 bytes per cell versus a fixed 8-byte payload.
-    uint8_t width;
-    if (i >= INT8_MIN && i <= INT8_MAX) {
-        width = 1;
-    } else if (i >= INT16_MIN && i <= INT16_MAX) {
-        width = 2;
-    } else if (i >= INT32_MIN && i <= INT32_MAX) {
-        width = 4;
-    } else {
-        width = 8;
+    if (i >= INLINE_INT_MIN && i <= INLINE_INT_MAX) {
+        this->alloc(
+            combine_type_value(cell_type::CT_INTEGER, i - INLINE_INT_MIN), 0);
+        return;
     }
 
-    auto* cell_data = this->alloc(1 + width);
-    cell_data[0] = combine_type_value(cell_type::CT_INTEGER, width);
-    switch (width) {
-        case 1:
-            cell_data[1] = static_cast<uint8_t>(i);
+    if (i > INLINE_INT_MAX && i <= BIASED_INT_MAX) {
+        const auto offset = i - (INLINE_INT_MAX + 1);
+        auto* payload = this->alloc(
+            combine_type_value(cell_type::CT_INTEGER,
+                               INTEGER_BIASED_BASE + offset / 256),
+            1);
+        payload[0] = static_cast<uint8_t>(offset % 256);
+        return;
+    }
+
+    // Choose the smallest supported signed payload width in native byte order.
+    uint8_t width_code;
+    if (i >= INT8_MIN && i <= INT8_MAX) {
+        width_code = INT8_WIDTH_CODE;
+    } else if (i >= INT16_MIN && i <= INT16_MAX) {
+        width_code = INT16_WIDTH_CODE;
+    } else if (i >= INT32_MIN && i <= INT32_MAX) {
+        width_code = INT32_WIDTH_CODE;
+    } else {
+        width_code = INT64_WIDTH_CODE;
+    }
+
+    auto* payload = this->alloc(combine_type_value(cell_type::CT_INTEGER,
+                                                   INTEGER_WIDTH_BASE + width_code),
+                                1U << width_code);
+    switch (width_code) {
+        case INT8_WIDTH_CODE:
+            payload[0] = static_cast<uint8_t>(i);
             break;
-        case 2: {
+        case INT16_WIDTH_CODE: {
             const auto v = static_cast<int16_t>(i);
-            memcpy(&cell_data[1], &v, sizeof(v));
+            memcpy(payload, &v, sizeof(v));
             break;
         }
-        case 4: {
+        case INT32_WIDTH_CODE: {
             const auto v = static_cast<int32_t>(i);
-            memcpy(&cell_data[1], &v, sizeof(v));
+            memcpy(payload, &v, sizeof(v));
             break;
         }
-        default:
-            memcpy(&cell_data[1], &i, sizeof(i));
+        case INT64_WIDTH_CODE:
+            memcpy(payload, &i, sizeof(i));
             break;
     }
 }
@@ -457,28 +562,54 @@ cell_container::push_int_cell(int64_t i)
 void
 cell_container::push_float_cell(double f)
 {
-    auto* cell_data = this->alloc(1 + 8);
+    if (f >= FLOAT_INLINE_MIN && f <= FLOAT_INLINE_MAX) {
+        const auto whole = static_cast<int>(f);
+        if (f == whole && (whole != 0 || !std::signbit(f))) {
+            const auto sub = FLOAT_INLINE_BASE + whole - FLOAT_INLINE_MIN;
+            this->alloc(combine_type_value(cell_type::CT_FLOAT, sub), 0);
+            return;
+        }
+    }
 
-    // log_debug("push float %f", f);
-    cell_data[0] = combine_type_value(cell_type::CT_FLOAT, 0);
+    constexpr double narrow_max = std::numeric_limits<float>::max();
+    if (f >= -narrow_max && f <= narrow_max) {
+        const auto narrow = static_cast<float>(f);
+        if (static_cast<double>(narrow) == f) {
+            auto* payload = this->alloc(
+                combine_type_value(cell_type::CT_FLOAT, FLOAT_NARROW),
+                sizeof(narrow));
+            memcpy(payload, &narrow, sizeof(narrow));
+            return;
+        }
+    }
 
-    memcpy(&cell_data[1], &f, sizeof(f));
+    auto* payload
+        = this->alloc(combine_type_value(cell_type::CT_FLOAT, 0), sizeof(f));
+    memcpy(payload, &f, sizeof(f));
 }
 
 void
 cell_container::push_float_with_units_cell(double actual,
                                            const string_fragment& as_str)
 {
-    require(as_str.length() < SHORT_TEXT_LENGTH);
+    const auto len = as_str.length();
+    require(len < SHORT_TEXT_LENGTH);
+    if (len == 0) {
+        this->push_float_cell(actual);
+        return;
+    }
 
-    auto* cell_data = this->alloc(1 + 8 + as_str.length());
-
-    // log_debug("push float %f", f);
-    cell_data[0] = combine_type_value(cell_type::CT_FLOAT, as_str.length());
-
-    memcpy(&cell_data[1], &actual, sizeof(actual));
-
-    memcpy(&cell_data[9], as_str.data(), as_str.length());
+    const bool extended = len >= FLOAT_EXTENDED_TEXT;
+    auto* payload = this->alloc(
+        combine_type_value(cell_type::CT_FLOAT,
+                           extended ? FLOAT_EXTENDED_TEXT : len),
+        sizeof(actual) + extended + len);
+    memcpy(payload, &actual, sizeof(actual));
+    auto* text = &payload[sizeof(actual)];
+    if (extended) {
+        *text++ = len;
+    }
+    memcpy(text, as_str.data(), len);
 }
 
 void
@@ -486,93 +617,137 @@ cell_container::push_text_cell(const string_fragment& sf)
 {
     // log_debug("push text %.*s", sf.length(), sf.data());
     if (sf.length() < SHORT_TEXT_LENGTH) {
-        auto* cell_data = this->alloc(1 + sf.length());
-        cell_data[0] = combine_type_value(cell_type::CT_TEXT, sf.length());
-        memcpy(&cell_data[1], sf.udata(), sf.length());
+        auto* payload = this->alloc(
+            combine_type_value(cell_type::CT_TEXT, sf.length()), sf.length());
+        memcpy(payload, sf.udata(), sf.length());
     } else {
-        auto* cell_data = this->alloc(1 + 4 + sf.length());
         const auto len = static_cast<uint32_t>(sf.length());
-        cell_data[0]
-            = combine_type_value(cell_type::CT_TEXT, SHORT_TEXT_LENGTH);
-        memcpy(&cell_data[1], &len, sizeof(len));
-        memcpy(&cell_data[5], sf.udata(), sf.length());
+        auto* payload = this->alloc(
+            combine_type_value(cell_type::CT_TEXT, SHORT_TEXT_LENGTH),
+            sizeof(len) + len);
+        memcpy(payload, &len, sizeof(len));
+        memcpy(&payload[sizeof(len)], sf.udata(), len);
     }
 }
 
 std::optional<cell_container::cursor>
 cell_container::cursor::sync() const
 {
-    const auto* cc = this->c_chunk;
-    auto next_offset = this->c_offset;
-
-    if (next_offset < cc->cc_size) {
-        this->c_chunk->cc_parent->load_chunk_into_cache(cc);
-        return *this;
+    auto retval = this->locate();
+    if (retval) {
+        retval->c_chunk->cc_parent->load_chunk_into_cache(retval->c_chunk);
     }
-
-    cc = cc->cc_next.get();
-    if (cc == nullptr) {
-        return std::nullopt;
-    }
-
-    this->c_chunk->cc_parent->load_chunk_into_cache(cc);
-    return cursor{cc, size_t{0}};
+    return retval;
 }
 
 std::optional<cell_container::cursor>
-cell_container::cursor::next_slow(size_t next_offset) const
+cell_container::cursor::advance(size_t count) const
 {
-    const auto* cc = this->c_chunk;
-    if (next_offset >= cc->cc_size) {
-        cc = this->c_chunk->cc_next.get();
-        if (cc != nullptr) {
-            this->c_chunk->cc_parent->load_chunk_into_cache(cc);
-        }
-        next_offset = 0;
-#if 0
-        log_debug("advanced past current chunk %p, going to %p %lu",
-                  this->c_chunk,
-                  cc,
-                  next_offset);
-#endif
-    } else {
-        // log_debug("good chunk %p %d", cc, advance);
-    }
-    if (cc == nullptr) {
-        return std::nullopt;
-    }
-
-    if (cc->cc_data[next_offset] == 0) {
-        if (cc->cc_next.get() == nullptr) {
-            // log_debug("end of the line");
+    const auto* chunk = this->c_chunk;
+    size_t index = this->c_tag_index;
+    size_t offset = this->c_payload_offset;
+    // Tag counts are kept outside the chunk data, so chunks that are
+    // skipped whole are never loaded.
+    while (count >= chunk->cc_tag_count - index) {
+        count -= chunk->cc_tag_count - index;
+        do {
+            chunk = chunk->cc_next.get();
+        } while (chunk != nullptr && chunk->cc_tag_count == 0);
+        if (chunk == nullptr) {
             return std::nullopt;
         }
-
-        cc = cc->cc_next.get();
-        next_offset = 0;
+        index = 0;
+        offset = 0;
     }
 
-    this->c_chunk->cc_parent->load_chunk_into_cache(cc);
-    return cursor{cc, next_offset};
+    if (chunk != this->c_chunk || chunk->cc_pending
+        || chunk->cc_data == nullptr)
+    {
+        // Only the owning thread collects compression results.  Pin a
+        // pending chunk before reading its data.
+        chunk->cc_parent->load_chunk_into_cache(chunk);
+    }
+
+    offset = skip_payloads(
+        chunk->cc_data.get(), chunk->cc_tag_end - 1 - index, offset, count);
+    return cursor{chunk, index + count, offset};
+}
+
+size_t
+cell_container::cursor::skip_payloads(const unsigned char* data,
+                                      size_t tag_pos,
+                                      size_t offset,
+                                      size_t count)
+{
+#if defined(__aarch64__)
+    if (count >= 16) {
+        // A 256-entry lookup is four 64-byte table lookups; each returns
+        // zero for indexes past its range, so OR-ing them gives the size.
+        const auto* sizes = payload_sizes().data();
+        const auto table0 = vld1q_u8_x4(&sizes[0]);
+        const auto table1 = vld1q_u8_x4(&sizes[64]);
+        const auto table2 = vld1q_u8_x4(&sizes[128]);
+        const auto table3 = vld1q_u8_x4(&sizes[192]);
+        const auto step = vdupq_n_u8(64);
+
+        while (count >= 16) {
+            // The 16 tags occupy data[tag_pos - 15 .. tag_pos].  Their order
+            // does not matter for a sum.
+            auto index = vld1q_u8(&data[tag_pos - 15]);
+            auto block = vqtbl4q_u8(table0, index);
+            index = vsubq_u8(index, step);
+            block = vorrq_u8(block, vqtbl4q_u8(table1, index));
+            index = vsubq_u8(index, step);
+            block = vorrq_u8(block, vqtbl4q_u8(table2, index));
+            index = vsubq_u8(index, step);
+            block = vorrq_u8(block, vqtbl4q_u8(table3, index));
+
+            if (vmaxvq_u8(block) != VARIABLE_PAYLOAD) {
+                offset += vaddlvq_u8(block);
+            } else {
+                for (size_t lpc = 0; lpc < 16; ++lpc) {
+                    offset += payload_size(data[tag_pos - lpc], &data[offset]);
+                }
+            }
+            tag_pos -= 16;
+            count -= 16;
+        }
+    }
+#endif
+
+    for (; count > 0; --count, --tag_pos) {
+        offset += payload_size(data[tag_pos], &data[offset]);
+    }
+    return offset;
+}
+
+std::optional<cell_container::cursor>
+cell_container::cursor::next_slow() const
+{
+    const auto* cc = this->c_chunk;
+    const auto next_index = this->c_tag_index + size_t{1};
+    if (next_index < cc->cc_tag_count) {
+        cc->cc_parent->load_chunk_into_cache(cc);
+        return cursor{
+            cc,
+            next_index,
+            this->c_payload_offset + payload_size(this->tag(), this->payload()),
+        };
+    }
+
+    return cursor{cc, next_index, size_t{0}}.sync();
 }
 
 uint8_t
 cell_container::cursor::get_type() const
 {
-    // log_debug("get_type %d", this->udata()[0] & 0x03);
-    return this->udata()[0] & 0x03;
+    return this->tag() & 0x03;
 }
 
 uint8_t
 cell_container::cursor::get_sub_value() const
 {
-    return this->udata()[0] >> 2;
-}
-
-const unsigned char*
-cell_container::cursor::udata() const
-{
-    return &this->c_chunk->cc_data[this->c_offset];
+    return this->tag() >> 2;
 }
 
 string_fragment
@@ -582,57 +757,82 @@ cell_container::cursor::get_text() const
     auto len = this->get_text_length();
 
     if (sub < SHORT_TEXT_LENGTH) {
-        return string_fragment::from_bytes(&this->udata()[1], len);
+        return string_fragment::from_bytes(this->payload(), len);
     }
 
-    return string_fragment::from_bytes(&this->udata()[5], len);
+    return string_fragment::from_bytes(&this->payload()[sizeof(uint32_t)],
+                                       len);
 }
 
 int64_t
 cell_container::cursor::get_int() const
 {
+    const auto sub = this->get_sub_value();
+    if (sub < INTEGER_BIASED_BASE) {
+        return INLINE_INT_MIN + sub;
+    }
+
+    const auto* bytes = this->payload();
+    if (sub < INTEGER_WIDTH_BASE) {
+        return INLINE_INT_MAX + 1 + (sub - INTEGER_BIASED_BASE) * 256
+            + bytes[0];
+    }
+
     // The narrowing in push_int_cell() makes the payload a native
     // int8/16/32/64, so loading it as that type sign-extends for free.
-    const auto* bytes = &this->udata()[1];
 
-    switch (this->get_sub_value()) {
-        case 1:
+    switch (sub - INTEGER_WIDTH_BASE) {
+        case INT8_WIDTH_CODE:
             return static_cast<int8_t>(bytes[0]);
-        case 2: {
+        case INT16_WIDTH_CODE: {
             int16_t v;
             memcpy(&v, bytes, sizeof(v));
             return v;
         }
-        case 4: {
+        case INT32_WIDTH_CODE: {
             int32_t v;
             memcpy(&v, bytes, sizeof(v));
             return v;
         }
-        default: {
+        case INT64_WIDTH_CODE: {
             int64_t v;
             memcpy(&v, bytes, sizeof(v));
             return v;
         }
     }
+    ensure(false);
 }
 
 double
 cell_container::cursor::get_float() const
 {
+    const auto sub = this->get_sub_value();
+    if (sub >= FLOAT_INLINE_BASE) {
+        return FLOAT_INLINE_MIN + (sub - FLOAT_INLINE_BASE);
+    }
+    const auto* bytes = this->payload();
+    if (sub == FLOAT_NARROW) {
+        float narrow;
+        memcpy(&narrow, bytes, sizeof(narrow));
+        return narrow;
+    }
+
     double retval;
-    memcpy(&retval, &this->udata()[1], sizeof(retval));
+    memcpy(&retval, bytes, sizeof(retval));
     return retval;
 }
 
 string_fragment
 cell_container::cursor::get_float_as_text() const
 {
-    const auto* cell_data = this->udata();
     const auto sub = this->get_sub_value();
+    require(sub > 0 && sub <= FLOAT_EXTENDED_TEXT);
 
-    require(sub > 0);
-
-    return string_fragment::from_bytes(&cell_data[9], sub);
+    const auto* text = &this->payload()[sizeof(double)];
+    if (sub == FLOAT_EXTENDED_TEXT) {
+        return string_fragment::from_bytes(&text[1], text[0]);
+    }
+    return string_fragment::from_bytes(text, sub);
 }
 
 size_t
@@ -644,7 +844,7 @@ cell_container::cursor::get_text_length() const
     }
 
     uint32_t retval;
-    memcpy(&retval, &this->udata()[1], sizeof(retval));
+    memcpy(&retval, this->payload(), sizeof(retval));
 
     return retval;
 }

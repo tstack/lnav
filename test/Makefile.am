@@ -446,6 +446,7 @@ dist_noinst_DATA = \
 	logfile_json_metrics.json \
 	logfile_json_metrics_auto.json \
 	logfile_json_metrics_duration.json \
+	logfile_json_metrics_no_samples.json \
 	logfile_json_metrics_order.json \
 	logfile_metrics_interleaved.0 \
 	logfile_json_metrics_restart.json \

@@ -539,6 +539,7 @@ add_library(
         logfile_sub_source.cc
         logline_window.cc
         md2attr_line.cc
+        metric_cache.cc
         metric_names.cc
         md4cpp.cc
         msg.text.cc
@@ -689,6 +690,7 @@ add_library(
         logfile_fwd.hh
         logline_window.hh
         md2attr_line.hh
+        metric_cache.hh
         metric_names.hh
         md4cpp.hh
         msg.text.hh

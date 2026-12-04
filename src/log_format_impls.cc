@@ -529,7 +529,26 @@ public:
 
     scan_result_t parse_line(const string_fragment& line_sf,
                              std::vector<logline>& dst,
-                             scan_batch_context& sbc)
+                             scan_batch_context& sbc,
+                             size_t line_index)
+    {
+        // A row that does not match still gets what annotate() can parse
+        // from it, which the scan does not work out.
+        const auto samples_mark = sbc.sbc_metric_samples.size();
+        auto retval = this->parse_line_samples(line_sf, dst, sbc, line_index);
+        if (!retval.is<scan_match>()) {
+            sbc.sbc_metric_samples.resize(samples_mark);
+            auto& sample = sbc.sbc_metric_samples.emplace_back();
+            sample.sms_line = line_index;
+            sample.sms_value = scanned_metric_sample::unknown_value{};
+        }
+        return retval;
+    }
+
+    scan_result_t parse_line_samples(const string_fragment& line_sf,
+                                     std::vector<logline>& dst,
+                                     scan_batch_context& sbc,
+                                     size_t line_index)
     {
         auto& st = this->state_for(sbc);
         separated_string ss{line_sf};
@@ -621,15 +640,35 @@ public:
             if (iter.kind() == separated_string::cell_kind::other) {
                 stats.add_text(*iter);
             }
-            parse_cell(iter, parse_context::scan)
+            // Parsed as annotate() does, for the sample.  Text is left out
+            // of the stats, as if it were empty.
+            auto& sample = sbc.sbc_metric_samples.emplace_back();
+            sample.sms_line = line_index;
+            sample.sms_column = field_index;
+            parse_cell(iter, parse_context::annotate)
                 .match(
                     [](empty_cell) {},
-                    [&stats](int64_t i) {
+                    [&stats, &sample](int64_t i) {
                         stats.add_value(static_cast<double>(i));
+                        sample.sms_value = i;
                     },
-                    [&stats](double d) { stats.add_value(d); },
-                    [&stats](humanized_cell hc) { stats.add_value(hc.value); },
-                    [](const text_cell& tc) {});
+                    [&stats, &sample](double d) {
+                        stats.add_value(d);
+                        sample.sms_value = scanned_metric_sample::float_value{
+                            d,
+                            intern_string_t{},
+                        };
+                    },
+                    [&stats, &sample](humanized_cell hc) {
+                        stats.add_value(hc.value);
+                        sample.sms_value = scanned_metric_sample::float_value{
+                            hc.value,
+                            hc.unit_suffix,
+                        };
+                    },
+                    [&sample](text_cell&& tc) {
+                        sample.sms_value = std::move(tc.value);
+                    });
         }
         if (field_index < st.mss_field_defs.size()) {
             return scan_error{fmt::format(
@@ -665,7 +704,7 @@ public:
         // vector.
         auto& ll = dst.back();
         ll.set_level(LEVEL_STATS);
-        auto retval = this->parse_line(line_sf, dst, sbc);
+        auto retval = this->parse_line(line_sf, dst, sbc, dst.size() - 1);
         return retval;
     }
 
@@ -809,7 +848,8 @@ public:
                 ll_iter->set_level(LEVEL_UNKNOWN);
                 ll_iter->set_ignore(true);
             } else if (std::next(ll_iter) != dst.end()) {
-                auto scan_res = this->parse_line(hdr_sf, dst, sbc);
+                auto scan_res = this->parse_line(
+                    hdr_sf, dst, sbc, std::distance(dst.begin(), ll_iter));
                 if (!scan_res.is<scan_match>()) {
                     log_warning("first data row did not match");
                     return scan_res;
@@ -891,8 +931,9 @@ public:
                         cell_meta.lvm_unit_suffix = hc.unit_suffix;
                         values.lvv_values.emplace_back(cell_meta, hc.value);
                     },
-                    [&](const text_cell& tc) {
-                        values.lvv_values.emplace_back(meta, tc.value);
+                    [&](text_cell&& tc) {
+                        values.lvv_values.emplace_back(meta,
+                                                       std::move(tc.value));
                         values.lvv_values.back().lv_meta.lvm_kind
                             = value_kind_t::VALUE_TEXT;
                     });
@@ -901,6 +942,8 @@ public:
 
         log_format::annotate(lf, line_number, sa, values);
     }
+
+    bool scans_metric_samples() const override { return true; }
 
     std::shared_ptr<log_format> specialized(scan_batch_context& sbc,
                                             int fmt_lock) override

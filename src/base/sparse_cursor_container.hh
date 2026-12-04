@@ -30,7 +30,9 @@
 #ifndef lnav_sparse_cursor_container_hh
 #define lnav_sparse_cursor_container_hh
 
+#include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "cell_container.hh"
@@ -39,53 +41,60 @@
 namespace lnav {
 
 /**
- * Index over fixed-width rows in a `cell_container` that only stores a
- * cursor every `BlockRows` rows.  Random access resolves `row` by
- * jumping to the nearest stored cursor and walking forward one cell at
- * a time (`columns` cells per row).
+ * Index over fixed-width rows in a `cell_container` that stores a cursor
+ * for only some rows, called anchors.  A row is anchored when it is the
+ * first one in its chunk or when `BlockRows` rows have passed since the
+ * last anchor.  Random access starts from the nearest anchor at or
+ * before `row` and advances by `columns` cells per row.
  *
- * Memory: one `cell_container::cursor` (16 bytes) per block of rows,
- * versus 16 bytes per row for a dense `std::vector<cursor>` — a 64x
- * savings at the default block size for millions-of-rows result sets.
+ * Rows that are started with `cell_container::begin_row()` stay in one
+ * chunk, so a lookup reads only that chunk's data: the walk from the
+ * anchor skips at most `columns * (BlockRows - 1)` cells.  A lookup also
+ * starts from the row it returned last when that is closer, so reading
+ * consecutive rows walks one row of cells each.
  *
- * Time: random access is amortized O(columns * BlockRows); for the DB
- * view with 10s of columns that's a handful of pointer chases, far
- * under a millisecond even for the worst case.
+ * Memory: one anchor (24 bytes) per chunk and per `BlockRows` rows.
  *
  * Preconditions:
- *   - all rows have the same cell count (`columns`), set once at the
- *     first `push_row()` or explicitly via `set_columns()`.
+ *   - all rows have the same cell count (`columns`), set with
+ *     `set_columns()` before the first `at()`.
  *   - rows are appended in order and never removed or edited in
  *     place; the backing `cell_container` is append-only.
  */
-template<size_t BlockRows = 64>
+template<size_t BlockRows = 256>
 struct sparse_cursor_container {
     static_assert(BlockRows > 0, "BlockRows must be positive");
     static constexpr size_t BLOCK_ROWS = BlockRows;
 
     using cursor = cell_container::cursor;
 
+    struct anchor {
+        size_t a_row;
+        cursor a_cursor;
+    };
+
     sparse_cursor_container() = default;
 
     /**
      * Record the start of a new row.  Must be called once per row
      * *before* pushing its cells into the `cell_container`, with the
-     * current `end_cursor()` of that container.
+     * cursor from its `begin_row()` (or `end_cursor()`, if rows may
+     * span chunks).
      */
     void push_row(cursor row_start)
     {
-        if (this->scc_size % BlockRows == 0) {
-            this->scc_block_starts.push_back(row_start);
+        if (this->scc_size > 0) {
+            this->anchor_open_row();
         }
-        ++this->scc_size;
+        this->scc_open_row = row_start;
+        this->scc_size += 1;
     }
 
-    /**
-     * Configure the column count.  May be left at 0 until the first
-     * `at()` call; if 0 at that point, we infer it by walking the
-     * first row up to the second recorded block start.
-     */
-    void set_columns(size_t columns) { this->scc_columns = columns; }
+    void set_columns(size_t columns)
+    {
+        this->scc_columns = columns;
+        this->scc_last_row = std::nullopt;
+    }
 
     size_t size() const { return this->scc_size; }
     bool empty() const { return this->scc_size == 0; }
@@ -95,27 +104,41 @@ struct sparse_cursor_container {
         require(row < this->scc_size);
         require(this->scc_columns > 0);
 
-        const auto block = row / BlockRows;
-        const auto within_block = row % BlockRows;
-
-        // The stored block-start cursor was captured from
-        // `end_cursor()` *before* the block's first cell was written,
-        // so its offset may sit at the end of a chunk whose capacity
-        // was already exhausted.  `sync()` migrates the cursor onto
-        // the next chunk in that case; `next()` does not, so we must
-        // sync before walking.
-        auto synced = this->scc_block_starts[block].sync();
-        require(synced.has_value());
-        auto current = synced.value();
-        for (size_t remaining = within_block * this->scc_columns;
-             remaining > 0;
-             --remaining)
-        {
-            auto next = current.next();
-            require(next.has_value());
-            current = next.value();
+        if (row == this->scc_size - 1) {
+            // The open row can still move to another chunk, so it is
+            // located on every lookup and not remembered.
+            auto synced = this->scc_open_row.sync();
+            require(synced.has_value());
+            return synced.value();
         }
-        return current;
+
+        auto iter = std::upper_bound(
+            this->scc_anchors.begin(),
+            this->scc_anchors.end(),
+            row,
+            [](size_t lhs, const anchor& rhs) { return lhs < rhs.a_row; });
+        require(iter != this->scc_anchors.begin());
+        --iter;
+        const auto rows_from_anchor = row - iter->a_row;
+
+        // Rendering asks for consecutive rows, so start from the last
+        // row returned when that is no farther than the anchor.
+        auto start = iter->a_cursor;
+        auto rows = rows_from_anchor;
+        if (this->scc_last_row && *this->scc_last_row <= row
+            && row - *this->scc_last_row <= rows_from_anchor)
+        {
+            start = this->scc_last_cursor;
+            rows = row - *this->scc_last_row;
+        }
+
+        auto synced = start.sync();
+        require(synced.has_value());
+        auto result = synced->advance(rows * this->scc_columns);
+        require(result.has_value());
+        this->scc_last_row = row;
+        this->scc_last_cursor = result.value();
+        return result.value();
     }
 
     cursor operator[](size_t row) const { return this->at(row); }
@@ -125,17 +148,42 @@ struct sparse_cursor_container {
 
     void clear()
     {
-        this->scc_block_starts.clear();
+        this->scc_anchors.clear();
         this->scc_size = 0;
+        this->scc_last_row = std::nullopt;
     }
 
-    // For telemetry / tests only: how many block-start cursors are
-    // actually stored.
-    size_t block_count() const { return this->scc_block_starts.size(); }
+    // For telemetry / tests only: how many anchors are stored.
+    size_t anchor_count() const { return this->scc_anchors.size(); }
 
-    std::vector<cursor> scc_block_starts;
+    std::vector<anchor> scc_anchors;
     size_t scc_size{0};
     size_t scc_columns{0};
+
+    /** The start of the last row, which has no anchor yet. */
+    cursor scc_open_row{nullptr, 0, 0};
+
+    /** The row that `at()` returned last and its cursor. */
+    mutable std::optional<size_t> scc_last_row;
+    mutable cursor scc_last_cursor{nullptr, 0, 0};
+
+private:
+    /**
+     * Anchors the open row if needed.  Its cells are complete, so it
+     * won't move again, and locate() finds where it ended up.
+     */
+    void anchor_open_row()
+    {
+        const auto row = this->scc_size - 1;
+        const auto start
+            = this->scc_open_row.locate().value_or(this->scc_open_row);
+        if (this->scc_anchors.empty()
+            || start.c_chunk != this->scc_anchors.back().a_cursor.c_chunk
+            || row - this->scc_anchors.back().a_row >= BlockRows)
+        {
+            this->scc_anchors.emplace_back(anchor{row, start});
+        }
+    }
 };
 
 }  // namespace lnav

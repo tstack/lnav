@@ -660,6 +660,7 @@ logfile::reset_internal_state_for_reindex()
     this->lf_pattern_locks.pl_lines.clear();
     this->lf_value_stats.clear();
     this->lf_metrics.clear();
+    this->reset_metric_cache();
     this->lf_opids.writeAccess()->clear();
     this->lf_thread_ids.writeAccess()->clear();
     this->lf_allocator.reset();
@@ -704,6 +705,10 @@ logfile::discard_index_before(size_t index)
                          this->lf_index.begin() + count);
     this->lf_stmt_ids.discard_front(count);
     this->lf_metrics.discard_front_lines();
+    // The cache cannot drop rows from its front, so keeping it would let it
+    // grow for the life of a file whose index is kept small.
+    this->reset_metric_cache();
+    this->lf_metric_cache.disable();
     // Its pairs point into the arena, which is reset below.
     this->lf_line_ids.clear();
     this->reset_time_order();
@@ -1088,6 +1093,7 @@ logfile::build_content_map()
         this->lf_line_ids.clear();
         // Its changes are by line, and the lines are about to be re-read.
         this->lf_metrics.clear();
+        this->reset_metric_cache();
         retval = index_change::reorder;
     }
 
@@ -1108,6 +1114,7 @@ logfile::build_content_map()
             this->lf_stmt_ids.clear();
             this->lf_line_ids.clear();
             this->lf_metrics.clear();
+            this->reset_metric_cache();
             retval = index_change::reorder;
         }
         this->lf_file_size_at_map_time = full_size;
@@ -1173,6 +1180,7 @@ logfile::build_content_map()
         this->lf_pattern_locks.pl_lines.clear();
         this->lf_value_stats.clear();
         this->lf_metrics.clear();
+        this->reset_metric_cache();
         this->lf_index.clear();
         this->lf_stmt_ids.clear();
         this->lf_line_ids.clear();
@@ -1627,6 +1635,18 @@ logfile::process_prefix(shared_buffer_ref& sbr,
             line_time_scanner,
         };
         sbc_tmp.sbc_value_stats.reserve(64);
+        // The metric samples of the scan that gave the line its final form.
+        // Every candidate's samples are taken back out of its context, so
+        // the other candidates' do not end up in the cache.
+        const auto samples_mark = sbc.sbc_metric_samples.size();
+        std::vector<scanned_metric_sample> best_samples;
+        const auto samples_of = [&sbc, samples_mark](
+                                    const scan_batch_context& ctx) {
+            const auto start = &ctx == &sbc ? samples_mark : size_t{0};
+            return std::vector<scanned_metric_sample>(
+                ctx.sbc_metric_samples.begin() + start,
+                ctx.sbc_metric_samples.end());
+        };
         for (const auto& curr : root_formats) {
             if (this->lf_input_lines
                     >= curr->lf_max_unrecognized_lines.value_or(
@@ -1726,6 +1746,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                 sbc_tmp.sbc_pattern_locks.pl_lines.clear();
                 sbc_tmp.sbc_value_stats.clear();
                 sbc_tmp.sbc_metrics.clear();
+                sbc_tmp.sbc_metric_samples.clear();
                 sbc_tmp.sbc_opids.los_opid_ranges.clear();
                 sbc_tmp.sbc_opids.los_sub_in_use.clear();
                 sbc_tmp.sbc_tids.clear();
@@ -1767,6 +1788,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                         prev_index_size = this->lf_index.size();
                         found = best_match->second;
                         best_line_ids = ids_from(sbc);
+                        best_samples = samples_of(sbc);
                         base_ll.set_time(this->lf_index.back().get_time());
                     } else if (!best_match
                                || sm.is_better_than(best_match->second))
@@ -1837,6 +1859,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                         this->lf_format_match_messages.emplace_back(match_um);
                         best_match = std::make_pair(curr.get(), sm);
                         best_line_ids = ids_from(*scanned_with);
+                        best_samples = samples_of(*scanned_with);
                         prev_index_size = this->lf_index.size();
                         base_ll.set_time(this->lf_index.back().get_time());
                     } else {
@@ -1903,6 +1926,9 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                             snm.snm_reason);
                     }
                 });
+            if (scanned_with == &sbc) {
+                sbc.sbc_metric_samples.resize(samples_mark);
+            }
         }
 
         if (pruned_count > 0 && !this->lf_pruned_formats_logged) {
@@ -2021,8 +2047,10 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                 sbc.sbc_tids.clear();
                 sbc.sbc_value_stats.clear();
                 sbc.sbc_metrics.clear();
+                sbc.sbc_metric_samples.clear();
                 // Its keys pointed into the arena that was just reset.
                 best_line_ids = std::nullopt;
+                best_samples.clear();
                 retval = true;
             } else {
                 /*
@@ -2058,6 +2086,24 @@ logfile::process_prefix(shared_buffer_ref& sbr,
         {
             sbc.set_line_ids(best_line_ids->si_tid, best_line_ids->si_opid);
             record_line_ids = true;
+        }
+        // Likewise, the samples are only what the file's format finds.
+        if (found.is<log_format::scan_match>() && this->lf_format != nullptr
+            && best_match
+            && best_match->first->lf_root_format
+                == this->lf_format->lf_root_format)
+        {
+            std::move(best_samples.begin(),
+                      best_samples.end(),
+                      std::back_inserter(sbc.sbc_metric_samples));
+        } else if (this->lf_format != nullptr
+                   && prescan_size < this->lf_index.size())
+        {
+            // annotate() may still find samples on a line that did not
+            // match, so it has to be read.
+            auto& sample = sbc.sbc_metric_samples.emplace_back();
+            sample.sms_line = prescan_size;
+            sample.sms_value = scanned_metric_sample::unknown_value{};
         }
 
         // The scanner holds what the winning candidate worked out, but a
@@ -2167,6 +2213,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
         }
         // And the message's sample.
         sbc.sbc_metrics.drop_samples_from(this->lf_index.size());
+        sbc.drop_metric_samples_from(this->lf_index.size());
     }
 
     if (this->lf_format != nullptr && prescan_size < this->lf_index.size()
@@ -2425,24 +2472,11 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
              * Drop the last line we read since it might have been a partial
              * read.
              */
-            auto first_dropped = this->lf_index.size() - 1;
-            while (first_dropped > 0
-                   && this->lf_index[first_dropped].is_sub_line())
-            {
-                first_dropped -= 1;
-            }
+            const auto first_dropped = this->rollback_start();
             if (this->lf_format != nullptr
                 && this->lf_format->lf_file_type
                     == log_format::file_type_t::TABULAR)
             {
-                // The lines of a row whose quoted cell spans lines are
-                // scanned together, and a later line can give the earlier
-                // ones their time, so the whole row is scanned again.
-                while (first_dropped > 0
-                       && this->lf_index[first_dropped].is_continued())
-                {
-                    first_dropped -= 1;
-                }
                 this->lf_format->restart_at_message();
                 // The rescan can give these lines a different time or level,
                 // and they may already be in the LOG view's index.
@@ -2468,6 +2502,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
                                  this->lf_index.end());
             rollback_index_start = this->lf_index.size();
             this->truncate_time_order(rollback_index_start);
+            this->rollback_metric_cache(rollback_index_start);
             // The re-read message may have more text or lines than before,
             // so its first line is matched again too.
             auto stmt_msg_start = rollback_index_start;
@@ -2879,6 +2914,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
                 }
                 // And the samples on the lines dropped.
                 sbc.sbc_metrics.drop_samples_from(this->lf_index.size());
+                sbc.drop_metric_samples_from(this->lf_index.size());
                 prev_range = file_range{li.li_file_range.fr_offset};
                 this->lf_indexing = false;
                 auto note_um
@@ -3117,6 +3153,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
             this->lf_value_stats[lpc].merge(sbc.sbc_value_stats[lpc]);
         }
         this->lf_metrics.merge(sbc.sbc_metrics);
+        this->update_metric_cache(sbc);
         {
             safe::WriteAccess<safe_opid_state> writable_opid_map(
                 this->lf_opids);
@@ -3243,6 +3280,14 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
         + this->lf_allocator.getNumBytesAllocated();
     this->lf_activity.la_line_buffer_memory_bytes
         = this->lf_line_buffer.get_byte_size();
+    this->lf_activity.la_metric_cache_memory_bytes
+        = this->lf_metric_cache.memory_bytes()
+        + (this->lf_staged_metric_samples.capacity()
+           * sizeof(scanned_metric_sample))
+        + (this->lf_metric_cache_metas.capacity()
+           * sizeof(logline_value_meta))
+        + (this->lf_metric_cache_name_metas.size()
+           * (sizeof(intern_string_t) + sizeof(cached_metric_meta)));
 
     // Whatever eval_for() batched during the loop above is this file's, and
     // this is the last chance to send it before the caller moves on.
@@ -3698,6 +3743,257 @@ logfile::stats_for_value(intern_string_t name) const
     return retval;
 }
 
+size_t
+logfile::rollback_start() const
+{
+    if (this->lf_index.empty()) {
+        return 0;
+    }
+
+    auto retval = this->lf_index.size() - 1;
+    while (retval > 0 && this->lf_index[retval].is_sub_line()) {
+        retval -= 1;
+    }
+    if (this->lf_format != nullptr
+        && this->lf_format->lf_file_type == log_format::file_type_t::TABULAR)
+    {
+        // The lines of a row whose quoted cell spans lines are scanned
+        // together, and a later line can give the earlier ones their time,
+        // so the whole row is scanned again.
+        while (retval > 0 && this->lf_index[retval].is_continued()) {
+            retval -= 1;
+        }
+    }
+
+    return retval;
+}
+
+void
+logfile::reset_metric_cache()
+{
+    this->lf_metric_cache.reset();
+    this->lf_staged_metric_samples.clear();
+    this->lf_metric_cache_metas.clear();
+    this->lf_metric_cache_metas_visibility = std::nullopt;
+    this->lf_metric_cache_name_metas.clear();
+}
+
+void
+logfile::rollback_metric_cache(size_t line_count)
+{
+    auto& staged = this->lf_staged_metric_samples;
+    while (!staged.empty() && staged.back().sms_line >= line_count) {
+        staged.pop_back();
+    }
+    if (this->lf_metric_cache.row_count() > this->lf_index_base + line_count) {
+        // Only lines that were staged are expected to be rolled back.
+        log_warning("%s: metric cache has rows past the rollback, disabling",
+                    this->lf_filename_as_string.c_str());
+        this->lf_metric_cache.disable();
+        staged.clear();
+    }
+}
+
+void
+logfile::update_metric_cache(scan_batch_context& sbc)
+{
+    auto& staged = this->lf_staged_metric_samples;
+    auto& batch = sbc.sbc_metric_samples;
+    auto& cache = this->lf_metric_cache;
+    if (cache.get_layout() == metric_cache::layout_t::disabled) {
+        staged.clear();
+        batch.clear();
+        return;
+    }
+    if (cache.get_layout() == metric_cache::layout_t::none) {
+        if (this->lf_format == nullptr) {
+            // The samples wait until the format is known.
+            staged.insert(staged.end(),
+                          std::make_move_iterator(batch.begin()),
+                          std::make_move_iterator(batch.end()));
+            batch.clear();
+            return;
+        }
+        if (!this->lf_format->scans_metric_samples()
+            || this->lf_index_base != 0)
+        {
+            cache.disable();
+            staged.clear();
+            batch.clear();
+            return;
+        }
+        if (this->lf_format->metrics_are_columns()) {
+            this->lf_metric_cache_metas = this->lf_format->get_value_metadata();
+            cache.set_columns(this->lf_metric_cache_metas.size());
+        } else {
+            cache.set_name_value();
+        }
+        if (!cache.is_active()) {
+            staged.clear();
+            batch.clear();
+            return;
+        }
+        log_info("%s: caching metric samples (%s)",
+                 this->lf_filename_as_string.c_str(),
+                 this->lf_format->metrics_are_columns() ? "columns"
+                                                        : "name/value");
+    }
+
+    // The samples of a line that a format found while working out the
+    // file's format can come after those of later lines.
+    const auto by_line = [](const auto& lhs, const auto& rhs) {
+        return lhs.sms_line < rhs.sms_line;
+    };
+    if (!std::is_sorted(staged.begin(), staged.end(), by_line)) {
+        std::stable_sort(staged.begin(), staged.end(), by_line);
+    }
+    if (!std::is_sorted(batch.begin(), batch.end(), by_line)) {
+        std::stable_sort(batch.begin(), batch.end(), by_line);
+    }
+    // The staged samples are of the lines before the batch's, so they are
+    // read first and then the batch, without copying the batch.  When the
+    // two overlap, they are merged into the batch.
+    if (!staged.empty() && !batch.empty()
+        && batch.front().sms_line <= staged.back().sms_line)
+    {
+        batch.insert(batch.begin(),
+                     std::make_move_iterator(staged.begin()),
+                     std::make_move_iterator(staged.end()));
+        staged.clear();
+        std::stable_sort(batch.begin(), batch.end(), by_line);
+    }
+
+    // The last message is rolled back by the next rebuild, so its samples
+    // stay staged.
+    const auto end_line = this->rollback_start();
+    auto line = cache.row_count() - this->lf_index_base;
+    size_t staged_pos = 0;
+    size_t batch_pos = 0;
+    while (staged_pos < staged.size() && staged[staged_pos].sms_line < line) {
+        ++staged_pos;
+    }
+    while (batch_pos < batch.size() && batch[batch_pos].sms_line < line) {
+        ++batch_pos;
+    }
+    // Pushes the row for `line` from `samples`, if they have its samples.
+    const auto push_from = [&cache, &line](
+                               const std::vector<scanned_metric_sample>& samples,
+                               size_t& pos) {
+        if (pos >= samples.size() || samples[pos].sms_line != line) {
+            return false;
+        }
+        auto row_end = pos;
+        while (row_end < samples.size() && samples[row_end].sms_line == line)
+        {
+            ++row_end;
+        }
+        cache.push_row(samples.data() + pos, samples.data() + row_end);
+        pos = row_end;
+        return true;
+    };
+    for (; line < end_line; ++line) {
+        if (!push_from(staged, staged_pos) && !push_from(batch, batch_pos)) {
+            const auto* none = batch.data() + batch_pos;
+            cache.push_row(none, none);
+        }
+    }
+    staged.erase(staged.begin(), staged.begin() + staged_pos);
+    staged.insert(staged.end(),
+                  std::make_move_iterator(batch.begin() + batch_pos),
+                  std::make_move_iterator(batch.end()));
+    batch.clear();
+}
+
+bool
+logfile::get_cached_metric_values(size_t line_number,
+                                  std::vector<logline_value>& out) const
+{
+    const auto& cache = this->lf_metric_cache;
+    const auto row = this->lf_index_base + line_number;
+    if (!cache.is_active() || this->lf_format == nullptr
+        || row >= cache.row_count() || !cache.is_known(row))
+    {
+        return false;
+    }
+
+    out.clear();
+    const auto columns = this->lf_format->metrics_are_columns();
+    if (this->lf_metric_cache_names_format != this->lf_format.get()) {
+        this->lf_metric_cache_name_metas.clear();
+        this->lf_metric_cache_names_format = this->lf_format.get();
+    }
+    const auto visibility = log_format::get_field_visibility_generation();
+    if (columns && this->lf_metric_cache_metas_visibility != visibility) {
+        // The user can hide a column at any time, and the format's field
+        // states include the hides made through its other instances.
+        const auto states = this->lf_format->get_field_states();
+        for (auto& meta : this->lf_metric_cache_metas) {
+            auto state_iter = states.find(meta.lvm_name);
+            if (state_iter == states.end()) {
+                continue;
+            }
+            meta.lvm_hidden = state_iter->second.lvm_hidden;
+            meta.lvm_user_hidden = state_iter->second.lvm_user_hidden;
+        }
+        this->lf_metric_cache_metas_visibility = visibility;
+    }
+    cache.for_each_sample(row, [this, &out, columns](
+                                    size_t column,
+                                    intern_string_t name,
+                                    const lnav::cell_container::cursor& value) {
+        auto meta = [&]() -> logline_value_meta {
+            if (columns) {
+                return this->lf_metric_cache_metas[column];
+            }
+            auto iter = this->lf_metric_cache_name_metas.find(name);
+            if (iter == this->lf_metric_cache_name_metas.end()) {
+                auto lvm = this->lf_format->get_metric_meta(name);
+                if (!lvm) {
+                    lvm = logline_value_meta(name,
+                                             value_kind_t::VALUE_FLOAT);
+                }
+                iter = this->lf_metric_cache_name_metas
+                           .emplace(name,
+                                    cached_metric_meta{
+                                        std::move(lvm.value()),
+                                        this->lf_format->get_metric_hidden_source(
+                                            name),
+                                    })
+                           .first;
+            }
+            auto retval = iter->second.cmm_meta;
+            // The user can hide the field the samples come from at any time.
+            if (iter->second.cmm_hidden_source != nullptr) {
+                retval.lvm_hidden = iter->second.cmm_hidden_source->lvm_hidden;
+                retval.lvm_user_hidden
+                    = iter->second.cmm_hidden_source->lvm_user_hidden;
+            }
+            return retval;
+        }();
+        switch (value.get_type()) {
+            case lnav::cell_type::CT_NULL:
+                out.emplace_back(meta);
+                break;
+            case lnav::cell_type::CT_INTEGER:
+                out.emplace_back(meta, value.get_int());
+                break;
+            case lnav::cell_type::CT_FLOAT:
+                if (value.has_float_text()) {
+                    meta.lvm_unit_suffix
+                        = intern_string::lookup(value.get_float_as_text());
+                }
+                out.emplace_back(meta, value.get_float());
+                break;
+            case lnav::cell_type::CT_TEXT:
+                out.emplace_back(meta, value.get_text().to_string());
+                out.back().lv_meta.lvm_kind = value_kind_t::VALUE_TEXT;
+                break;
+        }
+    });
+
+    return true;
+}
+
 const logline_value_stats*
 logfile::stats_for_metric(intern_string_t name) const
 {
@@ -3922,35 +4218,67 @@ logfile::metric_sample_as_shown(uint64_t line_number,
         if (pos > 0) {
             const auto prev_time = this->lf_index[line_at(pos - 1)]
                                        .get_time<std::chrono::microseconds>();
+            // The lines at prev_time, each with its distance back from pos.
+            // When a name repeats, the line nearest the start of the time
+            // order wins, i.e. the one with the largest distance.
+            struct prev_sample {
+                size_t ps_line;
+                size_t ps_distance;
+            };
+            std::vector<prev_sample> prev_samples;
+            for (size_t distance = 1; distance <= pos; distance++) {
+                const auto prev_line = line_at(pos - distance);
+                const auto& ll = this->lf_index[prev_line];
+                if (ll.get_time<std::chrono::microseconds>() != prev_time) {
+                    break;
+                }
+                if (ll.is_continued() || ll.is_ignored()) {
+                    continue;
+                }
+                prev_samples.push_back({prev_line, distance});
+            }
+            // Read them in file order: going backwards through a file costs
+            // the line buffer a reload for every line, and for a compressed
+            // file each reload inflates from an earlier sync point.
+            std::sort(prev_samples.begin(),
+                      prev_samples.end(),
+                      [](const auto& lhs, const auto& rhs) {
+                          return lhs.ps_line < rhs.ps_line;
+                      });
+
+            std::unordered_map<intern_string_t, size_t, intern_hasher>
+                total_distances;
             string_attrs_t sa;
             logline_value_vector values;
             std::vector<logline_value> scratch;
-            for (; pos > 0; pos--) {
-                const auto prev_line = line_at(pos - 1);
-                auto line_iter = this->begin() + prev_line;
-                if (line_iter->get_time<std::chrono::microseconds>()
-                    != prev_time)
-                {
-                    break;
-                }
-                if (line_iter->is_continued() || line_iter->is_ignored()) {
-                    continue;
-                }
-                auto read_res = this->read_line(line_iter);
-                if (read_res.isErr()) {
-                    continue;
-                }
-                sa.clear();
-                values.clear();
-                values.lvv_sbr = read_res.unwrap();
-                this->lf_format->annotate(this, prev_line, sa, values);
-                for (const auto& lv :
-                     this->lf_format->get_metric_values(values, scratch))
-                {
-                    auto total = metric_sample_number(lv);
-                    if (total) {
-                        mpt.mpt_totals[lv.lv_meta.lvm_name] = total.value();
+            std::vector<logline_value> cached;
+            for (const auto& ps : prev_samples) {
+                const std::vector<logline_value>* samples = &cached;
+                if (!this->get_cached_metric_values(ps.ps_line, cached)) {
+                    auto read_res
+                        = this->read_line(this->begin() + ps.ps_line);
+                    if (read_res.isErr()) {
+                        continue;
                     }
+                    sa.clear();
+                    values.clear();
+                    values.lvv_sbr = read_res.unwrap();
+                    this->lf_format->annotate(this, ps.ps_line, sa, values);
+                    samples
+                        = &this->lf_format->get_metric_values(values, scratch);
+                }
+                for (const auto& lv : *samples) {
+                    auto total = metric_sample_number(lv);
+                    if (!total) {
+                        continue;
+                    }
+                    auto [iter, inserted] = total_distances.try_emplace(
+                        lv.lv_meta.lvm_name, ps.ps_distance);
+                    if (!inserted && iter->second > ps.ps_distance) {
+                        continue;
+                    }
+                    iter->second = ps.ps_distance;
+                    mpt.mpt_totals[lv.lv_meta.lvm_name] = total.value();
                 }
             }
         }

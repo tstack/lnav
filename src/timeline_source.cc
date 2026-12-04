@@ -2335,24 +2335,29 @@ timeline_source::collect_metric_samples_from_files(metric_state& ms)
         // Every line is read in order, so the previous sample of the metric
         // is the one seen last.
         std::optional<double> prev_total;
+        std::vector<logline_value> cached;
         for (auto line_iter = lf->begin(); line_iter != lf->end(); ++line_iter)
         {
             if (line_iter->is_continued() || line_iter->is_ignored()) {
                 continue;
             }
-            sa.clear();
-            values.lvv_values.clear();
-            auto read_res = lf->read_line(line_iter);
-            if (read_res.isErr()) {
-                continue;
+            const auto line_number = std::distance(lf->begin(), line_iter);
+            const std::vector<logline_value>* samples = &cached;
+            if (!lf->get_cached_metric_values(line_number, cached)) {
+                sa.clear();
+                values.lvv_values.clear();
+                auto read_res = lf->read_line(line_iter);
+                if (read_res.isErr()) {
+                    continue;
+                }
+                values.lvv_sbr = read_res.unwrap();
+                format->annotate(lf, line_number, sa, values);
+                samples = &format->get_metric_values(values, scratch);
             }
-            values.lvv_sbr = read_res.unwrap();
-            auto line_number = std::distance(lf->begin(), line_iter);
-            format->annotate(lf, line_number, sa, values);
-            const auto& samples = format->get_metric_values(values, scratch);
-            auto lv_iter = std::find_if(
-                samples.begin(), samples.end(), logline_value_name_cmp(&name));
-            if (lv_iter == samples.end()) {
+            auto lv_iter = std::find_if(samples->begin(),
+                                        samples->end(),
+                                        logline_value_name_cmp(&name));
+            if (lv_iter == samples->end()) {
                 continue;
             }
             const auto shown = lf->metric_sample_as_shown(*lv_iter, prev_total);

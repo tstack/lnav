@@ -29,7 +29,6 @@
 
 #include "logline_window.hh"
 
-#include "base/ansi_scrubber.hh"
 #include "base/auto_mem.hh"
 #include "logfile_sub_source.hh"
 
@@ -238,15 +237,10 @@ logline_window::logmsg_info::load_msg() const
     }
 
     auto format = this->li_file->get_format();
-    this->li_file->read_full_message(this->li_logline,
-                                     this->li_line_values.lvv_sbr);
-    if (this->li_line_values.lvv_sbr.get_metadata().m_has_ansi) {
-        auto* writable_data = this->li_line_values.lvv_sbr.get_writable_data();
-        auto str
-            = std::string{writable_data, this->li_line_values.lvv_sbr.length()};
-        scrub_ansi_string(str, &this->li_string_attrs);
-        this->li_line_values.lvv_sbr.get_metadata().m_has_ansi = false;
-    }
+    this->li_file->read_full_message(
+        this->li_logline,
+        this->li_line_values.lvv_sbr,
+        logfile::read_message_options::erasing_ansi());
     format->annotate(this->li_file,
                      std::distance(this->li_file->begin(), this->li_logline),
                      this->li_string_attrs,
@@ -308,15 +302,16 @@ logline_window::logmsg_info::sibling_info::load() const
     if (this->si_loaded) {
         return;
     }
+    this->si_values = std::make_shared<logline_value_vector>();
     auto line_iter = this->si_lf->begin() + this->si_line_number;
     auto read_res = this->si_lf->read_line(line_iter);
     if (read_res.isErr()) {
         this->si_loaded = true;
         return;
     }
-    this->si_values.lvv_sbr = read_res.unwrap();
+    this->si_values->lvv_sbr = read_res.unwrap();
     this->si_lf->get_format_ptr()->annotate(
-        this->si_lf, this->si_line_number, this->si_attrs, this->si_values);
+        this->si_lf, this->si_line_number, this->si_attrs, *this->si_values);
     this->si_loaded = true;
 }
 
@@ -330,7 +325,7 @@ logline_window::logmsg_info::sibling_info::get_metric_values() const
     }
 
     return this->si_metric_in_scratch.value() ? this->si_metric_scratch
-                                              : this->si_values.lvv_values;
+                                              : this->si_values->lvv_values;
 }
 
 logline_window::logmsg_info::sibling_range

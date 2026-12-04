@@ -1299,10 +1299,11 @@ line_buffer::fill_range(file_off_t start,
                                       / this->lb_last_line_offset.load(
                                           std::memory_order_relaxed)] += 1;
             }
-#if 0
-            log_debug("%d: pread %lld",
+#if 1
+            log_debug("%d: pread offset=%lld amount=%zu",
                       this->lb_fd.get(),
-                      this->lb_file_offset + this->lb_buffer.size());
+                      this->lb_file_offset + this->lb_buffer.size(),
+                      this->lb_buffer.available());
 #endif
             rc = pread(this->lb_cached_fd ? this->lb_cached_fd.value().get()
                                           : this->lb_fd.get(),

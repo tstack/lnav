@@ -58,6 +58,7 @@
 #include "digestible/digestible.h"
 #include "hyperloglog.hpp"
 #include "log_level.hh"
+#include "mapbox/variant.hpp"
 #include "pcrepp/pcre2pp.hh"
 #include "robin_hood/robin_hood.h"
 #include "shared_buffer.hh"
@@ -216,15 +217,17 @@ struct logline_value_stats {
     /** The compression factor for the t-digest. */
     static constexpr size_t TDIGEST_SIZE = 200;
 
+    /** Stats that keep no t-digest, so they have no percentiles. */
+    static logline_value_stats without_digest()
+    {
+        logline_value_stats retval;
+        retval.lvs_keep_digest = false;
+        return retval;
+    }
+
     void merge(const logline_value_stats& other);
 
-    /** Whether add_value() also feeds the t-digest behind the percentiles. */
-    enum class with_digest : bool {
-        no,
-        yes,
-    };
-
-    void add_value(double value, with_digest wd = with_digest::yes);
+    void add_value(double value);
 
     // Feed a non-numeric cell into the per-column distinct-count
     // estimator.  Lazy-initializes `lvs_distinct` on first call so
@@ -255,6 +258,8 @@ struct logline_value_stats {
      * number must not pay for it.
      */
     std::optional<digestible::tdigest<double>> lvs_tdigest;
+    /** Whether lvs_tdigest is kept, see without_digest(). */
+    bool lvs_keep_digest{true};
     // p=12 → ~4KB registers, ~1.6% standard error.  Right size for
     // typical metrics text columns (HTTP methods, status codes,
     // hostnames, op IDs all ≪ 2^52 — the post-XXH3 ceiling).
@@ -358,7 +363,7 @@ public:
 
 private:
     struct slot_info {
-        logline_value_stats si_stats;
+        logline_value_stats si_stats{logline_value_stats::without_digest()};
         bool si_counter{false};
         /** The last sample, for working out a counter's next change. */
         std::optional<double> si_last;
@@ -448,6 +453,42 @@ struct time_rollover {
     std::chrono::microseconds apply(std::chrono::microseconds t) const;
 };
 
+/**
+ * A metric sample a format found while scanning a line, for the file's
+ * metric cache (see metric_cache).
+ */
+struct scanned_metric_sample {
+    /** A cell that is empty or has no number. */
+    struct null_value {};
+    /**
+     * The scan could not work out the line's samples, though annotate() may
+     * find some, so the line has to be read.
+     */
+    struct unknown_value {};
+    struct float_value {
+        double fv_value{0.0};
+        /** The unit suffix a humanized cell was written with, e.g. "B". */
+        intern_string_t fv_unit_suffix;
+    };
+    using value_t = mapbox::util::variant<null_value,
+                                          unknown_value,
+                                          int64_t,
+                                          float_value,
+                                          std::string>;
+
+    /** The line's position in the file's index. */
+    size_t sms_line{0};
+    union {
+        /** The column, for a format whose metrics are columns. */
+        size_t sms_column{0};
+        /** The metric, for a format whose metrics are not columns. */
+        intern_string_t sms_name;
+    };
+    value_t sms_value;
+
+    bool is_unknown() const { return this->sms_value.is<unknown_value>(); }
+};
+
 struct scan_batch_context {
     ArenaAlloc::Alloc<char>& sbc_allocator;
     pattern_locks& sbc_pattern_locks;
@@ -484,6 +525,21 @@ struct scan_batch_context {
     std::vector<logline_value_stats> sbc_value_stats;
     /** @see metric_table -- empty unless the format declares a metric. */
     metric_table sbc_metrics;
+    /**
+     * The samples on the lines scanned with this context, in line order,
+     * from formats whose scans_metric_samples() is true.
+     */
+    std::vector<scanned_metric_sample> sbc_metric_samples;
+
+    /** Drops the samples of the lines from `line_count` on. */
+    void drop_metric_samples_from(size_t line_count)
+    {
+        while (!this->sbc_metric_samples.empty()
+               && this->sbc_metric_samples.back().sms_line >= line_count)
+        {
+            this->sbc_metric_samples.pop_back();
+        }
+    }
     std::vector<time_rollover> sbc_time_rollovers;
     log_opid_state sbc_opids;
     log_thread_id_state sbc_tids;
@@ -540,7 +596,7 @@ extern const string_attr_type<void> L_OPID;
 extern const string_attr_type<bookmark_metadata*> L_META;
 // Source file of a metric column.  Spans the rendered `name=value`
 // region of one metric column in a composed metric line; the overlay
-// resolves the file stem on demand rather than allocating a string
+// resolves the file name on demand rather than allocating a string
 // per cell.
 extern const string_attr_type<logfile*> L_METRIC_SOURCE;
 

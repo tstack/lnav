@@ -768,6 +768,16 @@ files_sub_source::text_selection_changed(textview_curses& tc)
                                 activity.la_line_buffer_memory_bytes,
                                 humanize::alignment::none)));
                 }
+                if (activity.la_metric_cache_memory_bytes > 0) {
+                    details.emplace_back(
+                        attr_line_t()
+                            .append("Metric Cache"_h3)
+                            .right_justify(NAME_WIDTH)
+                            .append(": ")
+                            .append(humanize::file_size(
+                                activity.la_metric_cache_memory_bytes,
+                                humanize::alignment::none)));
+                }
             }
             if (fd.d_times) {
                 const auto& times = fd.d_times.value();

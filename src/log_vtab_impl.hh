@@ -595,6 +595,12 @@ struct _log_vtab_data {
 
 extern thread_local _log_vtab_data log_vtab_data;
 
+/**
+ * Record the LOG view row that a virtual table other than a log table is
+ * scanning, so the SQL progress display can show how far a query has got.
+ */
+void log_vtab_set_progress_line(vis_line_t vl);
+
 class sql_progress_guard {
 public:
     sql_progress_guard(sql_progress_callback_t cb,

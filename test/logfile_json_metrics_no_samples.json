@@ -1,0 +1,5 @@
+{"ts": "2026-11-17T06:00:00Z", "note": "service started"}
+{"ts": "2026-11-17T06:00:05Z", "note": "listening on port 8080"}
+{"ts": "2026-11-17T06:00:10Z", "name": "cpu.pct", "note": "a name without a value"}
+{"ts": "2026-11-17T06:00:15Z", "name": "cpu.pct", "value": "high", "note": "a value that is not a number"}
+{"ts": "2026-11-17T06:00:20Z", "note": "request handled"}

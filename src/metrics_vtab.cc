@@ -40,6 +40,7 @@
 #include "lnav.hh"
 #include "logfile.hh"
 #include "logfile_sub_source.hh"
+#include "log_vtab_impl.hh"
 #include "logline_window.hh"
 #include "sql_util.hh"
 #include "textview_curses.hh"
@@ -65,10 +66,11 @@ struct metrics_vtab {
     static constexpr const char* NAME = "all_metrics";
 
     static constexpr int LOG_TIME_COL = 1;
-    static constexpr int METRIC_COL = 4;
-    static constexpr int LOG_TIME_USECS_COL = 10;
-    static constexpr int UNIT_SUFFIX_COL = 11;
-    static constexpr int UNIT_DIVISOR_COL = 12;
+    static constexpr int METRIC_COL = 3;
+    static constexpr int LOG_TIME_USECS_COL = 9;
+    static constexpr int UNIT_SUFFIX_COL = 10;
+    static constexpr int UNIT_DIVISOR_COL = 11;
+    static constexpr int LOG_PATH_COL = 12;
 
     // What best_index() found to narrow the scan by: idxStr has one of these
     // for each argument to filter(), in order.  Every bound is used, since
@@ -93,9 +95,9 @@ CREATE TABLE lnav_db.all_metrics (
                               -- sample row (shared across all metrics at
                               -- this timestamp, including sibling files).
     log_time DATETIME,        -- The timestamp for the metric sample.
-    log_path TEXT,            -- The file the sample came from.
-    source TEXT,              -- The file-stem shown above the sample's
-                              -- column in the focused-row overlay.
+    source TEXT,              -- The shortest path that tells the file apart
+                              -- from the other open files.  It can change
+                              -- as files are opened, log_path does not.
     metric TEXT,              -- The column name of the metric.
     value REAL,               -- The parsed numeric value.
     raw_value TEXT HIDDEN COLLATE measure_with_units,
@@ -111,8 +113,9 @@ CREATE TABLE lnav_db.all_metrics (
                               -- microseconds from the epoch, as in all_logs.
     unit_suffix TEXT HIDDEN,  -- The suffix the value is shown with, e.g.
                               -- 's' or 'B', or NULL if it has none.
-    unit_divisor REAL HIDDEN  -- What the value is divided by to be in the
+    unit_divisor REAL HIDDEN, -- What the value is divided by to be in the
                               -- unit of the suffix.
+    log_path TEXT HIDDEN      -- The file the sample came from.
 );
 )";
 
@@ -149,11 +152,43 @@ CREATE TABLE lnav_db.all_metrics (
         std::vector<intern_string_t> c_names;
         // Set when the time range is past the last row.
         bool c_done{false};
+        // The samples of the last row asked for, from its file's metric
+        // cache, when c_cached_valid.
+        mutable const logfile* c_cached_lf{nullptr};
+        mutable size_t c_cached_line{0};
+        mutable bool c_cached_valid{false};
+        mutable std::vector<logline_value> c_cached;
+
+        using sibling_info = logline_window::logmsg_info::sibling_info;
+
+        // The row's samples from its file's metric cache, or null when the
+        // cache does not have the row, so it has to be parsed.
+        const std::vector<logline_value>* cached_samples(
+            const sibling_info& row) const
+        {
+            const auto* lf = row.get_file_ptr();
+            const auto line = static_cast<size_t>(row.get_file_line_number());
+            if (this->c_cached_lf != lf || this->c_cached_line != line) {
+                this->c_cached_lf = lf;
+                this->c_cached_line = line;
+                this->c_cached_valid
+                    = lf->get_cached_metric_values(line, this->c_cached);
+            }
+            return this->c_cached_valid ? &this->c_cached : nullptr;
+        }
+
+        const std::vector<logline_value>& samples_for(
+            const sibling_info& row) const
+        {
+            const auto* cached = this->cached_samples(row);
+            return cached != nullptr ? *cached : row.get_metric_values();
+        }
 
         explicit cursor(sqlite3_vtab* vt) { this->base.pVtab = vt; }
 
         int reset()
         {
+            this->c_cached_lf = nullptr;
             this->c_time_lo.reset();
             this->c_time_hi.reset();
             this->c_names.clear();
@@ -166,6 +201,7 @@ CREATE TABLE lnav_db.all_metrics (
                    int argc,
                    sqlite3_value** argv)
         {
+            this->c_cached_lf = nullptr;
             this->c_time_lo.reset();
             this->c_time_hi.reset();
             this->c_names.clear();
@@ -255,6 +291,7 @@ CREATE TABLE lnav_db.all_metrics (
                 start_vl = lo_vl.value_or(
                     vis_line_t(this->c_lss->text_line_count()));
             }
+            log_vtab_set_progress_line(start_vl);
             this->c_window = this->c_lss->window_to_end(start_vl);
             this->c_iter.emplace(this->c_window->begin());
             this->c_end.emplace(this->c_window->end());
@@ -335,7 +372,7 @@ CREATE TABLE lnav_db.all_metrics (
                     if (format->metrics_are_columns()) {
                         // Every row has every column, so look for the ones
                         // asked for.
-                        const auto& samples = row.get_metric_values();
+                        const auto& samples = this->samples_for(row);
                         while (this->c_col_idx < samples.size()
                                && !this->wants(
                                    samples[this->c_col_idx].lv_meta.lvm_name))
@@ -345,10 +382,16 @@ CREATE TABLE lnav_db.all_metrics (
                         if (this->c_col_idx < samples.size()) {
                             return;
                         }
-                    } else if (this->c_col_idx == 0
-                               && this->may_have_sample(lf, line_iter))
-                    {
-                        return;
+                    } else if (this->c_col_idx == 0) {
+                        const auto* cached = this->cached_samples(row);
+                        if (cached != nullptr
+                                ? !cached->empty()
+                                    && this->wants(
+                                        cached->front().lv_meta.lvm_name)
+                                : this->may_have_sample(lf, line_iter))
+                        {
+                            return;
+                        }
                     }
                     ++*this->c_sib_iter;
                     this->c_col_idx = 0;
@@ -357,7 +400,7 @@ CREATE TABLE lnav_db.all_metrics (
                 if (!format->metrics_are_columns()) {
                     // A line missing the name or the value is not a sample.
                     if (this->c_col_idx == 0
-                        && !row.get_metric_values().empty())
+                        && !this->samples_for(row).empty())
                     {
                         return;
                     }
@@ -487,6 +530,7 @@ CREATE TABLE lnav_db.all_metrics (
         void advance_to_next_vl()
         {
             ++*this->c_iter;
+            log_vtab_set_progress_line((**this->c_iter).get_vis_line());
             this->c_sib_iter.reset();
             this->c_sib_end.reset();
             this->c_sib_range.reset();
@@ -609,35 +653,38 @@ CREATE TABLE lnav_db.all_metrics (
                 break;
             }
             case 2:
-                to_sqlite(ctx, lf->get_filename());
+                to_sqlite(ctx, lf->get_unique_path());
                 break;
-            case LOG_TIME_USECS_COL: {
-                auto line_iter = lf->begin() + row.get_file_line_number();
-                sqlite3_result_int64(
-                    ctx,
-                    line_iter->get_time<std::chrono::microseconds>().count());
-                break;
-            }
             case 3:
-                to_sqlite(ctx, lf->get_unique_path().stem());
-                break;
             case 4:
-            case 5:
-            case 6: {
-                // metric / value / raw_value — these actually need the
-                // parsed cell, so pay for the read + annotate here.
-                // `get_values` lazy-loads and caches, so subsequent
-                // column reads on the same row share one parse.
-                const auto& values = row.get_values();
-                const auto& samples = row.get_metric_values();
+            case 5: {
+                // metric / value come from the file's metric cache when it
+                // has the row.  raw_value needs the text in the file, so
+                // the row is read and annotated; `get_values` caches that
+                // for the other columns of the row.
+                const auto& samples = vc.samples_for(row);
                 if (vc.c_col_idx >= samples.size()) {
                     sqlite3_result_null(ctx);
                     return SQLITE_OK;
                 }
-                const auto& lv = samples[vc.c_col_idx];
-                if (col == 4) {
+                const auto* lvp = &samples[vc.c_col_idx];
+                if (col == 5) {
+                    // Both paths preserve column order.  Names can repeat
+                    // in a CSV header, so use the sample's position.
+                    const auto& parsed = row.get_metric_values();
+                    if (vc.c_col_idx >= parsed.size()
+                        || parsed[vc.c_col_idx].lv_meta.lvm_name
+                            != lvp->lv_meta.lvm_name)
+                    {
+                        sqlite3_result_null(ctx);
+                        return SQLITE_OK;
+                    }
+                    lvp = &parsed[vc.c_col_idx];
+                }
+                const auto& lv = *lvp;
+                if (col == 3) {
                     to_sqlite(ctx, lv.lv_meta.lvm_name);
-                } else if (col == 5) {
+                } else if (col == 4) {
                     if (lv.lv_meta.lvm_kind == value_kind_t::VALUE_INTEGER) {
                         sqlite3_result_int64(ctx, lv.lv_value.i);
                     } else if (lv.lv_meta.lvm_kind == value_kind_t::VALUE_FLOAT)
@@ -651,7 +698,7 @@ CREATE TABLE lnav_db.all_metrics (
                     }
                 } else {
                     const auto& origin = lv.lv_origin;
-                    const auto* sbr_data = values.lvv_sbr.get_data();
+                    const auto* sbr_data = row.get_values().lvv_sbr.get_data();
                     if (!origin.is_valid() || sbr_data == nullptr) {
                         sqlite3_result_null(ctx);
                     } else {
@@ -663,7 +710,7 @@ CREATE TABLE lnav_db.all_metrics (
                 }
                 break;
             }
-            case 7: {
+            case 6: {
                 // log_mark — fan-out in text_mark means any sibling at
                 // this timestamp shares the marked state, so a direct
                 // bookmark-set membership check is sufficient.
@@ -675,9 +722,9 @@ CREATE TABLE lnav_db.all_metrics (
                                        : 0);
                 break;
             }
-            case 8:
-            case 9: {
-                const auto& samples = row.get_metric_values();
+            case 7:
+            case 8: {
+                const auto& samples = vc.samples_for(row);
                 if (vc.c_col_idx >= samples.size()) {
                     sqlite3_result_null(ctx);
                     return SQLITE_OK;
@@ -685,7 +732,7 @@ CREATE TABLE lnav_db.all_metrics (
                 const auto& lv = samples[vc.c_col_idx];
                 const auto counter = !lf->get_format_ptr()->metrics_are_columns()
                     && lf->get_metrics().is_counter(lv.lv_meta.lvm_name);
-                if (col == 8) {
+                if (col == 7) {
                     sqlite3_result_text(
                         ctx, counter ? "counter" : "gauge", -1, SQLITE_STATIC);
                 } else if (!counter) {
@@ -701,11 +748,18 @@ CREATE TABLE lnav_db.all_metrics (
                 }
                 break;
             }
+            case LOG_TIME_USECS_COL: {
+                auto line_iter = lf->begin() + row.get_file_line_number();
+                sqlite3_result_int64(
+                    ctx,
+                    line_iter->get_time<std::chrono::microseconds>().count());
+                break;
+            }
             case UNIT_SUFFIX_COL:
             case UNIT_DIVISOR_COL: {
                 // The unit the overlay and the line show the sample with,
                 // which the format's display entries can give it.
-                const auto& samples = row.get_metric_values();
+                const auto& samples = vc.samples_for(row);
                 if (vc.c_col_idx >= samples.size()) {
                     sqlite3_result_null(ctx);
                     return SQLITE_OK;
@@ -725,6 +779,9 @@ CREATE TABLE lnav_db.all_metrics (
                 }
                 break;
             }
+            case LOG_PATH_COL:
+                to_sqlite(ctx, lf->get_filename());
+                break;
             default:
                 sqlite3_result_null(ctx);
                 break;

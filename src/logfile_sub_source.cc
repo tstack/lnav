@@ -387,7 +387,7 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
         // line so `col=value` pairs from every file at this moment
         // appear together.  The source file for each column is
         // tagged via the L_METRIC_SOURCE string attr so the
-        // field_overlay_source can label the columns by file stem
+        // field_overlay_source can label the columns by file name
         // when the row is focused.
         this->lss_token_al.al_attrs.clear();
 
@@ -570,8 +570,8 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
                 }
             }
             // Tag the column span with its source file so the overlay
-            // can render the file stem above it.  Using the logfile*
-            // avoids a per-cell string copy of the stem.
+            // can render the file name above it.  Using the logfile*
+            // avoids a per-cell string copy of the name.
             this->lss_token_al.al_attrs.emplace_back(
                 line_range{col_start, static_cast<int>(composed.size())},
                 L_METRIC_SOURCE.value(src_lf));
@@ -582,11 +582,22 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
         // composed line.
         std::vector<metric_cell> cells;
         std::vector<logfile*> cell_files;
+        std::vector<logline_value> cached;
         logline_window::logmsg_info lead_msg{*this, vis_line_t(row)};
         for (const auto& sib : lead_msg.metric_siblings()) {
             auto* sib_lf = sib.get_file_ptr();
-            const auto* sib_data = sib.get_values().lvv_sbr.get_data();
-            for (const auto& lv : sib.get_metric_values()) {
+            // A cell of a format whose metrics are columns shows the text in
+            // the file, so only the other formats can use the cache.
+            const char* sib_data = nullptr;
+            const std::vector<logline_value>* samples = &cached;
+            if (sib_lf->get_format_ptr()->metrics_are_columns()
+                || !sib_lf->get_cached_metric_values(
+                    sib.get_file_line_number(), cached))
+            {
+                sib_data = sib.get_values().lvv_sbr.get_data();
+                samples = &sib.get_metric_values();
+            }
+            for (const auto& lv : *samples) {
                 auto shown = sib_lf->metric_sample_as_shown(
                     sib.get_file_line_number(), lv);
                 // Respect `:hide-fields metrics_log.<col>` — a user-hidden

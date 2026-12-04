@@ -349,7 +349,8 @@ bottom_status_source::update_loading(file_off_t off,
     } else {
         int pct = (int) (((double) off / (double) total) * 100.0);
 
-        if (this->bss_load_percent != pct || this->bss_loading_quiet != quiet)
+        if (this->bss_load_percent != pct || this->bss_loading_quiet != quiet
+            || sf.empty())
         {
             this->bss_load_percent = pct;
             this->bss_loading_quiet = quiet;

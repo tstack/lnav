@@ -294,7 +294,7 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
     if (!this->fos_contexts.empty()) {
         display = display || this->fos_contexts.top().c_show;
     }
-    // Metric rows always get an overlay showing the file stem for
+    // Metric rows always get an overlay showing the file name for
     // each column, independent of the details toggle.
     if (format->lf_is_metric) {
         display = true;
@@ -519,9 +519,9 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
     }
 
     // For a focused metric row, render an overlay line above the
-    // column area showing each column's source file stem.  Consecutive
+    // column area showing each column's source file name.  Consecutive
     // columns from the same file are collapsed into one span so a
-    // single stem sits above its run of metrics.
+    // single name sits above its run of metrics.
     if (format->lf_is_metric) {
         // listview_value_for_rows fetches every visible row in a
         // batch before overlays render, so lss_token_al holds the
@@ -540,11 +540,11 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
             if (!last_lf || run_start < 0) {
                 return;
             }
-            const auto stem = last_lf->get_unique_path().stem().string();
+            const auto name = last_lf->get_unique_path().string();
             const auto width = static_cast<size_t>(run_end - run_start);
             stem_line.pad_to(run_start);
             auto cell = attr_line_t::from_table_cell_content(
-                string_fragment::from_str(stem), width);
+                string_fragment::from_str(name), width);
             cell.with_attr_for_all(
                 VC_STYLE.value(view_colors::singleton().attrs_for_ident(
                     last_lf->get_filename())));

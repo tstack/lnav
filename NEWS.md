@@ -2,18 +2,6 @@
 ## lnav v0.15.0
 
 Features:
-* The source locations in stack trace frames are now underlined
-  in the LOG view and clicking one opens the file at that line
-  in your editor.  Java/Kotlin, Python, Rust, Go, Node.js, .NET,
-  Ruby, PHP, and C/C++ sanitizer/gdb traces are recognized, and
-  patterns for other languages can be added under the
-  `/log/stack-frames` configuration property.  Relative paths
-  are looked for in the directories given to `:add-source-path`.
-  The new `source_find_file()` SQL function does the same
-  lookup.  In the HTML from `lnav_view_lines()`, each location is
-  an `<a class="-lnav_stack-frame">` whose `data-lnav-frame`
-  attribute has the path, line, and column as JSON, with an
-  `href` to the file when it exists on this machine.
 * File patterns given on the command-line or to the `:open`
   command can now contain a `**` component to do a hierarchical
   glob search.  For example, the pattern `/var/log/**/*.log`
@@ -33,58 +21,18 @@ Features:
   The `z`/`Z` keys can also be used to increase/decrease the
   context by one in the LOG, TEXT, and TIMELINE views.  Context
   lines are styled using the new `context-line` theme style.
-* Added a built-in `metrics_log` format that recognizes CSV
-  files whose first column header is `Time`/`Timestamp`/`ts`/
-  `Date...` and whose subsequent rows begin with a parseable
-  timestamp, including a number since the epoch in seconds,
-  milliseconds, microseconds, or nanoseconds.  Each row is
-  rendered with a timestamp and a `<column>=<value>` pair for
-  each column.  Text columns, like a host name, are shown as
-  they are.  Rows from multiple files that have the same
-  timestamp are merged into a single line.  Numeric values are
-  right-aligned and decorated with reverse-video bars
-  proportional to each column's observed min/max range.  When
-  the row is focused, an overlay below it labels each column
-  with the source file stem.  When metrics files are loaded
-  along with other logs, the nearest row of metrics above the
-  messages at the top of the LOG view is kept at the top, so
-  the metrics for that time stay in sight.
-* Added the `all_metrics` SQL virtual table, a long-format
-  view across every open metrics file.  The `metric` column
-  contains the name of the metric and `value` contains its
-  value.  The hidden `kind` column says whether the metric
-  is a `counter` or a `gauge`, `change` has a counter's
-  change since its previous sample, and `log_time_usecs`
-  has the sample's time in microseconds.  Constraints on
-  `log_time`, `log_time_usecs`, and `metric` narrow the
-  scan, so a query for a short time range or for a few
-  metrics doesn't read every sample.
-* Added support for JSON-lines metrics logs where there
-  is one sample of a metric per line.  A log like this
-  can be described using a log format with a `metric`
-  section.  The section gives the fields with the name,
-  value, and kind of each sample.  The metrics for a
-  timestamp are then folded into single line for display.
-* Added the `lnav_file_metrics` SQL table, which lists the
-  metrics in each open metrics file with their kind,
-  statistics, and the times of their first and last
-  samples.  It is made from what was kept while indexing,
-  so it is quick to query.  The `lnav_format_metrics`
-  table lists the `display` entries of the loaded formats
-  and whether each is on the line now.  The fields from a
-  format's `metric` section have the `metric-name`,
-  `metric-value`, and `metric-kind` roles in
-  `lnav_format_values`.
-* The TIMELINE view now supports overlaying metric
-  sparklines at the top of the view.  The following commands
-  can be used to manage this:
-  - `:timeline-metric [<source>.]<metric>` picks a column
-    from any loaded metrics file
-  - `:timeline-metric-sql <label> <query>` takes an
-    arbitrary `SELECT log_time, value FROM ...` that can
-    target any table, including search-table columns.
-  - `:clear-timeline-metric <label>` removes metrics.
-  Up to four metrics can be added.
+* The source locations in stack trace frames are now underlined
+  in the LOG view and clicking one opens the file at that line
+  in your editor.  Java/Kotlin, Python, Rust, Go, Node.js, .NET,
+  Ruby, PHP, and C/C++ sanitizer/gdb traces are recognized, and
+  patterns for other languages can be added under the
+  `/log/stack-frames` configuration property.  Relative paths
+  are looked for in the directories given to `:add-source-path`.
+  The new `source_find_file()` SQL function does the same
+  lookup.  In the HTML from `lnav_view_lines()`, each location is
+  an `<a class="-lnav_stack-frame">` whose `data-lnav-frame`
+  attribute has the path, line, and column as JSON, with an
+  `href` to the file when it exists on this machine.
 * Added support for "tabular" formats (e.g. CSV, TSV).
   The format definition for this type of file sets
   `file-type` to `tabular` and then defines the known
@@ -114,35 +62,6 @@ Features:
 * Added a log format for the Asterisk PBX framework.  The
   call ID (e.g. `C-00000001`) is used as the operation ID so
   the messages for a call are grouped in the TIMELINE view.
-* Log format value definitions now accept a `unit` object
-  with `suffix` and `divisor` properties.  `suffix` specifies
-  how numeric fields are humanized. `divisor` normalizes
-  the raw value to the base unit implied by `suffix` —
-  e.g. a field storing milliseconds with `"suffix": "s"`
-  declares `"divisor": 1000`.
-* The details overlay now shows per-column statistics for
-  the focused message.  Numeric columns get a `min..max of
-  N` range summary on the value line, plus a `p50/p90/p99`
-  percentile sub-line for columns with enough samples to
-  characterize the distribution shape.  Identifier and
-  metrics-text columns get an estimated distinct-value
-  count (`~K distinct of N`).  Distinct counts are computed
-  from a HyperLogLog sketch (~4 KB per text column,
-  ~1.6% standard error).  Stats render in the column's
-  declared unit when one is set.
-* The FILES panel now reports per-file indexing cost: an
-  `Index Time` row shows cumulative wall-clock vs.
-  thread-CPU spent indexing the file.  In addition,
-  `Index Memory` and `Line Buffer` rows show allocations
-  for indexing and I/O-cache.  The same data is queryable
-  as a JSON object through the new `stats` column on the
-  `lnav_file` SQL vtab, with keys `polls`, `reads`,
-  `index/wall-us`, `index/cpu-us`, `index/memory-bytes`,
-  and `line-buffer-memory-bytes`.
-* The `humanize_duration()` SQL function now preserves
-  nanosecond inputs: a value like `0.0000001` (100 ns)
-  renders as `"100ns"` instead of being floored to
-  `"0s"`.
 * Added support for "named" searches, which stay active
   and highlighted while other searches are run. This
   allows several patterns to be tracked at the same time.
@@ -201,13 +120,29 @@ Features:
   must be a valid SQL identifier.
   Named searches are saved in the session and included
   in the output of `:export-session-to`.
+* The details overlay now shows per-column statistics for
+  the focused message.  Numeric columns get a `min..max of
+  N` range summary on the value line, plus a `p50/p90/p99`
+  percentile sub-line for columns with enough samples to
+  characterize the distribution shape.  Identifier and
+  metrics-text columns get an estimated distinct-value
+  count (`~K distinct of N`).  Distinct counts are computed
+  from a HyperLogLog sketch (~4 KB per text column,
+  ~1.6% standard error).  Stats render in the column's
+  declared unit when one is set.
+* Installing files with the `-i` option will now
+  validate log format, configuration files, and SQL
+  files before installation.
+* Files inside Kubernetes containers can now be opened using
+  the same syntax as `kubectl cp`, with an optional container
+  name: `namespace/pod[/container]:/path/to/file`.  This works
+  like the existing SSH-based mechanism where the "tailer"
+  is transferred to the remote and serves up the files, except
+  `kubectl exec` is used with the current context.
 * Added the `:show-only-in-timeline` command to show
   only the given row type(s) in the timeline view and
   hide all the others.  If no arguments are given,
   only the type of the focused row is shown.
-* Installing files with the `-i` option will now
-  validate log format, configuration files, and SQL
-  files before installation.
 * Added the `file split <path>` management command to
   split a large log file into smaller files that lnav
   can fully index.  Files are only split between log
@@ -227,24 +162,120 @@ Features:
   only write the messages in a time range.  They
   accept the same kinds of times as the `-S` and `-U`
   options.
-* The external-access server is now started automatically
-  when lnav runs with the TUI, on a port picked by the OS
-  and with a random API key.  The `:external-access`
-  command can still be used to pick the port, key, or
-  instance name.  So that clients, like editor plugins,
-  can find a running instance, each one writes a discovery
-  file to `~/.lnav/external-access/<pid>.json` that
-  contains its URL, API key, name, current directory, and
-  the paths given on the command-line.  The
-  `lnav -m instances list` management command prints the
-  running instances and can narrow them down by name,
-  directory, or path.  An editor plugin that polls lnav
-  can also ask to be sent the files that lnav would
-  otherwise open with the external editor command.
-  When a client, like a browser page or an editor
-  plugin, starts polling the server, a message is shown
-  and the number of polling clients is displayed next
-  to the globe in the top-right corner.
+* Added the `:write-html-to` command to write the top view
+  (or the one given with `--view`) as an HTML fragment, a
+  `<pre>` element that can be put in a larger document.
+  The lines are styled with the CSS classes from the
+  current theme, whose rules are returned by the
+  `lnav_theme_css()` SQL function, so the output looks
+  like what is shown on the screen.
+* A script sent to the external-access server's `/api/exec`
+  can put its SQL results in the regular DB view, instead of
+  a view of its own, with an `X-Lnav-Db-View: shared`
+  header, so a client can show them with `:spectrogram`.
+* Added the `:filter-in-statement` and `:filter-out-statement`
+  commands to filter the messages logged by one log statement.
+  They take the source file and line (e.g.
+  `:filter-out-statement com/example/net/Server.java:42`) and
+  are processed once the source has been added with
+  `:add-source-path`.  At the prompt, the focused message's
+  statement is suggested, and TAB completes the statements of
+  the messages on the screen, and the statement filters for
+  the other commands.  In the filters panel, `I` and `O` create
+  them the same way.
+* A script sent to the external-access server's `/api/exec`
+  can be limited to the effects listed in an
+  `X-Lnav-Allow-Effects` header (e.g. `read, output, view`):
+  commands with any other effect fail the request with a 403
+  instead of running, even when run by `:eval` or a script.
+  SQL that changes data needs `view`, and writing to a file
+  instead of the response, `shell_exec()`, `fstat()`,
+  `ATTACH`, `VACUUM INTO`, `CREATE TRIGGER`, `CREATE VIEW`,
+  and pragmas that change a setting need `external`, including
+  SQL in commands like `:filter-expr`.  A header naming an
+  unknown effect, or one lnav can't read, fails the request
+  with a 400.  A failed request's JSON has a `type` that says
+  what kind of error it was, like `effect-refused`,
+  `file-not-found`, `busy`, or `script-failed`, and its HTTP
+  status comes from that type, instead of always being a 500.
+  The types are listed in the `error_type` rows of the
+  `lnav_help` table.
+* A request to the external-access server with an `X-Lnav-`
+  header that lnav doesn't read (e.g. from a later version, or
+  misspelled), or an `X-Lnav-Db-View` value other than `shared`,
+  now fails with a 400 instead of running as if the header
+  weren't there.
+* The FILES panel now reports per-file indexing cost: an
+  `Index Time` row shows cumulative wall-clock vs.
+  thread-CPU spent indexing the file.  In addition,
+  `Index Memory` and `Line Buffer` rows show allocations
+  for indexing and I/O-cache.  The same data is queryable
+  as a JSON object through the new `stats` column on the
+  `lnav_file` SQL vtab, with keys `polls`, `reads`,
+  `index/wall-us`, `index/cpu-us`, `index/memory-bytes`,
+  and `line-buffer-memory-bytes`.
+
+Metrics Support:
+
+* Added a built-in `metrics_log` format that recognizes CSV
+  files whose first column header is `Time`/`Timestamp`/`ts`/
+  `Date...` and whose subsequent rows begin with a parseable
+  timestamp, including a number since the epoch in seconds,
+  milliseconds, microseconds, or nanoseconds.  Each row is
+  rendered with a timestamp and a `<column>=<value>` pair for
+  each column.  Text columns, like a host name, are shown as
+  they are.  Rows from multiple files that have the same
+  timestamp are merged into a single line.  Numeric values are
+  right-aligned and decorated with reverse-video bars
+  proportional to each column's observed min/max range.  When
+  the row is focused, an overlay below it labels each column
+  with the source file name.  When metrics files are loaded
+  along with other logs, the nearest row of metrics above the
+  messages at the top of the LOG view is kept at the top, so
+  the metrics for that time stay in sight.
+* Added the `all_metrics` SQL virtual table, a long-format
+  view across every open metrics file.  The `metric` column
+  contains the name of the metric and `value` contains its
+  value.  The hidden `kind` column says whether the metric
+  is a `counter` or a `gauge`, `change` has a counter's
+  change since its previous sample, and `log_time_usecs`
+  has the sample's time in microseconds.  Constraints on
+  `log_time`, `log_time_usecs`, and `metric` narrow the
+  scan, so a query for a short time range or for a few
+  metrics doesn't read every sample.
+* Added support for JSON-lines metrics logs where there
+  is one sample of a metric per line.  A log like this
+  can be described using a log format with a `metric`
+  section.  The section gives the fields with the name,
+  value, and kind of each sample.  The metrics for a
+  timestamp are then folded into single line for display.
+* Added the `lnav_file_metrics` SQL table, which lists the
+  metrics in each open metrics file with their kind,
+  statistics, and the times of their first and last
+  samples.  It is made from what was kept while indexing,
+  so it is quick to query.  The `lnav_format_metrics`
+  table lists the `display` entries of the loaded formats
+  and whether each is on the line now.  The fields from a
+  format's `metric` section have the `metric-name`,
+  `metric-value`, and `metric-kind` roles in
+  `lnav_format_values`.
+* The TIMELINE view now supports overlaying metric
+  sparklines at the top of the view.  The following commands
+  can be used to manage this:
+  - `:timeline-metric [<source>.]<metric>` picks a column
+    from any loaded metrics file
+  - `:timeline-metric-sql <label> <query>` takes an
+    arbitrary `SELECT log_time, value FROM ...` that can
+    target any table, including search-table columns.
+  - `:clear-timeline-metric <label>` removes metrics.
+  Up to four metrics can be added.
+
+SQLite Changes:
+
+* The `humanize_duration()` SQL function now preserves
+  nanosecond inputs: a value like `0.0000001` (100 ns)
+  renders as `"100ns"` instead of being floored to
+  `"0s"`.
 * Added the `lnav_file_value_stats` SQL table, which has
   the statistics for each value in an open log file that
   are shown in the details overlay: the count, min, max,
@@ -278,13 +309,6 @@ Features:
   `log_time_msecs`, it is available as the `:log_time_usecs`
   variable in filter expressions, and a query result with a
   `log_time_usecs` column can be shown in a spectrogram.
-* Added the `:write-html-to` command to write the top view
-  (or the one given with `--view`) as an HTML fragment, a
-  `<pre>` element that can be put in a larger document.
-  The lines are styled with the CSS classes from the
-  current theme, whose rules are returned by the
-  `lnav_theme_css()` SQL function, so the output looks
-  like what is shown on the screen.
 * Added the `lnav_view_lines()` SQL table-valued function
   to get the rendered lines of a view.  It takes the view
   name, an optional range of lines, an output format, and
@@ -316,32 +340,6 @@ Features:
   message says it was logged from (e.g. `lnav.cc:7`) in
   one with a `data-lnav-src` attribute, so a client that
   shows them another way can find or leave out that text.
-* A script sent to the external-access server's `/api/exec`
-  can put its SQL results in the regular DB view, instead of
-  a view of its own, with an `X-Lnav-Db-View: shared`
-  header, so a client can show them with `:spectrogram`.
-* The `all_logs` table has a hidden `log_format_values` column
-  with the values the message's log format extracted, as a
-  JSON object of the non-null ones, so a query over messages
-  from several formats can still get at their fields (e.g.
-  `jget(log_format_values, '/xid')`).
-* Added the `log_stmt_stats` table to get, for each log
-  statement found by log2src (see `:add-source-path`), the
-  number of messages it produced in the LOG view, the times of
-  its first and last messages, and a histogram of when they
-  were logged.  Querying the table starts a background task
-  that maps every message to its statement once; after that,
-  the counts follow the LOG view's filters and new lines
-  without matching the messages again, which makes them fast
-  enough for logs with millions of messages.  The `var_schema`
-  column is a JSON Schema for each statement's argument values,
-  derived from a sample of its messages: the source expression,
-  the narrowest type that covers the values (`number` or
-  `string`), and a `format` of `measure` for strings that
-  are numbers with units, like `4.5ms`.  Once the messages are
-  mapped, `all_logs` reads `log_msg_src` and `log_msg_schema`
-  from that map instead of matching each message again, unless
-  the query also needs `log_msg_format` or `log_msg_values`.
 * Added the `log_msg_schema_rows(schema)` table-valued
   function, which lists the LOG view rows of a statement's
   messages in order, with each row's `msg_index` among
@@ -362,48 +360,6 @@ Features:
   messages are in (`NULL` when they are in more than one).
   These names are now reserved, so a format can't define
   values with them.
-* Added the `:filter-in-statement` and `:filter-out-statement`
-  commands to filter the messages logged by one log statement.
-  They take the source file and line (e.g.
-  `:filter-out-statement com/example/net/Server.java:42`) and
-  are processed once the source has been added with
-  `:add-source-path`.  At the prompt, the focused message's
-  statement is suggested, and TAB completes the statements of
-  the messages on the screen, and the statement filters for
-  the other commands.  In the filters panel, `I` and `O` create
-  them the same way.
-* Added the `lnav_help` table that contains the documentation
-  for lnav's:
-
-  * commands
-  * SQL functions and keywords
-  * SQLite virtual tables
-  * PRQL transforms
-
-  This should make it easier for agents to figure out what is
-  available in the running build of lnav.
-* A script sent to the external-access server's `/api/exec`
-  can be limited to the effects listed in an
-  `X-Lnav-Allow-Effects` header (e.g. `read, output, view`):
-  commands with any other effect fail the request with a 403
-  instead of running, even when run by `:eval` or a script.
-  SQL that changes data needs `view`, and writing to a file
-  instead of the response, `shell_exec()`, `fstat()`,
-  `ATTACH`, `VACUUM INTO`, `CREATE TRIGGER`, `CREATE VIEW`,
-  and pragmas that change a setting need `external`, including
-  SQL in commands like `:filter-expr`.  A header naming an
-  unknown effect, or one lnav can't read, fails the request
-  with a 400.  A failed request's JSON has a `type` that says
-  what kind of error it was, like `effect-refused`,
-  `file-not-found`, `busy`, or `script-failed`, and its HTTP
-  status comes from that type, instead of always being a 500.
-  The types are listed in the `error_type` rows of the
-  `lnav_help` table.
-* A request to the external-access server with an `X-Lnav-`
-  header that lnav doesn't read (e.g. from a later version, or
-  misspelled), or an `X-Lnav-Db-View` value other than `shared`,
-  now fails with a 400 instead of running as if the header
-  weren't there.
 * Added the `percentile_disc(value, p)` SQL aggregate function,
   which returns the value at the p-th percentile by the
   nearest-rank method, so the result is always one of the
@@ -454,6 +410,47 @@ Features:
   could not tell, like for a `printf()`.  When a message
   matches more than one statement equally well, the one with
   the same level as the message is now chosen.
+* Added the `lnav_help` table that contains the documentation
+  for lnav's:
+
+  * commands
+  * SQL functions and keywords
+  * SQLite virtual tables
+  * PRQL transforms
+
+  This should make it easier for agents to figure out what is
+  available in the running build of lnav.
+* The `all_logs` table has a hidden `log_format_values` column
+  with the values the message's log format extracted, as a
+  JSON object of the non-null ones, so a query over messages
+  from several formats can still get at their fields (e.g.
+  `jget(log_format_values, '/xid')`).
+* Added the `log_stmt_stats` table to get, for each log
+  statement found by log2src (see `:add-source-path`), the
+  number of messages it produced in the LOG view, the times of
+  its first and last messages, and a histogram of when they
+  were logged.  Querying the table starts a background task
+  that maps every message to its statement once; after that,
+  the counts follow the LOG view's filters and new lines
+  without matching the messages again, which makes them fast
+  enough for logs with millions of messages.  The `var_schema`
+  column is a JSON Schema for each statement's argument values,
+  derived from a sample of its messages: the source expression,
+  the narrowest type that covers the values (`number` or
+  `string`), and a `format` of `measure` for strings that
+  are numbers with units, like `4.5ms`.  Once the messages are
+  mapped, `all_logs` reads `log_msg_src` and `log_msg_schema`
+  from that map instead of matching each message again, unless
+  the query also needs `log_msg_format` or `log_msg_values`.
+
+Log Format Changes:
+
+* Log format value definitions now accept a `unit` object
+  with `suffix` and `divisor` properties.  `suffix` specifies
+  how numeric fields are humanized. `divisor` normalizes
+  the raw value to the base unit implied by `suffix` —
+  e.g. a field storing milliseconds with `"suffix": "s"`
+  declares `"divisor": 1000`.
 * Added the `%E` time format specifier that can be used for
   "elapsed time" in seconds.  Elapsed time timestamps must
   then be paired with an "anchor" log message that contains
@@ -469,12 +466,6 @@ Features:
   rendered with the element's `default-value`, the same as
   a missing field.  Fields with a `null` value now always
   use the `default-value` instead of displaying "null".
-* Files inside Kubernetes containers can now be opened using
-  the same syntax as `kubectl cp`, with an optional container
-  name: `namespace/pod[/container]:/path/to/file`.  This works
-  like the existing SSH-based mechanism where the "tailer"
-  is transferred to the remote and serves up the files, except
-  `kubectl exec` is used with the current context.
 
 Interface Changes:
 * Marked lines are now always shown, even when a filter would
@@ -484,9 +475,24 @@ Interface Changes:
   The time range set by `:hide-lines-before`/`:hide-lines-after`,
   hidden files, and row types hidden by `:hide-in-timeline` still
   apply.  Unmarking a line that a filter matches hides it.
-* The `/tuning/remote/ssh/transfer-command` configuration
-  property is no longer used.  The tailer is transferred by a
-  built-in script that needs `head` on the remote host.
+* The external-access server is now started automatically
+  when lnav runs with the TUI, on a port picked by the OS
+  and with a random API key.  The `:external-access`
+  command can still be used to pick the port, key, or
+  instance name.  So that clients, like editor plugins,
+  can find a running instance, each one writes a discovery
+  file to `~/.lnav/external-access/<pid>.json` that
+  contains its URL, API key, name, current directory, and
+  the paths given on the command-line.  The
+  `lnav -m instances list` management command prints the
+  running instances and can narrow them down by name,
+  directory, or path.  An editor plugin that polls lnav
+  can also ask to be sent the files that lnav would
+  otherwise open with the external editor command.
+  When a client, like a browser page or an editor
+  plugin, starts polling the server, a message is shown
+  and the number of polling clients is displayed next
+  to the globe in the top-right corner.
 * Moving horizontally now defaults to moving to the
   next "column" in the content instead of half the
   width of the view.  This should make it easier to
@@ -523,6 +529,11 @@ Performance:
 * Opening remote files is faster: the tailer is now transferred
   and started over a single connection instead of two or three,
   and file contents are compressed when they are sent back.
+
+Deprecations:
+* The `/tuning/remote/ssh/transfer-command` configuration
+  property is no longer used.  The tailer is transferred by a
+  built-in script that needs `head` on the remote host.
 
 Bug Fixes:
 * Bookmarks in the TEXT view should be more stable.

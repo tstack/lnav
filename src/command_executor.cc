@@ -384,8 +384,7 @@ bind_sql_parameters(exec_context& ec, sqlite3_stmt* stmt)
                         "Cannot bind variable: %s because there is no "
                         "active label source",
                         name);
-                    retval[name] = string_fragment::from_c_str(
-                        db_label_source::NULL_STR);
+                    retval[name] = db_label_source::NULL_STR;
                 } else {
                     auto zoom_level
                         = ec.ec_label_source_stack.back()->get_zoom_level();
@@ -418,8 +417,7 @@ bind_sql_parameters(exec_context& ec, sqlite3_stmt* stmt)
                         break;
                     case value_kind_t::VALUE_NULL:
                         sqlite3_bind_null(stmt, lpc + 1);
-                        retval[name] = string_fragment::from_c_str(
-                            db_label_source::NULL_STR);
+                        retval[name] = db_label_source::NULL_STR;
                         break;
                     default:
                         sqlite3_bind_text(stmt,
@@ -434,8 +432,7 @@ bind_sql_parameters(exec_context& ec, sqlite3_stmt* stmt)
         } else {
             sqlite3_bind_null(stmt, lpc + 1);
             log_warning("Could not bind variable: %s", name);
-            retval[name]
-                = string_fragment::from_c_str(db_label_source::NULL_STR);
+            retval[name] = db_label_source::NULL_STR;
         }
     }
 
@@ -499,9 +496,9 @@ struct sql_resource_usage {
             += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0);
         this->sru_autoindexes
             += sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_AUTOINDEX, 0);
-        this->sru_stmt_mem = std::max(
-            this->sru_stmt_mem,
-            sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_MEMUSED, 0));
+        this->sru_stmt_mem
+            = std::max(this->sru_stmt_mem,
+                       sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_MEMUSED, 0));
     }
 
     void log(sqlite3* db) const
@@ -1363,7 +1360,7 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
         }
     }
 
-    dls.dls_row_cursors.push_row(dls.dls_cell_container.end_cursor());
+    dls.dls_row_cursors.push_row(dls.dls_cell_container.begin_row());
     dls.dls_push_column = 0;
     for (int lpc = 0; lpc < ncols; lpc++) {
         const auto value_type = sqlite3_column_type(stmt, lpc);
@@ -1374,10 +1371,12 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
             case SQLITE_INTEGER:
                 value = (int64_t) sqlite3_column_int64(stmt, lpc);
                 hm.hm_align = text_align_t::end;
+                hm.hm_non_null += 1;
                 break;
             case SQLITE_FLOAT:
                 value = sqlite3_column_double(stmt, lpc);
                 hm.hm_align = text_align_t::end;
+                hm.hm_non_null += 1;
                 break;
             case SQLITE_NULL:
                 value = null_value_t{};
@@ -1400,24 +1399,20 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
                     } else if (!hm.hm_graphable.has_value()) {
                         hm.hm_graphable = false;
                     }
+                    if (hm.hm_sub_type == 0 && hm.hm_non_null < 500) {
+                        auto* raw_value = sqlite3_column_value(stmt, lpc);
+                        hm.hm_sub_type = sqlite3_value_subtype(raw_value);
+                        if (hm.hm_sub_type != 0) {
+                            hm.hm_column_type = SQLITE_TEXT;
+                        }
+                    }
                 }
+                hm.hm_non_null += 1;
                 value = frag;
                 break;
             }
         }
         dls.push_column(value);
-        if ((hm.hm_column_type == SQLITE_TEXT
-             || hm.hm_column_type == SQLITE_NULL)
-            && hm.hm_sub_type == 0)
-        {
-            switch (value_type) {
-                case SQLITE_TEXT:
-                    auto* raw_value = sqlite3_column_value(stmt, lpc);
-                    hm.hm_column_type = SQLITE_TEXT;
-                    hm.hm_sub_type = sqlite3_value_subtype(raw_value);
-                    break;
-            }
-        }
         if (set_vars && !ec.ec_local_vars.empty() && !ec.ec_dry_run) {
             if (sql_ident_needs_quote(hm.hm_name.c_str())) {
                 continue;
@@ -1702,17 +1697,18 @@ exec_context::check_effect(help_effect_t effect,
              what.c_str(),
              help_effect_name(effect));
     auto um = lnav::console::user_message::error(
-                  attr_line_t().append(lnav::roles::symbol(what)).append(
-                      " is not allowed here"))
-                  .with_reason(attr_line_t(why.empty() ? "" : why + ", so ")
-                                   .append("its effect is ")
-                                   .append_quoted(help_effect_name(effect))
-                                   .append(", and only these are allowed: ")
-                                   .append(allowed.empty()
-                                               ? std::string("none")
-                                               : fmt::format(
-                                                     FMT_STRING("{}"),
-                                                     fmt::join(allowed, ", "))))
+                  attr_line_t()
+                      .append(lnav::roles::symbol(what))
+                      .append(" is not allowed here"))
+                  .with_reason(
+                      attr_line_t(why.empty() ? "" : why + ", so ")
+                          .append("its effect is ")
+                          .append_quoted(help_effect_name(effect))
+                          .append(", and only these are allowed: ")
+                          .append(allowed.empty()
+                                      ? std::string("none")
+                                      : fmt::format(FMT_STRING("{}"),
+                                                    fmt::join(allowed, ", "))))
                   .with_help(
                       "the X-Lnav-Allow-Effects header of an external-access "
                       "request lists the effects its commands may have; see "

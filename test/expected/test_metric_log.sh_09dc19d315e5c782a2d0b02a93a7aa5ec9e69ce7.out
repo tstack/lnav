@@ -1,7 +1,7 @@
 source,metric,shown
-logfile_json_metrics,cpu.pct,0
-logfile_json_metrics,disk.pct,0
-logfile_json_metrics,mem.used{host=a},1
-logfile_json_metrics,mem.used{host=b},1
-logfile_json_metrics,queue.depth,0
-logfile_json_metrics,requests,1
+logfile_json_metrics.json,cpu.pct,0
+logfile_json_metrics.json,disk.pct,0
+logfile_json_metrics.json,mem.used{host=a},1
+logfile_json_metrics.json,mem.used{host=b},1
+logfile_json_metrics.json,queue.depth,0
+logfile_json_metrics.json,requests,1

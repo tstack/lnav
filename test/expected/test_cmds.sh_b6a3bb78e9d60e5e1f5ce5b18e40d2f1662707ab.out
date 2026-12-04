@@ -2190,9 +2190,9 @@ For support questions, email:
 ══════════════════════════════════════════════════════════════════════
   Add a sparkline to the timeline view header for the given metric
 [4mParameter[0m
-  [4mname[0m   The metric name in 'source.metric' form, as it
-         appears in the all_metrics table. Existing labels are
-         replaced.
+  [4mname[0m   The metric name in 'source.metric' form, where the
+         source is the file name without its extension. Existing
+         labels are replaced.
 [4mSee Also[0m
   [1m:clear-all-sticky-headers[0m, [1m:clear-timeline-metric[0m, [1m:enable-word-wrap[0m, 
   [1m:hide-fields[0m, [1m:redraw[0m, [1m:set-text-view-mode[0m, [1m:spectrogram[0m, 

@@ -540,6 +540,24 @@ public:
     virtual bool metrics_are_columns() const { return true; }
 
     /**
+     * Whether scan() adds the samples of each line it matches to the batch
+     * context's sbc_metric_samples: all of them, with every column of a
+     * format whose metrics are columns, so that the file can cache them.
+     */
+    virtual bool scans_metric_samples() const { return false; }
+
+    /**
+     * The meta that the samples of the metric `name` get their hidden flags
+     * from, which the user can change with :hide-fields, or null if they
+     * never change.  It lasts as long as the format does.
+     */
+    virtual const logline_value_meta* get_metric_hidden_source(
+        intern_string_t name) const
+    {
+        return nullptr;
+    }
+
+    /**
      * Whether a field holds part of a metric sample (its name, value or
      * kind) when the metrics are not columns, so the field is shown with
      * the samples rather than as a field of its own.

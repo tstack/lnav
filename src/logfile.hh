@@ -62,6 +62,7 @@
 #include "file_options.hh"
 #include "line_buffer.hh"
 #include "log_format_fwd.hh"
+#include "metric_cache.hh"
 #include "logfile_fwd.hh"
 #include "mapbox/variant.hpp"
 #include "safe/safe.h"
@@ -145,6 +146,9 @@ struct logfile_activity {
     // is an I/O cache with very different sizing dynamics than the
     // indexed view.
     size_t la_line_buffer_memory_bytes{0};
+    // Approximate per-file memory held by the metric cache, including the
+    // samples staged for it and the meta of the cached metrics.
+    size_t la_metric_cache_memory_bytes{0};
 };
 
 /**
@@ -1222,6 +1226,15 @@ public:
     std::optional<logline_value> metric_sample_as_shown(
         const logline_value& sample, std::optional<double> prev_total) const;
 
+    /**
+     * The metric samples on the line at `line_number`, as the format's
+     * get_metric_values() gives them, from the file's metric cache.  The
+     * values have no lv_origin.  Returns false when the cache does not have
+     * the line, which then has to be read.
+     */
+    bool get_cached_metric_values(size_t line_number,
+                                  std::vector<logline_value>& out) const;
+
     /** The number in a metric sample, or nullopt if it is not a number. */
     static std::optional<double> metric_sample_number(const logline_value& lv);
 
@@ -1539,6 +1552,48 @@ private:
     safe_notes lf_notes;
     std::vector<logline_value_stats> lf_value_stats;
     metric_table lf_metrics;
+    metric_cache lf_metric_cache;
+    /**
+     * The samples of the lines past the cache's rows, by position in
+     * lf_index.  They are kept out of the cache until rebuild_index() can no
+     * longer roll their lines back.
+     */
+    std::vector<scanned_metric_sample> lf_staged_metric_samples;
+    /** The meta of each column, for a format whose metrics are columns. */
+    mutable std::vector<logline_value_meta> lf_metric_cache_metas;
+    /**
+     * The field visibility generation lf_metric_cache_metas' hidden flags
+     * are from, or nullopt when they have not been worked out yet.
+     */
+    mutable std::optional<size_t> lf_metric_cache_metas_visibility;
+    /**
+     * The meta of each metric, for a format whose metrics are not columns,
+     * and where its hidden flags are kept up to date.
+     */
+    struct cached_metric_meta {
+        logline_value_meta cmm_meta;
+        const logline_value_meta* cmm_hidden_source;
+    };
+    mutable std::unordered_map<intern_string_t,
+                               cached_metric_meta,
+                               intern_ptr_hasher>
+        lf_metric_cache_name_metas;
+    /** The format lf_metric_cache_name_metas points into. */
+    mutable const log_format* lf_metric_cache_names_format{nullptr};
+
+    /** The first line the next rebuild_index() rolls back and scans again. */
+    size_t rollback_start() const;
+
+    void reset_metric_cache();
+
+    /** Drops the staged samples of the lines from `line_count` on. */
+    void rollback_metric_cache(size_t line_count);
+
+    /**
+     * Moves the staged samples and then the batch's into the cache, up to
+     * rollback_start(), and stages the rest.
+     */
+    void update_metric_cache(scan_batch_context& sbc);
     struct metric_display_widths {
         size_t mdw_value;
         size_t mdw_line;

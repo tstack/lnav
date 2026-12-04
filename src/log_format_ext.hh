@@ -32,6 +32,7 @@
 #ifndef lnav_log_format_ext_hh
 #define lnav_log_format_ext_hh
 
+#include <atomic>
 #include <list>
 #include <string>
 #include <unordered_map>
@@ -471,11 +472,84 @@ public:
         };
 
         /**
+         * Identifies md_display for display_settings_for()'s per-thread
+         * memo of the settings worked out for each metric name, which only
+         * depend on the name and md_display.  build() gives the format a
+         * new id once md_display is loaded.  The copies of the format made
+         * for each file have the same md_display, so they share the id.
+         */
+        uint64_t md_settings_id{next_settings_id()};
+
+        static uint64_t next_settings_id()
+        {
+            static std::atomic<uint64_t> NEXT_ID{1};
+            return NEXT_ID.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        /**
+         * What md_display says about the metric `name`, worked out by
+         * compute_display_settings() and remembered for each name.
+         */
+        display_settings display_settings_for(intern_string_t name) const
+        {
+            struct memo_key_hasher {
+                size_t operator()(
+                    const std::pair<uint64_t, intern_string_t>& key) const
+                {
+                    // Interned strings are unique, so their address is.
+                    return std::hash<uint64_t>{}(key.first) * 31
+                        + std::hash<const void*>{}(key.second.unwrap());
+                }
+            };
+            // Per thread, since files are scanned on several at once.
+            thread_local std::unordered_map<std::pair<uint64_t, intern_string_t>,
+                                            display_settings,
+                                            memo_key_hasher>
+                MEMO;
+
+            // The names of labeled series are unbounded, as are the ids of
+            // formats that have been reloaded, so the memo is limited.
+            static constexpr size_t MAX_MEMO_SIZE = 4096;
+
+            const auto key = std::make_pair(this->md_settings_id, name);
+            auto iter = MEMO.find(key);
+            if (iter == MEMO.end()) {
+                if (MEMO.size() >= MAX_MEMO_SIZE) {
+                    MEMO.clear();
+                }
+                iter = MEMO.emplace(key,
+                                    this->compute_display_settings(
+                                        name.to_string_fragment()))
+                           .first;
+            }
+            return iter->second;
+        }
+
+        /** Whether a field holds a sample's name, value or kind. */
+        bool is_sample_field(intern_string_t name) const
+        {
+            return this->is_defined()
+                && (name == this->md_name_field || name == this->md_value_field
+                    || name == this->md_kind_field);
+        }
+
+        bool is_counter_kind(string_fragment kind) const
+        {
+            for (const auto& ck : this->md_counter_kinds) {
+                if (kind == ck) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+    private:
+        /**
          * Each setting is from the first entry of md_display with a name
          * that matches the metric and has it, or else the first entry with
          * a pattern that does.
          */
-        display_settings display_settings_for(string_fragment name) const
+        display_settings compute_display_settings(string_fragment name) const
         {
             display_settings retval;
             auto take = [&retval](const metric_display_def& mdd) {
@@ -500,16 +574,6 @@ public:
                 }
             }
             return retval;
-        }
-
-        bool is_counter_kind(string_fragment kind) const
-        {
-            for (const auto& ck : this->md_counter_kinds) {
-                if (kind == ck) {
-                    return true;
-                }
-            }
-            return false;
         }
     };
 
@@ -571,12 +635,17 @@ public:
         return !this->elf_metric.is_defined();
     }
 
+    bool scans_metric_samples() const override
+    {
+        return this->elf_metric.is_defined();
+    }
+
+    const logline_value_meta* get_metric_hidden_source(
+        intern_string_t name) const override;
+
     bool is_metric_sample_field(intern_string_t name) const override
     {
-        return this->elf_metric.is_defined()
-            && (name == this->elf_metric.md_name_field
-                || name == this->elf_metric.md_value_field
-                || name == this->elf_metric.md_kind_field);
+        return this->elf_metric.is_sample_field(name);
     }
 
     std::optional<logline_value_meta> get_metric_meta(

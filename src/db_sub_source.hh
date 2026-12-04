@@ -41,6 +41,7 @@
 
 #include "ArenaAlloc/arenaalloc.h"
 #include "base/cell_container.hh"
+#include "base/date_time_scanner.hh"
 #include "base/file_range.hh"
 #include "base/lnav.resolver.hh"
 #include "base/sparse_cursor_container.hh"
@@ -161,6 +162,7 @@ public:
         int hm_column_type{SQLITE3_TEXT};
         unsigned int hm_sub_type{0};
         bool hm_hidden{false};
+        size_t hm_non_null{0};
         std::optional<bool> hm_graphable;
         size_t hm_column_size{0};
         text_align_t hm_align{text_align_t::start};
@@ -203,6 +205,12 @@ public:
     lnav::sparse_cursor_container<> dls_row_cursors;
     size_t dls_push_column{0};
     std::vector<std::chrono::microseconds> dls_time_column;
+    /**
+     * Parses the time column's text.  Kept for the whole result so that it
+     * stays locked onto the column's format instead of trying every format
+     * for each row.
+     */
+    date_time_scanner dls_time_scanner;
     std::vector<size_t> dls_cell_width;
     size_t dls_time_column_index{SIZE_MAX};
     /** Whether the time column's integers are microseconds (log_time_usecs). */
@@ -217,7 +225,7 @@ public:
     string_attrs_t dls_ansi_attrs;
     int dls_step_rc{SQLITE_OK};
 
-    static const unsigned char NULL_STR[];
+    static constexpr string_fragment NULL_STR = "<NULL>"_frag;
 };
 
 class db_overlay_source : public list_overlay_source {

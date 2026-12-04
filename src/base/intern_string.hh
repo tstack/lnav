@@ -1464,6 +1464,18 @@ struct intern_hasher {
     }
 };
 
+/**
+ * Hashes an interned string by its address, which is unique to its text.
+ * Faster than intern_hasher, but the order of a map's entries then changes
+ * from run to run.
+ */
+struct intern_ptr_hasher {
+    size_t operator()(const intern_string_t& is) const
+    {
+        return std::hash<const void*>{}(is.unwrap());
+    }
+};
+
 namespace lnav {
 inline std::error_code
 from_errno()

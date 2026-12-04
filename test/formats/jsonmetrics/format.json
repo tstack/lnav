@@ -4,7 +4,7 @@
         "title": "Test JSON metrics log",
         "description": "A log with one metric sample per line, named in the data",
         "file-type": "json",
-        "file-pattern": "logfile_json_metrics(_restart|_order)?\\.json",
+        "file-pattern": "logfile_json_metrics(_restart|_order|_no_samples)?\\.json",
         "line-format": [
             {
                 "field": "__timestamp__"

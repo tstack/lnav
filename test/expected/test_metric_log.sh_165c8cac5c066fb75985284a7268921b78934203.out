@@ -1,7 +1,7 @@
 2026-11-17T06:00:10Z  cpu.pct=[7m [0m   12.50%  heap.used.bytes{host=a}=[7m     2.1MB[0m  net.sent.bytes=[7m [0m    3.0KB
 [4m▌ Line 1 parser details.[0m
  Received Time: [1m2026-11-17T06:00:10.000000+0000[0m — [1min the future[0m  Format: [1m%Y-%m-%dT%H:%M:%S%z[0m  Default Zone: [32mnone[0m
- [1mPermalink:[0m    #msg000660729b66ae80-v1:e693413f5b5a1d8e55606af592dba348
+ [1mPermalink:[0m    #msg000660729b66ae80-v1:9a9ba8484a6af2063f45f4c9850a5057
  [1mFile:[0m         ]8;;file://{test_dir}/logfile_metric_units.json#L6\[1m{test_dir}/logfile_metric_units.json[0m]8;;\]8;;file://{test_dir}/logfile_metric_units.json#L6\:]8;;\]8;;file://{test_dir}/logfile_metric_units.json#L6\[1m6[0m]8;;\
 [1m Metric samples at this time (5):[0m
    [1m[32m◆[0m cpu.pct         12.50%  [7m [0m         [32m  3%..12.50%[0m

@@ -618,9 +618,9 @@ static lnav::commands::command_t DISPLAY_COMMANDS[] = {
                           "for the given metric")
             .with_parameter(
                 help_text("name",
-                          "The metric name in 'source.metric' form, as it "
-                          "appears in the all_metrics table. Existing "
-                          "labels are replaced.")
+                          "The metric name in 'source.metric' form, where the "
+                          "source is the file name without its extension. "
+                          "Existing labels are replaced.")
                     .with_format(help_parameter_format_t::HPF_TIMELINE_METRIC))
             .with_example(
                 {"To show the cpu_pct column from cpu.csv", "cpu.cpu_pct"})

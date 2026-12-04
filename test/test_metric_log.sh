@@ -56,6 +56,24 @@ run_cap_test ${lnav_test} -n \
     -c ':write-csv-to -' \
     ${test_dir}/logfile_metrics3.csv
 
+# The first data row is cached and the last is parsed on demand.
+cat > "${HOME}/duplicate-metrics.csv" <<'EOF'
+timestamp,cpu,cpu
+2026-04-14T10:00:00,1,11
+2026-04-14T10:00:01,2,22
+EOF
+run_test ${lnav_test} -n \
+    -c ";SELECT metric, value, raw_value FROM all_metrics ORDER BY log_time, value" \
+    -c ':write-csv-to -' \
+    "${HOME}/duplicate-metrics.csv"
+check_output "raw_value should come from the corresponding CSV column" <<'EOF'
+metric,value,raw_value
+cpu,1,1
+cpu,11,11
+cpu,2,2
+cpu,22,22
+EOF
+
 # metrics vtab: `raw_value` uses the measure_with_units collator so
 # ORDER BY sorts by magnitude rather than lexicographically (e.g.
 # "1.5MB" > "20.0KB").
@@ -358,6 +376,15 @@ run_cap_test ${lnav_test} -n \
 run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     ${test_dir}/logfile_json_metrics.json
+
+# A JSON log with the format's timestamp field, but without a metric name and
+# a numeric value on any line, is not a metrics log, so the format does not
+# claim it.  Another format may, so only the metrics formats are checked.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT (SELECT count(*) FROM lnav_file WHERE format LIKE 'test_json_metrics%') AS metrics_files, (SELECT count(*) FROM all_metrics) AS samples" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_json_metrics_no_samples.json
 
 # With every display entry hidden, the line shows the metrics that vary,
 # other than the hidden ones.  The format has no line-format, so it gets the

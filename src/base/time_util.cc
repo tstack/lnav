@@ -348,9 +348,6 @@ static const int SECSPERDAY = 24 * SECSPERHOUR;
 static const int YEAR_BASE = 1900;
 static const int EPOCH_WDAY = 4;
 static const int DAYSPERWEEK = 7;
-static const int EPOCH_YEAR = 1970;
-
-static const int year_lengths[2] = {365, 366};
 
 const unsigned short int mon_yday[2][13] = {
     /* Normal years.  */
@@ -397,9 +394,6 @@ convert_log_time_to_local(time_t value)
 struct tm*
 secs2tm(lnav::time64_t tim, struct tm* res)
 {
-    int yleap;
-    const unsigned short int* ip;
-
     /* base decision about std/dst time on current time */
     lnav::time64_t lcltime = tim;
 
@@ -420,34 +414,15 @@ secs2tm(lnav::time64_t tim, struct tm* res)
     if ((res->tm_wday = ((EPOCH_WDAY + days) % DAYSPERWEEK)) < 0)
         res->tm_wday += DAYSPERWEEK;
 
-    /* compute year & day of year */
-    int y = EPOCH_YEAR;
-    if (days >= 0) {
-        for (;;) {
-            yleap = isleap(y);
-            if (days < year_lengths[yleap]) {
-                break;
-            }
-            y++;
-            days -= year_lengths[yleap];
-        }
-    } else {
-        do {
-            --y;
-            yleap = isleap(y);
-            days += year_lengths[yleap];
-        } while (days < 0);
-    }
+    /* compute the date & day of year */
+    const auto ymd = date::year_month_day{date::sys_days{date::days{days}}};
+    const auto mon = static_cast<unsigned>(ymd.month()) - 1;
+    const auto mday = static_cast<unsigned>(ymd.day());
 
-    res->tm_year = y - YEAR_BASE;
-    res->tm_yday = days;
-    ip = mon_yday[isleap(y)];
-    for (y = 11; days < (long int) ip[y]; --y) {
-        continue;
-    }
-    days -= ip[y];
-    res->tm_mon = y;
-    res->tm_mday = days + 1;
+    res->tm_year = static_cast<int>(ymd.year()) - YEAR_BASE;
+    res->tm_mon = mon;
+    res->tm_mday = mday;
+    res->tm_yday = mon_yday[ymd.year().is_leap()][mon] + mday - 1;
 
     res->tm_isdst = 0;
 

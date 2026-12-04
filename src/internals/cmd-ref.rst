@@ -2115,7 +2115,7 @@
   Add a sparkline to the timeline view header for the given metric
 
   **Parameters**
-    * **name\*** --- The metric name in 'source.metric' form, as it appears in the all_metrics table. Existing labels are replaced.
+    * **name\*** --- The metric name in 'source.metric' form, where the source is the file name without its extension. Existing labels are replaced.
 
   **Examples**
     To show the cpu_pct column from cpu.csv:
