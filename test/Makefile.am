@@ -355,6 +355,7 @@ dist_noinst_DATA = \
 	logfile_access_log_dupe.0 \
 	logfile_access_log.0 \
 	logfile_access_log.1 \
+	logfile_access_log_with_mixed_times.0 \
 	logfile_ansi.0 \
 	logfile_ansi.1 \
 	logfile_asterisk.0 \
