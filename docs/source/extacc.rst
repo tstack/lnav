@@ -157,7 +157,10 @@ The following routes are available:
     the only stable field and refers to the focused message in the LOG
     view, along with :code:`view_states/fields`, which changes when the
     fields or metrics that the LOG view shows change, e.g. with
-    :code:`:hide-fields` or :code:`:show-fields`.  The :code:`log_index_seq` field is the :code:`log_index.seq`
+    :code:`:hide-fields` or :code:`:show-fields`, and
+    :code:`view_states/marks`, which changes when messages in the LOG view
+    are marked or unmarked, by a hotkey, a command, SQL, or a session being
+    restored.  The :code:`log_index_seq` field is the :code:`log_index.seq`
     from the previous response.
   * :code:`background_tasks` - A list of background task progress updates.
   * :code:`log_index` - What changed in the LOG view's index since the

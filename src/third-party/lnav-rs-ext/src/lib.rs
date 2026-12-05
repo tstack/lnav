@@ -295,6 +295,9 @@ mod ffi {
         /// Changes when the fields or metrics the LOG view shows change
         /// (`:hide-fields`, `:show-fields`), so a client can read them again.
         pub fields: String,
+        /// Changes when the LOG view's user marks change (set, toggled, or
+        /// cleared), so a client can read the marked messages again.
+        pub marks: String,
     }
 
     #[derive(Serialize, Deserialize, Default)]

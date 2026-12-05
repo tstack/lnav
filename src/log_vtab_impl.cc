@@ -2348,6 +2348,13 @@ private:
     void add_thread_id(string_key tid);
     void add_path(unsigned char op, const std::string& path, bool unique);
     void add_file_line(unsigned char op, sqlite3_value* val);
+    /**
+     * `log_mark = 1` (or `IS 1`): the marked rows, from the view's user
+     * bookmarks, become a row list like `log_line IN (...)`'s, so the scan
+     * visits only them instead of every row.  Any other value is left to
+     * SQLite.
+     */
+    void add_mark(unsigned char op, sqlite3_value* val);
     void add_indexed_column(int col, unsigned char op, sqlite3_value* val);
 
     /**
@@ -2395,8 +2402,9 @@ private:
     const std::vector<vis_line_t>* fc_known_lines{nullptr};
     // The rows the table gave, for some or all of the values.
     std::vector<vis_line_t> fc_table_lines;
-    // The rows of a `log_line IN (...)` list, sorted, without duplicates, or
-    // nullopt without one.
+    // The rows of a `log_line IN (...)` list or of `log_mark = 1` (in both,
+    // when there are both), sorted, without duplicates, or nullopt without
+    // either.
     std::optional<std::vector<vis_line_t>> fc_line_list;
     // The inclusive range of log_file_line from its constraints.
     std::optional<int64_t> fc_file_line_low;
@@ -2661,10 +2669,12 @@ vt_filter_constraints::add_footer(int32_t orig_col,
         case log_footer_columns::file_line:
             this->add_file_line(op, argv[argi]);
             break;
+        case log_footer_columns::mark:
+            this->add_mark(op, argv[argi]);
+            break;
         case log_footer_columns::partition:
         case log_footer_columns::actual_time:
         case log_footer_columns::idle_msecs:
-        case log_footer_columns::mark:
         case log_footer_columns::sticky_mark:
         case log_footer_columns::comment:
         case log_footer_columns::tags:
@@ -3030,6 +3040,40 @@ vt_filter_constraints::add_indexed_column(int col,
             op,
             std::string{value, value_len},
         });
+}
+
+void
+vt_filter_constraints::add_mark(unsigned char op, sqlite3_value* val)
+{
+    if (op != SQLITE_INDEX_CONSTRAINT_EQ && op != SQLITE_INDEX_CONSTRAINT_IS) {
+        return;
+    }
+    const auto type = sqlite3_value_numeric_type(val);
+    if ((type != SQLITE_INTEGER && type != SQLITE_FLOAT)
+        || sqlite3_value_double(val) != 1.0)
+    {
+        // `log_mark = 0` is nearly every row, so a scan is what it needs.
+        return;
+    }
+
+    // The view's user bookmarks are the marked rows, sorted and without
+    // duplicates.  A row they miss would be a row log_mark misses, since
+    // both are kept by textview_curses::set_user_mark() and
+    // logfile_sub_source::text_mark().
+    const auto& bv
+        = this->fc_vt->tc->get_bookmarks()[&textview_curses::BM_USER];
+    std::vector<vis_line_t> lines{bv.bv_tree.begin(), bv.bv_tree.end()};
+    log_debug("log_mark = 1: %zu marked rows", lines.size());
+    if (this->fc_line_list) {
+        std::vector<vis_line_t> both;
+        std::set_intersection(this->fc_line_list->begin(),
+                              this->fc_line_list->end(),
+                              lines.begin(),
+                              lines.end(),
+                              std::back_inserter(both));
+        lines = std::move(both);
+    }
+    this->fc_line_list = std::move(lines);
 }
 
 void
@@ -3715,10 +3759,26 @@ vt_best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
                                             sql_constraint_op_name(op)));
                             break;
                         }
+                        case log_footer_columns::mark: {
+                            // `log_mark = 1` reads the marked rows from the
+                            // view's bookmarks (see add_mark()); SQLite still
+                            // checks the constraint on each row.
+                            if (op == SQLITE_INDEX_CONSTRAINT_EQ
+                                || op == SQLITE_INDEX_CONSTRAINT_IS)
+                            {
+                                argvInUse += 1;
+                                indexes.push_back(constraint);
+                                p_info->aConstraintUsage[lpc].argvIndex
+                                    = argvInUse;
+                                index_desc.emplace_back(
+                                    fmt::format(FMT_STRING("log_mark {} ?"),
+                                                sql_constraint_op_name(op)));
+                            }
+                            break;
+                        }
                         case log_footer_columns::partition:
                         case log_footer_columns::actual_time:
                         case log_footer_columns::idle_msecs:
-                        case log_footer_columns::mark:
                         case log_footer_columns::sticky_mark:
                         case log_footer_columns::comment:
                         case log_footer_columns::tags:

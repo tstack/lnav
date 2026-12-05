@@ -3978,6 +3978,7 @@ logfile_sub_source::set_user_mark(const bookmark_type_t* bm, content_line_t cl)
 {
     this->lss_user_marks[bm].insert_once(cl);
     if (bm == &textview_curses::BM_USER) {
+        this->lss_marks_seq += 1;
         auto* ll = this->find_line(cl);
         if (ll != nullptr) {
             ll->set_mark(true);
@@ -4019,6 +4020,9 @@ logfile_sub_source::text_mark(const bookmark_type_t* bm,
     this->lss_user_marks[bm].apply(cl, added);
     const auto is_user = (bm == &textview_curses::BM_USER);
     const auto is_sticky = (bm == &textview_curses::BM_STICKY);
+    if (is_user) {
+        this->lss_marks_seq += 1;
+    }
     if (is_user || is_sticky) {
         // For metric rows the mark has to fan out to every row in the
         // fan-out group (lead + suppressed siblings) so the state
@@ -4056,6 +4060,9 @@ void
 logfile_sub_source::text_clear_marks(const bookmark_type_t* bm)
 {
     if (bm == &textview_curses::BM_USER) {
+        if (!this->lss_user_marks[bm].empty()) {
+            this->lss_marks_seq += 1;
+        }
         for (auto iter = this->lss_user_marks[bm].bv_tree.begin();
              iter != this->lss_user_marks[bm].bv_tree.end();
              ++iter)

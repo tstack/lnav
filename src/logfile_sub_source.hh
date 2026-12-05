@@ -899,6 +899,13 @@ public:
 
     /** Sequence number of the latest entry in lss_index_changes. */
     uint64_t lss_index_change_seq{0};
+    /**
+     * Changes whenever a message's user mark (BM_USER) is set, toggled, or
+     * cleared, by a hotkey, a command, SQL, or a session being restored.
+     * External clients get it through /api/poll so they can re-read the
+     * marked messages.
+     */
+    uint64_t lss_marks_seq{0};
     std::deque<index_change> lss_index_changes;
 
     void record_index_change(size_t from_row);

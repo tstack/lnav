@@ -164,3 +164,27 @@ run_cap_test ${lnav_test} -n \
     ${test_dir}/logfile_json.json \
     ${test_dir}/logfile_postgres.1 \
     ${test_dir}/logfile_access_log.0
+
+# log_mark = 1 visits only the marked rows, read from the LOG view's
+# bookmarks, instead of every row.  A unary plus keeps the constraint from
+# being pushed down, so the same condition finds the same rows either way:
+# alone, with IS, with a log_line IN list, in reverse with a LIMIT, on a
+# format's table, after unmarking, after a filter renumbers the rows (the
+# marked rows stay visible), and log_mark = 0, which is left to a scan.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_logs SET log_mark = 1 WHERE log_line IN (3, 100, 400, 800)" \
+    -c ";EXPLAIN QUERY PLAN SELECT log_line FROM all_logs WHERE log_mark = 1" \
+    -c ";SELECT \$id, \$parent, replace(\$detail, 'SCAN TABLE', 'SCAN')" \
+    ${test_dir}/logfile_shop_access_log.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_logs SET log_mark = 1 WHERE log_line IN (3, 100, 400, 800)" \
+    -c ";SELECT (SELECT group_concat(log_line) FROM all_logs WHERE log_mark = 1) AS pushed, (SELECT group_concat(log_line) FROM all_logs WHERE +log_mark = 1) AS unpushed, (SELECT group_concat(log_line) FROM all_logs WHERE log_mark IS 1) AS pushed_is, (SELECT group_concat(log_line) FROM all_logs WHERE log_mark = 1 AND log_line IN (3, 4, 400)) AS pushed_in, (SELECT group_concat(log_line) FROM (SELECT log_line FROM all_logs WHERE log_mark = 1 ORDER BY log_line DESC LIMIT 2)) AS pushed_desc, (SELECT group_concat(log_line) FROM access_log WHERE log_mark = 1) AS pushed_format, (SELECT count(*) FROM all_logs WHERE log_mark = 0) AS pushed_zero, (SELECT count(*) FROM all_logs WHERE +log_mark = 0) AS unpushed_zero" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE all_logs SET log_mark = 0 WHERE log_line = 100" \
+    -c ":switch-to-view log" \
+    -c ":filter-out \\s200\\s" \
+    -c ":rebuild" \
+    -c ";SELECT (SELECT count(*) FROM all_logs) AS visible, (SELECT group_concat(log_line) FROM all_logs WHERE log_mark = 1) AS pushed, (SELECT group_concat(log_line) FROM all_logs WHERE +log_mark = 1) AS unpushed" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_shop_access_log.0

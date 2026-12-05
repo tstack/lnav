@@ -335,7 +335,7 @@ std::optional<data_scanner::tokenize_result> data_scanner::tokenize_int(text_for
            }
            return tokenize_result{token_out, cap_all, cap_inner, this->ds_input.sf_string};
        }
-       <init, bol> "<!--" ([^\x00*]|"-"+[^\x00>])* "-"{2,} ">" {
+       <init, bol> "<!--" ([^\x00\-]|"-"[^\x00\-]|"-"{2,}[^\x00>\-])* "-"{2,} ">" {
            CAPTURE(DT_COMMENT);
            if (tf == text_format_t::TF_DIFF) {
                auto sf = this->to_string_fragment(cap_all);

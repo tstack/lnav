@@ -54,6 +54,11 @@ struct view_states {
      * or shown, or a format's metric display list.
      */
     std::string vs_fields;
+    /**
+     * Changes when the LOG view's user marks change, so a client can read
+     * the marked messages again (logfile_sub_source::lss_marks_seq).
+     */
+    std::string vs_marks;
     /** logfile_sub_source::lss_index_change_seq */
     uint64_t vs_log_index_seq{0};
     uint64_t vs_log_row_count{0};
