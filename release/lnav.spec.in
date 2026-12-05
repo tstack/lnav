@@ -14,6 +14,13 @@
 # license that conforms to the Open Source Definition (Version 1.9)
 # published by the Open Source Initiative.
 
+# The distro SQLite is too old for lnav and the rusqlite used by log2src,
+# so a private copy is built and linked statically.
+%global sqlite_year     2026
+%global sqlite_version  3510300
+%global sqlite_sha256   81f5be397049b0cae1b167f2225af7646fc0f82e4a9b3c48c9ea3a533e21d77a
+%undefine _disable_source_fetch
+
 Name:           lnav
 Version:        @@LNAV_VERSION_NUMBER@@
 Release:        0
@@ -24,7 +31,8 @@ URL:            https://lnav.org
 # Git-Clone:    https://github.com/tstack/lnav.git
 # Source:       https://github.com/tstack/%{name}/archive/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 Source:         /github/home/rpmbuild/SOURCES/%{name}-%{version}.tar.gz
-# Source1:      lnav.desktop
+Source1:        https://www.sqlite.org/%{sqlite_year}/sqlite-autoconf-%{sqlite_version}.tar.gz
+# Source2:      lnav.desktop
 BuildRequires:  gcc-toolset-13
 BuildRequires:  gcc-toolset-13-annobin-plugin-gcc
 BuildRequires:  gcc-toolset-13-annobin-annocheck
@@ -41,11 +49,6 @@ BuildRequires:  bzip2-devel
 BuildRequires:  pcre2-devel
 BuildRequires:  rust
 BuildRequires:  zlib-devel
-%if 0%{?suse_version}
-BuildRequires:  sqlite3-devel >= 3.9.0
-%else
-BuildRequires:  sqlite-devel >= 3.9.0
-%endif
 %if 0%{?suse_version} > 0
 BuildRequires:  update-desktop-files
 %endif
@@ -61,14 +64,40 @@ navigating through the file. These features are meant to allow the user to
 quickly and efficiently focus on problems.
 
 %prep
-%autosetup -p1
+echo "%{sqlite_sha256}  %{SOURCE1}" | sha256sum -c -
+%autosetup -p1 -a 1
 
 %build
 source /opt/rh/gcc-toolset-13/enable
+
+SQLITE_ROOT="$PWD/sqlite-root"
+(cd sqlite-autoconf-%{sqlite_version} &&
+    ./configure \
+        --prefix="$SQLITE_ROOT" \
+        --libdir="$SQLITE_ROOT/lib" \
+        --disable-shared \
+        --disable-editline \
+        CFLAGS="%{optflags} \
+            -DSQLITE_ENABLE_COLUMN_METADATA \
+            -DSQLITE_SOUNDEX \
+            -DSQLITE_ENABLE_DBSTAT_VTAB \
+            -DSQLITE_ENABLE_API_ARMOR \
+            -DSQLITE_ENABLE_JSON1 \
+            -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT" &&
+    %make_build &&
+    make install)
+
+# Point libsqlite3-sys (used by log2src) at the same copy.
+export SQLITE3_INCLUDE_DIR="$SQLITE_ROOT/include"
+export SQLITE3_LIB_DIR="$SQLITE_ROOT/lib"
+export SQLITE3_STATIC=1
+export PKG_CONFIG_PATH="$SQLITE_ROOT/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
 autoreconf -fiv
 %configure \
      --disable-silent-rules \
      --disable-static \
+     --with-sqlite3="$SQLITE_ROOT" \
      --with-ncurses || cat config.log
 
 %make_build
