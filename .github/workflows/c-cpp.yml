@@ -32,7 +32,7 @@ jobs:
       - name: make
         run: make -j3
       - name: make check
-        run: env TEST_GIT_INSTALL=1 LNAV_CAP_TIMEOUT=60s make check || (test -e src/tailer/test-suite.log && cat src/tailer/test-suite.log && false) || (test -e test/test-suite.log && cat test/test-suite.log && false)
+        run: env TEST_GIT_INSTALL=1 LNAV_CAP_TIMEOUT=60s make check -j4 || (test -e src/tailer/test-suite.log && cat src/tailer/test-suite.log && false) || (test -e test/test-suite.log && cat test/test-suite.log && false)
       - name: upload cover
         env:
           COVERALLS_REPO_TOKEN: ${{ secrets.COVERALLS_REPO_TOKEN }}
@@ -92,9 +92,9 @@ jobs:
       - name: configure
         run: ./configure --disable-static
       - name: make
-        run: make -j4
+        run: make -j4 RUST_TARGET_DIR=$GITHUB_WORKSPACE/rust-target
       - name: make distcheck
-        run: timeout 30m make distcheck -j4 || (test -e lnav-*/_build/sub/src/tailer/test-suite.log && cat lnav-*/_build/sub/src/tailer/test-suite.log && false) || (test -e lnav-*/_build/sub/test/test-suite.log && cat lnav-*/_build/sub/test/test-suite.log && false)
+        run: timeout 30m make distcheck -j4 RUST_TARGET_DIR=$GITHUB_WORKSPACE/rust-target || (test -e lnav-*/_build/sub/src/tailer/test-suite.log && cat lnav-*/_build/sub/src/tailer/test-suite.log && false) || (test -e lnav-*/_build/sub/test/test-suite.log && cat lnav-*/_build/sub/test/test-suite.log && false)
       - name: Upload a Build Artifact
         uses: actions/upload-artifact@v7
         with:
