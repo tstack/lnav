@@ -702,6 +702,7 @@ EXTRA_DIST = \
     third-party/lnav-rs-ext/Cargo.toml \
     third-party/lnav-rs-ext/cbindgen.toml \
     third-party/lnav-rs-ext/src/lib.rs \
+    third-party/lnav-rs-ext/src/arena.rs \
     third-party/lnav-rs-ext/src/ext_access.rs \
     third-party/type_safe \
     third-party/debug_assert \
