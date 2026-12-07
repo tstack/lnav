@@ -693,3 +693,23 @@ run_cap_test ${lnav_test} -n \
     -c '|exported-format-tags-session.0.lnav' \
     -c ';SELECT log_line, log_mark, log_tags, log_user_tags FROM all_logs' \
     ${test_dir}/logfile_zookeeper_election.0
+
+# marks in a file other than the first were saved without the mark.  Line 5
+# is line 3 of the second file, so its mark is only found if the lookup uses
+# the line number for the whole view rather than the one within the file.
+run_cap_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ":goto 1" \
+    -c ":mark" \
+    -c ":goto 5" \
+    -c ":mark" \
+    -c ":save-session" \
+    ${test_dir}/logfile_access_log.0 \
+    ${test_dir}/logfile_access_log.1
+
+run_cap_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";SELECT log_line, basename(log_path) AS file, log_mark FROM all_logs WHERE log_mark" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_access_log.0 \
+    ${test_dir}/logfile_access_log.1

@@ -136,6 +136,33 @@ public:
     {
     }
 
+    /** How list_meta_for_row() renders the lines. */
+    struct meta_render {
+        /**
+         * True to render them as the screen draws them; false for the
+         * view's display options at their defaults (no file-name column to
+         * indent past, search hits, or hints about commands).
+         */
+        bool mr_screen{true};
+        /**
+         * Whether a link in markdown gets a footnote with its URL; false
+         * for output that keeps the link itself, like HTML.
+         */
+        bool mr_url_footnotes{true};
+    };
+
+    /**
+     * The lines the view draws under a row about it, apart from the focused
+     * row's details: in the LOG view, a message's comment, tags, and
+     * annotations.  For lnav_view_lines(), which renders them when asked.
+     */
+    virtual void list_meta_for_row(const listview_curses& lv,
+                                   vis_line_t line,
+                                   meta_render mr,
+                                   std::vector<attr_line_t>& value_out)
+    {
+    }
+
     virtual void set_show_details_in_overlay(bool val) {}
 
     virtual bool get_show_details_in_overlay() const { return false; }

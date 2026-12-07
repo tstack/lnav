@@ -70,6 +70,16 @@ public:
         return *this;
     }
 
+    /**
+     * Keep links as links, without a superscript and a footnote with the
+     * URL: for output that keeps the link itself, like HTML.
+     */
+    md2attr_line& without_url_footnotes()
+    {
+        this->ml_url_footnotes = false;
+        return *this;
+    }
+
     Result<void, std::string> enter_block(const block& bl) override;
 
     Result<void, std::string> leave_block(const block& bl) override;
@@ -120,6 +130,7 @@ private:
     std::optional<std::filesystem::path> ml_source_path;
     intern_string_t ml_source_id;
     bool ml_add_lnav_script_icons{false};
+    bool ml_url_footnotes{true};
 
     std::vector<attr_line_t> ml_blocks;
     std::vector<list_block_t> ml_list_stack;

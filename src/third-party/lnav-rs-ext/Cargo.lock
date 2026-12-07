@@ -1430,7 +1430,6 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "log2src"
 version = "0.1.0"
-source = "git+https://github.com/tstack/log2src.git?branch=caching1#18cc3983b3f906c5bcd53e9447bd1541fe89815d"
 dependencies = [
  "aho-corasick",
  "bincode",

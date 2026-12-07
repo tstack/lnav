@@ -1,0 +1,17 @@
+line,overlay,content
+0,<NULL>,"┌2009-07-20 22:59:27,672:DEBUG:Hello, World!"
+0,0," │ Seen twice, see the docs¹ and  retry() "
+0,1, │ 
+0,2, ├  ▌[1] - https://lnav.org 
+0,3, └ #retry
+1,<NULL>,│  How are you today?
+2,<NULL>,"│2009-07-20 22:59:30,221:ERROR:Goodbye, World!"
+0<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span style="color: #d7ff87">┌</span>2009-07-20 22:59:27,672:<span data-lnav-level="debug">DEBUG</span>:Hello, World!</span>
+00 ├ <span class="-lnav_syntax-styles_comment">Seen </span><span class="-lnav_syntax-styles_comment" style="font-weight: bold">twice</span><span class="-lnav_syntax-styles_comment">, see </span><a href="https://lnav.org"><span class="-lnav_syntax-styles_comment" style="text-decoration: underline">the docs</span></a><span class="-lnav_syntax-styles_comment"> and </span><span class="-lnav_syntax-styles_comment -lnav_syntax-styles_inline-code" style="color: #800000"> retry() </span>
+01 └ <span style="color: #00ff00">#retry</span>
+1<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span style="color: #d7ff87">│</span>  How are you today?</span>
+2<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span style="color: #d7ff87">│</span><span class="-lnav_log-level-styles_error">2009-07-20 22:59:30,221:</span><span data-lnav-level="error"><span class="-lnav_log-level-styles_error">ERROR</span></span><span class="-lnav_log-level-styles_error">:Goodbye, World!</span></span>
+line,overlay
+0,<NULL>
+1,<NULL>
+2,<NULL>

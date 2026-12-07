@@ -1238,9 +1238,10 @@ save_user_bookmarks(sqlite3* db,
             continue;
         }
 
-        auto is_user = user_marks.bv_tree.find(cl) != user_marks.bv_tree.end();
-        auto is_sticky
-            = sticky_marks.bv_tree.find(cl) != sticky_marks.bv_tree.end();
+        auto is_user
+            = user_marks.bv_tree.find(cl_const) != user_marks.bv_tree.end();
+        auto is_sticky = sticky_marks.bv_tree.find(cl_const)
+            != sticky_marks.bv_tree.end();
 
         // Use part_name "" for user marks, null for sticky-only
         if (is_user) {

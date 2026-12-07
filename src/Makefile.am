@@ -142,6 +142,9 @@ RUST_DEPS_CPPFLAGS = -DHAVE_RUST_DEPS=1
 PRQLC_DIR = third-party/lnav-rs-ext/target
 RUST_DEPS_LIBS = $(PRQLC_DIR)/release/liblnav_rs_ext.a
 RUST_DEPS_TRIGGER = $(PRQLC_DIR)/release/liblnav_rs_ext.a.dep
+# Override on the make command line with an absolute path to share cargo's
+# build cache between build trees (e.g. the regular build and distcheck).
+RUST_TARGET_DIR = $(PRQLC_DIR)
 
 if HAVE_CXXBRIDGE
 $(srcdir)/third-party/lnav-rs-ext/lnav_rs_ext.cxx.hh: $(srcdir)/third-party/lnav-rs-ext/src/lib.rs
@@ -156,8 +159,12 @@ $(RUST_DEPS_LIBS): $(srcdir)/third-party/lnav-rs-ext/src/lib.rs \
   $(srcdir)/third-party/lnav-rs-ext/src/ext_access.rs $(srcdir)/third-party/lnav-rs-ext/Cargo.lock \
   $(srcdir)/third-party/lnav-rs-ext/src/ext_access.rs $(srcdir)/third-party/lnav-rs-ext/Cargo.toml
 	mkdir -p $(PRQLC_DIR)
-	env CARGO_TARGET_DIR=third-party/lnav-rs-ext/target $(CARGO_CMD) build --manifest-path \
+	env CARGO_TARGET_DIR=$(RUST_TARGET_DIR) $(CARGO_CMD) build --manifest-path \
 	    $(srcdir)/third-party/lnav-rs-ext/Cargo.toml --package lnav-rs-ext --release
+	if test "$(RUST_TARGET_DIR)" != "$(PRQLC_DIR)"; then \
+	    mkdir -p $(PRQLC_DIR)/release; \
+	    cp $(RUST_TARGET_DIR)/release/liblnav_rs_ext.a $(RUST_DEPS_LIBS); \
+	fi
 	touch $(RUST_DEPS_LIBS)
 
 RUST_CPP = \

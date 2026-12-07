@@ -425,17 +425,17 @@ run_cap_test ${lnav_test} -n \
 # By default, the lines are rendered as if the view's display options were at
 # their defaults: no time column (the message keeps its timestamp and level),
 # no time offsets, hidden fields shown, and no search hits or cursor.
-# 'screen' renders them as the screen draws them, and a default render
-# leaves the screen's options as they were.
+# '{"display": "screen"}' renders them as the screen draws them, and a default
+# render leaves the screen's options as they were.
 run_cap_test ${lnav_test} -n \
     -c ":config /ui/views/log/time-column default" \
     -c ";UPDATE lnav_views SET options = json_object('row-time-offset', 'show') WHERE name = 'log'" \
     -c ":hide-fields access_log.c_ip" \
     -c "/vmk" \
     -c ":goto 1" \
-    -c ";SELECT line, display, content FROM lnav_view_lines('log', 0, 1, 'html')" \
+    -c ";SELECT line, options, content FROM lnav_view_lines('log', 0, 1, 'html')" \
     -c ":write-raw-to -" \
-    -c ";SELECT line, display, content FROM lnav_view_lines('log', 0, 1, 'html', 'screen')" \
+    -c ";SELECT line, options, content FROM lnav_view_lines('log', 0, 1, 'html', json_object('display', 'screen'))" \
     -c ":write-raw-to -" \
     ${test_dir}/logfile_access_log.0
 
@@ -443,7 +443,28 @@ run_cap_test ${lnav_test} -n \
 ${lnav_test} -nN -c ':reset-config /ui/views/log/time-column'
 
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT * FROM lnav_view_lines('log', 0, 1, 'text', 'nope')" \
+    -c ";SELECT * FROM lnav_view_lines('log', 0, 1, 'text', json_object('display', 'nope'))" \
+    ${test_dir}/logfile_multiline.0
+
+# An unknown option is an error, so a typo isn't silently ignored.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT * FROM lnav_view_lines('log', 0, 1, 'text', json_object('metta', json('true')))" \
+    ${test_dir}/logfile_multiline.0
+
+# With "meta", a message's comment (markdown) and tags come after the line
+# they're on, numbered in the overlay column: under a multi-line message's
+# first line, before the rest of it.  In HTML a link stays a link, without the
+# footnote the text output gives it.
+run_cap_test ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":comment Seen **twice**, see [the docs](https://lnav.org) and \`retry()\`" \
+    -c ":tag #retry" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, 2, 'text', json_object('meta', json('true')))" \
+    -c ":write-csv-to -" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, 2, 'html', json_object('meta', json('true')))" \
+    -c ":write-raw-to -" \
+    -c ";SELECT line, overlay FROM lnav_view_lines('log', 0, 2, 'text')" \
+    -c ":write-csv-to -" \
     ${test_dir}/logfile_multiline.0
 
 run_cap_test ${lnav_test} -n \

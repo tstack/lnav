@@ -1973,12 +1973,13 @@ CREATE TABLE lnav_db.lnav_view_files (
 
 enum class view_lines_col : int {
     line,
+    overlay,
     content,
     view_name,
     first_line,
     last_line,
     format,
-    display,
+    options,
 };
 
 enum class view_lines_format {
@@ -1996,6 +1997,41 @@ enum class view_lines_display {
     screen,
 };
 
+/** The options argument of lnav_view_lines(). */
+struct view_lines_options {
+    view_lines_display vlo_display{view_lines_display::defaults};
+    /** Also render the lines drawn under each line about it ("meta"). */
+    bool vlo_meta{false};
+};
+
+const typed_json_path_container<view_lines_options>&
+get_view_lines_options_handlers()
+{
+    static constexpr json_path_handler_base::enum_value_t DISPLAY_ENUM[] = {
+        {"default"_frag, view_lines_display::defaults},
+        {"screen"_frag, view_lines_display::screen},
+
+        json_path_handler_base::ENUM_TERMINATOR,
+    };
+
+    static const typed_json_path_container<view_lines_options> retval = {
+        yajlpp::property_handler("display")
+            .with_enum_values(DISPLAY_ENUM)
+            .with_description(
+                "Which display options to render the lines with: 'default' "
+                "for the view's defaults or 'screen' for the lines as the "
+                "screen draws them")
+            .for_field(&view_lines_options::vlo_display),
+        yajlpp::property_handler("meta")
+            .with_description(
+                "Also render the lines drawn under a line about it, like a "
+                "log message's comment, tags, and annotations")
+            .for_field(&view_lines_options::vlo_meta),
+    };
+
+    return retval;
+}
+
 struct lnav_view_lines {
     static constexpr const char* NAME = "lnav_view_lines";
     static constexpr const char* CREATE_STMT = R"(
@@ -2003,12 +2039,13 @@ struct lnav_view_lines {
 -- Tags: views
 CREATE TABLE lnav_db.lnav_view_lines (
     line INTEGER,           -- The number of the line in the view, or NULL for a header line.
+    overlay INTEGER,        -- NULL for the line itself, else the number of the line drawn under it about it (with the "meta" option), from zero.
     content TEXT,           -- The rendered line.
     view_name TEXT HIDDEN,
     first_line INTEGER HIDDEN,
     last_line INTEGER HIDDEN,
     format TEXT HIDDEN,     -- 'ansi', 'html', or 'text'.
-    display TEXT HIDDEN     -- 'default' renders the lines with the view's display options at their defaults, 'screen' as the screen draws them.
+    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it.
 );
 )";
 
@@ -2022,23 +2059,59 @@ CREATE TABLE lnav_db.lnav_view_lines (
         std::optional<int64_t> c_first_arg;
         std::optional<int64_t> c_last_arg;
         view_lines_format c_format{view_lines_format::ansi};
-        view_lines_display c_display{view_lines_display::defaults};
+        view_lines_options c_options;
         std::vector<attr_line_t> c_header;
         size_t c_header_index{0};
         vis_line_t c_line{0};
         vis_line_t c_end{0};
+        /** Which of c_line's meta lines is current; -1 for the line itself. */
+        int c_overlay{-1};
+        /** The meta lines of c_meta_line, rendered when first needed. */
+        mutable std::vector<attr_line_t> c_meta;
+        mutable vis_line_t c_meta_line{-1};
         mutable std::vector<attr_line_t> c_batch;
         mutable vis_line_t c_batch_start{-1};
         sqlite3_int64 c_rowid{0};
 
         explicit cursor(sqlite3_vtab* vt) : base({vt}) {}
 
+        /** c_line's meta lines, with the "meta" option; none without it. */
+        const std::vector<attr_line_t>& meta() const
+        {
+            if (this->c_meta_line != this->c_line) {
+                this->c_meta.clear();
+                this->c_meta_line = this->c_line;
+                auto* los = this->c_options.vlo_meta
+                    ? this->c_tc->get_overlay_source()
+                    : nullptr;
+                if (los != nullptr) {
+                    // HTML keeps a link itself, so it needs no footnote.
+                    los->list_meta_for_row(
+                        *this->c_tc,
+                        this->c_line,
+                        list_overlay_source::meta_render{
+                            this->c_options.vlo_display
+                                == view_lines_display::screen,
+                            this->c_format != view_lines_format::html,
+                        },
+                        this->c_meta);
+                }
+            }
+
+            return this->c_meta;
+        }
+
         int next()
         {
             if (this->c_header_index < this->c_header.size()) {
                 this->c_header_index += 1;
             } else if (this->c_line < this->c_end) {
-                ++this->c_line;
+                if (this->c_overlay + 1 < (int) this->meta().size()) {
+                    this->c_overlay += 1;
+                } else {
+                    ++this->c_line;
+                    this->c_overlay = -1;
+                }
             }
             this->c_rowid += 1;
 
@@ -2073,6 +2146,9 @@ CREATE TABLE lnav_db.lnav_view_lines (
             if (this->in_header()) {
                 return this->c_header[this->c_header_index];
             }
+            if (this->c_overlay >= 0) {
+                return this->meta()[this->c_overlay];
+            }
 
             if (this->c_batch_start < 0_vl || this->c_line < this->c_batch_start
                 || this->c_line >= this->c_batch_start
@@ -2083,7 +2159,8 @@ CREATE TABLE lnav_db.lnav_view_lines (
                 this->c_batch.clear();
                 this->c_batch.resize(count);
                 this->c_batch_start = this->c_line;
-                if (this->c_display == view_lines_display::screen) {
+                if (this->c_options.vlo_display == view_lines_display::screen)
+                {
                     this->c_tc->listview_value_for_rows(
                         *this->c_tc, this->c_line, this->c_batch);
                 } else {
@@ -2104,6 +2181,13 @@ CREATE TABLE lnav_db.lnav_view_lines (
                     sqlite3_result_null(ctx);
                 } else {
                     to_sqlite(ctx, (int64_t) vc.c_line);
+                }
+                break;
+            case view_lines_col::overlay:
+                if (vc.in_header() || vc.c_overlay < 0) {
+                    sqlite3_result_null(ctx);
+                } else {
+                    to_sqlite(ctx, (int64_t) vc.c_overlay);
                 }
                 break;
             case view_lines_col::content: {
@@ -2144,18 +2228,11 @@ CREATE TABLE lnav_db.lnav_view_lines (
                         break;
                 }
                 break;
-            case view_lines_col::display: {
-                static const auto display_screen
-                    = permanent_fragment::from_const("screen");
-                static const auto display_default
-                    = permanent_fragment::from_const("default");
-
+            case view_lines_col::options:
                 to_sqlite(ctx,
-                          vc.c_display == view_lines_display::screen
-                              ? display_screen
-                              : display_default);
+                          get_view_lines_options_handlers().to_json_string(
+                              vc.c_options));
                 break;
-            }
         }
 
         return SQLITE_OK;
@@ -2177,7 +2254,7 @@ lnav_view_lines::best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
 
     p_info->idxNum = 0;
     for (int lpc = 0;
-         lpc < lnav::enums::to_underlying(view_lines_col::display) + 1;
+         lpc < lnav::enums::to_underlying(view_lines_col::options) + 1;
          lpc++)
     {
         for (int cons_index = 0; cons_index < p_info->nConstraint; cons_index++)
@@ -2238,12 +2315,15 @@ lnav_view_lines::cursor::filter(int idxNum,
     p_cur->c_first_arg = std::nullopt;
     p_cur->c_last_arg = std::nullopt;
     p_cur->c_format = view_lines_format::ansi;
-    p_cur->c_display = view_lines_display::defaults;
+    p_cur->c_options = view_lines_options{};
+    p_cur->c_overlay = -1;
+    p_cur->c_meta.clear();
+    p_cur->c_meta_line = -1_vl;
 
     std::optional<lnav_view_t> view_index;
     auto argi = 0;
     for (int col = lnav::enums::to_underlying(view_lines_col::view_name);
-         col <= lnav::enums::to_underlying(view_lines_col::display)
+         col <= lnav::enums::to_underlying(view_lines_col::options)
          && argi < argc;
          col++)
     {
@@ -2298,22 +2378,24 @@ lnav_view_lines::cursor::filter(int idxNum,
                 }
                 break;
             }
-            case view_lines_col::display: {
-                const auto* disp_name = (const char*) sqlite3_value_text(val);
-                auto disp_sf = string_fragment::from_c_str(
-                    disp_name == nullptr ? "" : disp_name);
-
-                if (disp_sf == "default") {
-                    p_cur->c_display = view_lines_display::defaults;
-                } else if (disp_sf == "screen") {
-                    p_cur->c_display = view_lines_display::screen;
-                } else {
-                    return set_error(fmt::format(
-                        FMT_STRING("lnav_view_lines() was given an invalid "
-                                   "display: {} (expecting 'default' or "
-                                   "'screen')"),
-                        disp_sf));
+            case view_lines_col::options: {
+                static const intern_string_t OPTIONS_SRC
+                    = intern_string::lookup("options");
+                const auto* opts = (const char*) sqlite3_value_text(val);
+                if (opts == nullptr) {
+                    break;
                 }
+
+                auto parse_res = get_view_lines_options_handlers()
+                                     .parser_for(OPTIONS_SRC)
+                                     .of(string_fragment::from_c_str(opts));
+                if (parse_res.isErr()) {
+                    auto errmsg = parse_res.unwrapErr();
+
+                    set_vtable_errmsg(this->base.pVtab, errmsg[0]);
+                    return SQLITE_ERROR;
+                }
+                p_cur->c_options = parse_res.unwrap();
                 break;
             }
             default:
@@ -2378,7 +2460,7 @@ CREATE VIEW lnav_db.lnav_view_filters_and_stats AS
         = help_text("lnav_view_lines",
                     "A table-valued function that renders the lines of a view, "
                     "as the screen shows them but, by default, with the view's "
-                    "display options at their defaults (see the display "
+                    "display options at their defaults (see the options "
                     "parameter).  The view's header lines, like the column "
                     "names in the DB view, come first with a NULL line "
                     "number.")
@@ -2405,18 +2487,23 @@ CREATE VIEW lnav_db.lnav_view_filters_and_stats AS
                             "to 'ansi'."}
                       .optional())
               .with_parameter(
-                  help_text{"display",
-                            "Which display options to render the lines "
-                            "with: 'default' for the view's defaults, so "
-                            "the lines don't change with how the view is "
-                            "set up (no cursor, search hits, or bookmark "
-                            "styles, hidden fields shown, and in the log "
-                            "view, no file-name, time, or time-offset "
-                            "columns, so each message keeps its own "
-                            "timestamp and level), or 'screen' for the "
-                            "lines as the screen draws them.  Highlights "
-                            "and time conversions apply either way.  "
-                            "Defaults to 'default'."}
+                  help_text{"options",
+                            "A JSON object of how to render the lines.  "
+                            "\"display\" is which display options to "
+                            "render them with: 'default' for the view's "
+                            "defaults, so the lines don't change with how "
+                            "the view is set up (no cursor, search hits, or "
+                            "bookmark styles, hidden fields shown, and in "
+                            "the log view, no file-name, time, or "
+                            "time-offset columns, so each message keeps its "
+                            "own timestamp and level), or 'screen' for the "
+                            "lines as the screen draws them.  Highlights and "
+                            "time conversions apply either way.  \"meta\" "
+                            "true adds, after each line, the lines drawn "
+                            "under it about it, like a log message's "
+                            "comment, tags, and annotations, with their "
+                            "number in the overlay column.  Defaults to "
+                            "{\"display\": \"default\", \"meta\": false}."}
                       .optional())
               .with_result({"line",
                             "The number of the line in the view, or NULL for "

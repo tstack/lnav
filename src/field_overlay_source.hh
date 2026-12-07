@@ -102,9 +102,26 @@ public:
      * fos_log_helper, along with the text it matched.
      */
     void build_search_lines(const listview_curses& lv, vis_line_t row);
+    /**
+     * Append the lines about `row` that are drawn under it: the applicable
+     * annotations hint, the user's opid, and the row's comment, tags, and
+     * annotations.  Without `mr_screen`, they are rendered with the view's
+     * display options at their defaults, as lnav_view_lines() does: not
+     * indented past the file-name column, without search hits, the hint, or
+     * script icons.
+     */
     void build_meta_line(const listview_curses& lv,
                          std::vector<attr_line_t>& dst,
-                         vis_line_t row);
+                         vis_line_t row,
+                         meta_render mr = {});
+
+    void list_meta_for_row(const listview_curses& lv,
+                           vis_line_t row,
+                           meta_render mr,
+                           std::vector<attr_line_t>& value_out) override
+    {
+        this->build_meta_line(lv, value_out, row, mr);
+    }
 
     void set_show_details_in_overlay(bool val) override
     {

@@ -1307,11 +1307,13 @@ field_overlay_source::build_search_lines(const listview_curses& lv,
 void
 field_overlay_source::build_meta_line(const listview_curses& lv,
                                       std::vector<attr_line_t>& dst,
-                                      vis_line_t row)
+                                      vis_line_t row,
+                                      meta_render mr)
 {
+    const auto screen = mr.mr_screen;
     auto line_meta_opt = this->fos_lss.find_bookmark_metadata(row);
 
-    if (!this->fos_contexts.empty()
+    if (screen && !this->fos_contexts.empty()
         && this->fos_contexts.top().c_show_applicable_annotations)
     {
         if (this->fos_index_generation != this->fos_lss.lss_index_generation) {
@@ -1363,10 +1365,12 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
     if (!line_meta_opt) {
         return;
     }
-    const auto* tc = dynamic_cast<const textview_curses*>(&lv);
+    // Search hits are only highlighted as the screen draws them.
+    const auto* tc
+        = screen ? dynamic_cast<const textview_curses*>(&lv) : nullptr;
     auto& vc = view_colors::singleton();
     const auto& line_meta = *(line_meta_opt.value());
-    size_t filename_width = this->fos_lss.get_filename_offset();
+    size_t filename_width = screen ? this->fos_lss.get_filename_offset() : 0;
 
     auto file_and_line = this->fos_lss.find_line_with_file(row);
     if (!file_and_line) {
@@ -1374,13 +1378,14 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
     }
     auto* format = file_and_line->first->get_format_ptr();
     auto field_states = format->get_field_states();
-    auto show_opid = false;
+    // At the defaults, hidden fields are shown, so the opid is too.
+    auto show_opid = !screen;
     auto field_iter = field_states.find(log_format::LOG_OPID_STR);
     if (field_iter != field_states.end() && !field_iter->second.is_hidden()) {
         show_opid = true;
     }
-    if (row == tc->get_selection() && !this->fos_contexts.empty()
-        && this->fos_contexts.top().c_show)
+    if (tc != nullptr && row == tc->get_selection()
+        && !this->fos_contexts.empty() && this->fos_contexts.top().c_show)
     {
         show_opid = true;
     }
@@ -1404,8 +1409,11 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
             std::distance(file_and_line->first->begin(),
                           file_and_line->second)));
         mdal.with_source_id(comment_id);
-        if (tc->tc_interactive) {
+        if (tc != nullptr && tc->tc_interactive) {
             mdal.add_lnav_script_icons();
+        }
+        if (!mr.mr_url_footnotes) {
+            mdal.without_url_footnotes();
         }
         auto parse_res = md4cpp::parse(line_meta.bm_comment, mdal);
         if (parse_res.isOk()) {
@@ -1469,7 +1477,12 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
             attr_line_t al;
             md2attr_line mdal;
 
-            mdal.add_lnav_script_icons();
+            if (screen) {
+                mdal.add_lnav_script_icons();
+            }
+            if (!mr.mr_url_footnotes) {
+                mdal.without_url_footnotes();
+            }
             dst.push_back(
                 attr_line_t()
                     .append(filename_width, ' ')

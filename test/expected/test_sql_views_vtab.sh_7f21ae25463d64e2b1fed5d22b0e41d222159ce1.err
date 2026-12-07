@@ -1,0 +1,11 @@
+[1m[31m✘[0m [1m[31merror[0m: “nope” is not a valid value for option “[1m/display[0m”
+[36m --> [0m[1mcommand-option[0m:1
+[36m | [0m[37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40m*[0m[37m[40m [0m[1m[36m[40mFROM[0m[37m[40m [0m[1m[37m[40mlnav_view_lines[0m[37m[40m([0m[35m[40m'log'[0m[37m[40m, [0m[1m[37m[40m0[0m[37m[40m, [0m[1m[37m[40m1[0m[37m[40m, [0m[35m[40m'text'[0m[37m[40m, [0m[1m[37m[40mjson_object[0m[37m[40m([0m[35m[40m'display'[0m[37m[40m, [0m[35m[40m'nope'[0m[37m[40m))[0m
+[36m --> [0m[1moptions[0m:1
+[36m | [0m[37m[40m{"display":"nope"}                      [0m
+[36m =[0m [36mhelp[0m: [1mProperty Synopsis[0m
+           [1m/display[0m 
+         [1mDescription[0m
+           Which display options to render the lines with: 'default' for the view's defaults or 'screen' for the lines as the screen draws them
+         [1mAllowed Values[0m
+           [1mdefault[0m, [1mscreen[0m

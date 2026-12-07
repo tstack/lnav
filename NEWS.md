@@ -312,19 +312,24 @@ SQLite Changes:
 * Added the `lnav_view_lines()` SQL table-valued function
   to get the rendered lines of a view.  It takes the view
   name, an optional range of lines, an output format, and
-  how to display the lines.  The format is `ansi` for text
+  a JSON object of options.  The format is `ansi` for text
   with ANSI escape sequences that use the theme's colors,
   `html` for HTML that uses the theme's CSS classes, or
-  `text` for plain text.  The display is `default`, which
-  renders the lines with the view's display options at
-  their defaults, so hidden fields are shown and searches
-  are not highlighted, or `screen`, which renders them the
-  way the screen draws them.  For example, the lines
-  currently shown in the LOG view can be retrieved with:
+  `text` for plain text.  The `display` option is
+  `default`, which renders the lines with the view's
+  display options at their defaults, so hidden fields are
+  shown and searches are not highlighted, or `screen`,
+  which renders them the way the screen draws them.  The
+  `meta` option adds, after each line, the lines drawn
+  under it about it, like a log message's comment
+  (rendered from its markdown), tags, and annotations,
+  numbered in the `overlay` column.  For example, the
+  lines currently shown in the LOG view can be retrieved
+  with:
   ```
   SELECT content FROM lnav_views,
       lnav_view_lines(name, top, top + height - 1, 'html',
-                      'screen')
+                      json_object('display', 'screen'))
     WHERE name = 'log'
   ```
   The CSS for the `html` output can be retrieved with the

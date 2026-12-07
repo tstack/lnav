@@ -1345,17 +1345,21 @@ md2attr_line::append_url_footnote(std::string href_str)
         return href_str;
     }
 
-    if (this->ml_last_superscript_index == last_block.length()) {
-        last_block.append("\u02d2");
-    }
-    last_block.append(to_superscript(this->ml_footnotes.size() + 1));
-    this->ml_last_superscript_index = last_block.length();
     if (this->ml_source_path && href_str.find(':') == std::string::npos) {
         auto link_path = std::filesystem::absolute(
             this->ml_source_path.value().parent_path() / href_str);
 
         href_str = fmt::format(FMT_STRING("file://{}"), link_path.string());
     }
+    if (!this->ml_url_footnotes) {
+        return href_str;
+    }
+
+    if (this->ml_last_superscript_index == last_block.length()) {
+        last_block.append("\u02d2");
+    }
+    last_block.append(to_superscript(this->ml_footnotes.size() + 1));
+    this->ml_last_superscript_index = last_block.length();
 
     auto href = attr_line_t()
                     .append(lnav::roles::hyperlink(href_str))

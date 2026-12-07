@@ -1,0 +1,8 @@
+[33m⚠[0m [33mwarning[0m: unexpected value for property “[1m/metta[0m”
+[36m --> [0m[1mcommand-option[0m:1
+[36m | [0m[37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40m*[0m[37m[40m [0m[1m[36m[40mFROM[0m[37m[40m [0m[1m[37m[40mlnav_view_lines[0m[37m[40m([0m[35m[40m'log'[0m[37m[40m, [0m[1m[37m[40m0[0m[37m[40m, [0m[1m[37m[40m1[0m[37m[40m, [0m[35m[40m'text'[0m[37m[40m, [0m[1m[37m[40mjson_object[0m[37m[40m([0m[35m[40m'metta'[0m[37m[40m, [0m[1m[37m[40mjson[0m[37m[40m([0m[35m[40m'true'[0m[37m[40m)))[0m
+[36m --> [0m[1moptions[0m:1
+[36m | [0m[37m[40m{"metta":true}                          [0m
+[36m =[0m   [36mhelp[0m: [1mAvailable Properties[0m
+           [1mdisplay[0m 
+           [1mmeta[0m
