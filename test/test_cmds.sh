@@ -1392,3 +1392,17 @@ run_cap_test ${lnav_test} -n \
 run_cap_test ${lnav_test} -n \
     -c ":focus-next-search" \
     ${test_dir}/logfile_glog.0
+
+# A line number given along with the file, as in `file:2`, has to be applied
+# to the log view once the initial index is built.  The log view never applied
+# the open location, so the number was parsed and dropped and the view stayed
+# at the top of the file.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_msg_line() AS focused" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_access_log.0:2
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_msg_line() AS focused" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_access_log.0

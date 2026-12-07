@@ -542,6 +542,42 @@ public:
         return std::nullopt;
     }
 
+    /**
+     * Find the visible row that holds a given line of a given file.
+     *
+     * `line` is a zero-based line number within that file's own index, the
+     * same form that `:goto` uses and that a `file:line` argument parses
+     * into.  The row is looked up in the filtered index, so filters are
+     * taken into account and the result is a row of the view.
+     */
+    std::optional<vis_line_t> row_for_file_line(logfile* lf, size_t line) const
+    {
+        auto iter = std::find_if(
+            this->lss_files.begin(),
+            this->lss_files.end(),
+            [lf](const auto& ld) { return ld->get_file_ptr() == lf; });
+        if (iter == this->lss_files.end()) {
+            return std::nullopt;
+        }
+
+        if (line >= MAX_LINES_PER_FILE) {
+            return std::nullopt;
+        }
+
+        const auto file_index
+            = std::distance(this->lss_files.begin(), iter);
+        const auto target
+            = content_line_t(file_index * MAX_LINES_PER_FILE + line);
+
+        for (size_t row = 0; row < this->lss_filtered_index.size(); ++row) {
+            if (this->at(vis_line_t(row)) == target) {
+                return vis_line_t(row);
+            }
+        }
+
+        return std::nullopt;
+    }
+
     std::optional<vis_line_t> find_from_time(const timeval& start) const;
 
     std::optional<vis_line_t> find_from_time(time_t start) const

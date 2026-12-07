@@ -1228,6 +1228,66 @@ check_for_file_zones()
     }
 }
 
+/**
+ * Move the log view to the line a file was opened at, for the `file:line`
+ * form.  The text view applies its own open location in
+ * textfile_sub_source::move_to_init_location(); the log view had no
+ * equivalent, so a line number given for a log file was parsed and then
+ * dropped.
+ *
+ * A file can still be partially indexed when the initial build finishes, so
+ * this runs again from the main loop until each requested line shows up.
+ */
+static void
+apply_file_init_locations()
+{
+    static std::unordered_set<const logfile*> applied;
+    auto& log_view = lnav_data.ld_views[LNV_LOG];
+
+    for (auto& ld : lnav_data.ld_log_source) {
+        auto lf = ld->get_file();
+        if (lf == nullptr || applied.count(lf.get()) > 0) {
+            continue;
+        }
+
+        const auto& opts = lf->get_open_options();
+        if (!opts.loo_init_location.is<int>()) {
+            applied.insert(lf.get());
+            continue;
+        }
+
+        auto line = static_cast<int64_t>(
+            opts.loo_init_location.get_unchecked<int>());
+        if (line < 0) {
+            // Counting back from the end needs the whole file indexed, which
+            // is not known here, so leave those alone.
+            applied.insert(lf.get());
+            continue;
+        }
+
+        if (line >= static_cast<int64_t>(ld->ld_lines_indexed)) {
+            // The line is not in the index yet; try again on a later pass.
+            continue;
+        }
+
+        auto row_opt = lnav_data.ld_log_source.row_for_file_line(
+            lf.get(), static_cast<size_t>(line));
+        if (!row_opt) {
+            continue;
+        }
+
+        log_info("file init location %s:%" PRId64 " is row %d",
+                 fmt::to_string(lf->get_filename()).c_str(),
+                 line,
+                 static_cast<int>(row_opt.value()));
+        if (log_view.get_top() == 0_vl) {
+            log_view.set_selection(row_opt.value());
+            log_view.set_top(row_opt.value());
+        }
+        applied.insert(lf.get());
+    }
+}
+
 static void
 ui_execute_init_commands(
     exec_context& ec,
@@ -2617,12 +2677,17 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                 log_info("%d: initial build completed", loop_count);
                 exec_phase.completed(lnav::phase_t::build);
                 setup_initial_view_stack();
+                apply_file_init_locations();
             } else if (!opened_files && ui_now - ui_start_time > 100ms) {
                 log_debug("set mode to files");
                 set_view_mode(ln_mode_t::FILES);
                 lnav_data.ld_views[LNV_LOG].set_top_for_last_row();
                 opened_files = true;
             }
+        }
+
+        if (opened_files && !exec_phase.building_index()) {
+            apply_file_init_locations();
         }
 
         if (exec_phase.running_commands()) {
@@ -4683,6 +4748,7 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
                 wait_for_children();
 
                 log_tc->set_top(0_vl);
+                apply_file_init_locations();
                 auto* text_tc = &lnav_data.ld_views[LNV_TEXT];
                 if (text_tc->get_inner_height() > 0_vl
                     && (!text_tc->get_selection().has_value()
