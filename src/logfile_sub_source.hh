@@ -861,7 +861,11 @@ public:
      */
     void invalidate_filter(size_t index);
 
-    void set_line_meta_changed() { this->lss_line_meta_changed = true; }
+    void set_line_meta_changed()
+    {
+        this->lss_line_meta_changed = true;
+        this->lss_notes_seq += 1;
+    }
 
     bool is_line_meta_changed() const { return this->lss_line_meta_changed; }
 
@@ -906,6 +910,13 @@ public:
      * marked messages.
      */
     uint64_t lss_marks_seq{0};
+    /**
+     * Changes whenever a message's notes (comment, tags, annotations) change:
+     * set_line_meta_changed(), by a command, SQL, or a session being
+     * restored, or a format's tag on newly indexed lines.  External clients
+     * get it through /api/poll so they can re-read them.
+     */
+    uint64_t lss_notes_seq{0};
     std::deque<index_change> lss_index_changes;
 
     void record_index_change(size_t from_row);

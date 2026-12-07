@@ -1310,6 +1310,9 @@ struct ViewStates final {
   // Changes when the LOG view's user marks change (set, toggled, or
   // cleared), so a client can read the marked messages again.
   ::rust::String marks;
+  // Changes when a LOG view message's notes change (its comment,
+  // tags, or annotations), so a client can read them again.
+  ::rust::String notes;
 
   using IsRelocatable = ::std::true_type;
 };

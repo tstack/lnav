@@ -358,6 +358,8 @@ com_delete_tags(exec_context& ec,
                 ++iter;
             }
         }
+        // So SQL filters on the tags and /api/poll's clients see them go.
+        lss.set_line_meta_changed();
 
         retval = "info: deleted tag(s)";
     } else {

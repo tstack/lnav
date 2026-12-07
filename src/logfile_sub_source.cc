@@ -2311,8 +2311,14 @@ logfile_sub_source::rebuild_index(std::optional<ui_clock::time_point> deadline)
                             = lf->get_bookmark_metadata()[start_index];
                         if (line_meta.has(bookmark_metadata::categories::notes))
                         {
-                            this->lss_user_marks[&textview_curses::BM_META]
-                                .insert_once(start_con_line);
+                            // A format's tag on a new line is a note
+                            // clients haven't seen.
+                            if (this->lss_user_marks[&textview_curses::BM_META]
+                                    .insert_once(start_con_line)
+                                    .second)
+                            {
+                                this->lss_notes_seq += 1;
+                            }
                         }
                         if (line_meta.has(
                                 bookmark_metadata::categories::partition))

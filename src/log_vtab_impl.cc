@@ -2355,6 +2355,15 @@ private:
      * SQLite.
      */
     void add_mark(unsigned char op, sqlite3_value* val);
+    /**
+     * `log_comment`, `log_tags`, `log_user_tags`, or `log_annotations IS
+     * NOT NULL`: the rows with notes, from the view's meta bookmarks, become
+     * a row list like add_mark()'s.  SQLite still checks the column on each
+     * of them, since the bookmarks hold the rows with any of the notes.
+     */
+    void add_meta(unsigned char op);
+    /** Narrows the row list to [lines] (sorted, without duplicates). */
+    void add_line_list(std::vector<vis_line_t> lines);
     void add_indexed_column(int col, unsigned char op, sqlite3_value* val);
 
     /**
@@ -2672,14 +2681,16 @@ vt_filter_constraints::add_footer(int32_t orig_col,
         case log_footer_columns::mark:
             this->add_mark(op, argv[argi]);
             break;
-        case log_footer_columns::partition:
-        case log_footer_columns::actual_time:
-        case log_footer_columns::idle_msecs:
-        case log_footer_columns::sticky_mark:
         case log_footer_columns::comment:
         case log_footer_columns::tags:
         case log_footer_columns::user_tags:
         case log_footer_columns::annotations:
+            this->add_meta(op);
+            break;
+        case log_footer_columns::partition:
+        case log_footer_columns::actual_time:
+        case log_footer_columns::idle_msecs:
+        case log_footer_columns::sticky_mark:
         case log_footer_columns::filters:
         case log_footer_columns::named_searches:
         case log_footer_columns::msg_line_count:
@@ -3064,6 +3075,31 @@ vt_filter_constraints::add_mark(unsigned char op, sqlite3_value* val)
         = this->fc_vt->tc->get_bookmarks()[&textview_curses::BM_USER];
     std::vector<vis_line_t> lines{bv.bv_tree.begin(), bv.bv_tree.end()};
     log_debug("log_mark = 1: %zu marked rows", lines.size());
+    this->add_line_list(std::move(lines));
+}
+
+void
+vt_filter_constraints::add_meta(unsigned char op)
+{
+    if (op != SQLITE_INDEX_CONSTRAINT_ISNOTNULL) {
+        return;
+    }
+
+    // The view's meta bookmarks are the rows with a comment, tags (the
+    // user's or a format's), or annotations, kept with them by
+    // textview_curses::set_user_mark() and, for a format's tags, by
+    // logfile_sub_source's rebuild.  A row they miss would be a row whose
+    // notes don't show in the view either.
+    const auto& bv
+        = this->fc_vt->tc->get_bookmarks()[&textview_curses::BM_META];
+    std::vector<vis_line_t> lines{bv.bv_tree.begin(), bv.bv_tree.end()};
+    log_debug("notes IS NOT NULL: %zu rows with notes", lines.size());
+    this->add_line_list(std::move(lines));
+}
+
+void
+vt_filter_constraints::add_line_list(std::vector<vis_line_t> lines)
+{
     if (this->fc_line_list) {
         std::vector<vis_line_t> both;
         std::set_intersection(this->fc_line_list->begin(),
@@ -3776,17 +3812,41 @@ vt_best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
                             }
                             break;
                         }
+                        case log_footer_columns::comment:
+                        case log_footer_columns::tags:
+                        case log_footer_columns::user_tags:
+                        case log_footer_columns::annotations: {
+                            // `IS NOT NULL` reads the rows with notes from
+                            // the view's meta bookmarks (see add_meta());
+                            // SQLite still checks the column on each row.
+                            if (op == SQLITE_INDEX_CONSTRAINT_ISNOTNULL) {
+                                // SQLite passes NULL for the argument.
+                                argvInUse += 1;
+                                indexes.push_back(constraint);
+                                p_info->aConstraintUsage[lpc].argvIndex
+                                    = argvInUse;
+                                index_desc.emplace_back(fmt::format(
+                                    FMT_STRING("{} IS NOT NULL"),
+                                    footer_column == log_footer_columns::comment
+                                        ? "log_comment"
+                                        : footer_column
+                                            == log_footer_columns::tags
+                                        ? "log_tags"
+                                        : footer_column
+                                            == log_footer_columns::user_tags
+                                        ? "log_user_tags"
+                                        : "log_annotations"));
+                            }
+                            break;
+                        }
                         case log_footer_columns::partition:
                         case log_footer_columns::actual_time:
                         case log_footer_columns::idle_msecs:
                         case log_footer_columns::sticky_mark:
-                        case log_footer_columns::comment:
-                        case log_footer_columns::tags:
-                        case log_footer_columns::user_tags:
-                        case log_footer_columns::annotations:
                         case log_footer_columns::filters:
                         case log_footer_columns::named_searches:
                         case log_footer_columns::msg_line_count:
+                            break;
                         case log_footer_columns::text:
                         case log_footer_columns::body: {
                             // `log_text REGEXP ?` (or `regexp(?, log_text)`,

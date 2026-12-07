@@ -160,7 +160,9 @@ The following routes are available:
     :code:`:hide-fields` or :code:`:show-fields`, and
     :code:`view_states/marks`, which changes when messages in the LOG view
     are marked or unmarked, by a hotkey, a command, SQL, or a session being
-    restored.  The :code:`log_index_seq` field is the :code:`log_index.seq`
+    restored, and :code:`view_states/notes`, which changes when a message's
+    comment, tags, or annotations change, the same ways, or when a format
+    tags newly loaded messages.  The :code:`log_index_seq` field is the :code:`log_index.seq`
     from the previous response.
   * :code:`background_tasks` - A list of background task progress updates.
   * :code:`log_index` - What changed in the LOG view's index since the

@@ -187,6 +187,7 @@ longpoll(const PollInput& pi)
             && pi.view_states.text == p->p_latest_state.vs_text
             && pi.view_states.fields == p->p_latest_state.vs_fields
             && pi.view_states.marks == p->p_latest_state.vs_marks
+            && pi.view_states.notes == p->p_latest_state.vs_notes
             && pi.log_index_seq == p->p_latest_state.vs_log_index_seq;
         auto tasks_are_same = true;
 
@@ -257,6 +258,7 @@ longpoll(const PollInput& pi)
             ::rust::String::lossy(p->p_latest_state.vs_text),
             ::rust::String::lossy(p->p_latest_state.vs_fields),
             ::rust::String::lossy(p->p_latest_state.vs_marks),
+            ::rust::String::lossy(p->p_latest_state.vs_notes),
         };
 
         const auto& latest = p->p_latest_state;
@@ -370,6 +372,7 @@ notify_pollers(const view_states& vs)
             || poller.view_states.text != vs.vs_text
             || poller.view_states.fields != vs.vs_fields
             || poller.view_states.marks != vs.vs_marks
+            || poller.view_states.notes != vs.vs_notes
             || poller.log_index_seq != vs.vs_log_index_seq)
         {
             p->p_condvar.notify_all();

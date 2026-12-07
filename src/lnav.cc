@@ -2331,6 +2331,7 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                     auto& lss = lnav_data.ld_log_source;
 
                     vs.vs_marks = fmt::to_string(lss.lss_marks_seq);
+                    vs.vs_notes = fmt::to_string(lss.lss_notes_seq);
                     vs.vs_log_index_seq = lss.lss_index_change_seq;
                     vs.vs_log_row_count = lss.text_line_count();
                     for (const auto& ic : lss.lss_index_changes) {

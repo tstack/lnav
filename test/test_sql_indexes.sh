@@ -188,3 +188,35 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT (SELECT count(*) FROM all_logs) AS visible, (SELECT group_concat(log_line) FROM all_logs WHERE log_mark = 1) AS pushed, (SELECT group_concat(log_line) FROM all_logs WHERE +log_mark = 1) AS unpushed" \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_shop_access_log.0
+
+# log_comment, log_tags, log_user_tags, and log_annotations IS NOT NULL visit
+# only the rows with notes, read from the LOG view's meta bookmarks.  A unary
+# plus keeps the constraint from being pushed down, so the same condition
+# finds the same rows either way: a format's tag (xml-req) with no user
+# action, a user's tag and comment, after removing them, and after a filter
+# renumbers the rows.  A pattern on these columns isn't taken for log_body's.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";UPDATE all_logs SET log_tags = json_array('#foo') WHERE log_line = 0" \
+    -c ";UPDATE all_logs SET log_comment = 'hi' WHERE log_line = 18" \
+    -c ";EXPLAIN QUERY PLAN SELECT log_line FROM all_logs WHERE log_tags IS NOT NULL AND log_comment LIKE 'h%'" \
+    -c ";SELECT \$id, \$parent, replace(\$detail, 'SCAN TABLE', 'SCAN')" \
+    ${test_dir}/logfile_xml_msg.0
+
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";UPDATE all_logs SET log_tags = json_array('#foo') WHERE log_line = 0" \
+    -c ";UPDATE all_logs SET log_comment = 'hi' WHERE log_line = 18" \
+    -c ";SELECT (SELECT group_concat(log_line) FROM all_logs WHERE log_tags IS NOT NULL) AS tags, (SELECT group_concat(log_line) FROM all_logs WHERE +log_tags IS NOT NULL) AS unpushed_tags, (SELECT group_concat(log_line) FROM all_logs WHERE log_user_tags IS NOT NULL) AS user_tags, (SELECT group_concat(log_line) FROM all_logs WHERE +log_user_tags IS NOT NULL) AS unpushed_user_tags, (SELECT group_concat(log_line) FROM all_logs WHERE log_comment IS NOT NULL) AS comment, (SELECT group_concat(log_line) FROM all_logs WHERE +log_comment IS NOT NULL) AS unpushed_comment, (SELECT count(*) FROM all_logs WHERE log_annotations IS NOT NULL) AS annotations, (SELECT group_concat(log_line) FROM all_logs WHERE log_tags IS NOT NULL AND log_line IN (0, 1)) AS tags_in" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE all_logs SET log_tags = null WHERE log_line = 0" \
+    -c ";UPDATE all_logs SET log_comment = null WHERE log_line = 18" \
+    -c ";SELECT (SELECT group_concat(log_line) FROM all_logs WHERE log_tags IS NOT NULL) AS tags, (SELECT group_concat(log_line) FROM all_logs WHERE +log_tags IS NOT NULL) AS unpushed_tags, (SELECT count(*) FROM all_logs WHERE log_comment IS NOT NULL) AS comment" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE all_logs SET log_comment = 'again' WHERE log_line = 18" \
+    -c ":switch-to-view log" \
+    -c ":filter-out Calling" \
+    -c ":rebuild" \
+    -c ";SELECT (SELECT count(*) FROM all_logs) AS visible, (SELECT group_concat(log_line) FROM all_logs WHERE log_tags IS NOT NULL OR log_comment IS NOT NULL) AS noted, (SELECT group_concat(log_line) FROM all_logs WHERE log_comment IS NOT NULL) AS comment, (SELECT group_concat(log_line) FROM all_logs WHERE +log_comment IS NOT NULL) AS unpushed_comment" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_xml_msg.0

@@ -59,6 +59,11 @@ struct view_states {
      * the marked messages again (logfile_sub_source::lss_marks_seq).
      */
     std::string vs_marks;
+    /**
+     * Changes when a message's notes (comment, tags, annotations) change,
+     * so a client can read them again (logfile_sub_source::lss_notes_seq).
+     */
+    std::string vs_notes;
     /** logfile_sub_source::lss_index_change_seq */
     uint64_t vs_log_index_seq{0};
     uint64_t vs_log_row_count{0};
