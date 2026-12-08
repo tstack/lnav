@@ -1095,6 +1095,8 @@ filter_sub_source::text_filter_row::prime_text_input(textview_curses* top_view,
     ti.set_content(this->tfr_filter->get_id());
     if (this->tfr_filter->get_id().empty()) {
         ti.tc_suggestion = top_view->get_input_suggestion();
+    } else if (this->tfr_filter->get_lang() == filter_lang_t::REGEX) {
+        this->ti_change(top_view, ti);
     }
     auto retval = this->tfr_filter->is_enabled();
     this->tfr_filter->disable();
@@ -1144,7 +1146,6 @@ filter_sub_source::text_filter_row::ti_change(textview_curses* top_view,
                 } else {
                     rc.tc_suggestion.clear();
                 }
-            } else if (new_value == this->tfr_filter->get_id()) {
             } else {
                 auto regex_res
                     = lnav::pcre2pp::code::from(new_value, PCRE2_CASELESS);
@@ -1155,7 +1156,9 @@ filter_sub_source::text_filter_row::ti_change(textview_curses* top_view,
                     auto pe = regex_res.unwrapErr();
                     lnav_data.ld_filter_help_status_source.fss_error.set_value(
                         "error: %s", pe.get_message().c_str());
-                } else if (fs.get_filter(new_value) != nullptr) {
+                } else if (new_value != this->tfr_filter->get_id()
+                           && fs.get_filter(new_value) != nullptr)
+                {
                     lnav_data.ld_filter_help_status_source.fss_error.set_value(
                         "error: filter already exists");
                 } else {
