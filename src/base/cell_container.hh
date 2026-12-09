@@ -142,9 +142,7 @@ struct cell_container {
         uint32_t c_tag_index;
         uint32_t c_payload_offset;
 
-        cursor(const cell_chunk* chunk,
-               size_t tag_index,
-               size_t payload_offset)
+        cursor(const cell_chunk* chunk, size_t tag_index, size_t payload_offset)
             : c_chunk(chunk), c_tag_index(tag_index),
               c_payload_offset(payload_offset)
         {
@@ -198,7 +196,8 @@ struct cell_container {
             return this->next_slow();
         }
 
-        /** Move past count cells from a synchronized cursor, or return null at the end. */
+        /** Move past count cells from a synchronized cursor, or return null at
+         * the end. */
         std::optional<cursor> advance(size_t count) const;
 
         uint8_t get_type() const;
@@ -263,7 +262,8 @@ struct cell_container {
                         ? (1U << (sub - INTEGER_WIDTH_BASE))
                         : (sub >= INTEGER_BIASED_BASE);
                     if (sub < FLOAT_EXTENDED_TEXT) {
-                        sizes[base | cell_type::CT_FLOAT] = sizeof(double) + sub;
+                        sizes[base | cell_type::CT_FLOAT]
+                            = sizeof(double) + sub;
                     } else if (sub == FLOAT_EXTENDED_TEXT) {
                         sizes[base | cell_type::CT_FLOAT] = VARIABLE_PAYLOAD;
                     } else if (sub == FLOAT_NARROW) {
@@ -306,7 +306,6 @@ struct cell_container {
                                     size_t tag_pos,
                                     size_t offset,
                                     size_t count);
-
     };
 
     cursor end_cursor() const
@@ -321,9 +320,9 @@ struct cell_container {
     /**
      * Starts a row and returns the cursor for its first cell.  The cells
      * pushed until the next begin_row() stay in one chunk: when one does
-     * not fit, the row's cells move to the next chunk.  An earlier cursor
-     * into the moved cells then sits at the end of the old chunk, where
-     * sync() and locate() take it to the row's new place.
+     * not fit, the row's cells move to the next chunk.  The row-start
+     * cursor remains valid through sync() and locate().  Relocation
+     * invalidates cursors to later cells in the row.
      */
     cursor begin_row()
     {
@@ -374,12 +373,13 @@ private:
     static constexpr uint8_t INTEGER_WIDTH_BASE = 60;
     static constexpr int64_t INLINE_INT_MAX
         = INLINE_INT_MIN + INTEGER_BIASED_BASE - 1;
-    static constexpr int64_t BIASED_INT_MAX = INLINE_INT_MAX
-        + (INTEGER_WIDTH_BASE - INTEGER_BIASED_BASE) * 256;
+    static constexpr int64_t BIASED_INT_MAX
+        = INLINE_INT_MAX + (INTEGER_WIDTH_BASE - INTEGER_BIASED_BASE) * 256;
 
     // Float sub-values 0 through 29 store a double and this many text bytes.
     // At 30, a length byte follows the double. At 31, the payload is a float.
-    // Sub-values 32 through 63 store a whole number relative to FLOAT_INLINE_MIN.
+    // Sub-values 32 through 63 store a whole number relative to
+    // FLOAT_INLINE_MIN.
     static constexpr uint8_t FLOAT_EXTENDED_TEXT = 30;
     static constexpr uint8_t FLOAT_NARROW = 31;
     static constexpr uint8_t FLOAT_INLINE_BASE = 32;

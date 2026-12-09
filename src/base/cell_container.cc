@@ -198,6 +198,7 @@ cell_chunk::reset()
         this->cc_data = this->cc_parent->take_buffer(this->cc_capacity);
     }
     this->cc_compressed.reset();
+    this->cc_compressed_size = 0;
     this->cc_pending = false;
 }
 
@@ -536,9 +537,10 @@ cell_container::push_int_cell(int64_t i)
         width_code = INT64_WIDTH_CODE;
     }
 
-    auto* payload = this->alloc(combine_type_value(cell_type::CT_INTEGER,
-                                                   INTEGER_WIDTH_BASE + width_code),
-                                1U << width_code);
+    auto* payload
+        = this->alloc(combine_type_value(cell_type::CT_INTEGER,
+                                         INTEGER_WIDTH_BASE + width_code),
+                      1U << width_code);
     switch (width_code) {
         case INT8_WIDTH_CODE:
             payload[0] = static_cast<uint8_t>(i);
@@ -600,10 +602,10 @@ cell_container::push_float_with_units_cell(double actual,
     }
 
     const bool extended = len >= FLOAT_EXTENDED_TEXT;
-    auto* payload = this->alloc(
-        combine_type_value(cell_type::CT_FLOAT,
-                           extended ? FLOAT_EXTENDED_TEXT : len),
-        sizeof(actual) + extended + len);
+    auto* payload
+        = this->alloc(combine_type_value(cell_type::CT_FLOAT,
+                                         extended ? FLOAT_EXTENDED_TEXT : len),
+                      sizeof(actual) + extended + len);
     memcpy(payload, &actual, sizeof(actual));
     auto* text = &payload[sizeof(actual)];
     if (extended) {
@@ -760,8 +762,7 @@ cell_container::cursor::get_text() const
         return string_fragment::from_bytes(this->payload(), len);
     }
 
-    return string_fragment::from_bytes(&this->payload()[sizeof(uint32_t)],
-                                       len);
+    return string_fragment::from_bytes(&this->payload()[sizeof(uint32_t)], len);
 }
 
 int64_t

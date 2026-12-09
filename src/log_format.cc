@@ -1882,14 +1882,56 @@ rewrite_json_double(yajlpp_parse_context* ypc, double val)
     return 1;
 }
 
-static const json_path_container json_log_rewrite_handlers = {
-    yajlpp::pattern_property_handler("\\w+")
+static int
+rewrite_json_metric_number(yajlpp_parse_context* ypc,
+                           const char* number,
+                           size_t length)
+{
+    const auto token = std::string_view{number, length};
+    if (token.find_first_of(".eE") == std::string_view::npos) {
+        auto integer = scn::scan_value<int64_t>(token);
+        if (integer && integer->range().empty()) {
+            return rewrite_json_int(ypc, integer->value());
+        }
+
+        const auto* jlu = static_cast<json_log_userdata*>(ypc->ypc_userdata);
+        const auto& defs = jlu->jlu_format->elf_value_def_frag_map;
+        const auto def = defs.find(ypc->get_path_as_string_fragment());
+        if (def == defs.end() || def->second == nullptr
+            || def->second->vd_meta.lvm_name
+                != jlu->jlu_format->elf_metric.md_value_field)
+        {
+            return 0;
+        }
+        // The metric scan stores integers outside int64_t as doubles.
+    }
+    auto real = scn::scan_value<double>(token);
+    if (real && real->range().empty()) {
+        return rewrite_json_double(ypc, real->value());
+    }
+    return 0;
+}
+
+static json_path_container
+make_json_log_rewrite_handlers(bool metrics)
+{
+    auto handler = yajlpp::pattern_property_handler("\\w+");
+    handler
         .add_cb(rewrite_json_null)
         .add_cb(rewrite_json_bool)
         .add_cb(rewrite_json_int)
         .add_cb(rewrite_json_double)
-        .add_cb(rewrite_json_field),
-};
+        .add_cb(rewrite_json_field);
+    if (metrics) {
+        handler.add_cb(rewrite_json_metric_number);
+    }
+    return {std::move(handler)};
+}
+
+static const auto json_log_rewrite_handlers
+    = make_json_log_rewrite_handlers(false);
+static const auto json_metric_log_rewrite_handlers
+    = make_json_log_rewrite_handlers(true);
 
 bool
 external_log_format::scan_for_partial(const log_format_file_state& lffs,
@@ -4690,7 +4732,10 @@ external_log_format::get_subline(const log_format_file_state& lffs,
         }
 
         yajl_reset(handle);
-        ypc.set_static_handler(json_log_rewrite_handlers.jpc_children[0]);
+        const auto& handlers = this->elf_metric.is_defined()
+            ? json_metric_log_rewrite_handlers
+            : json_log_rewrite_handlers;
+        ypc.set_static_handler(handlers.jpc_children[0]);
         ypc.ypc_userdata = &jlu;
         ypc.ypc_ignore_unused = true;
         ypc.ypc_alt_callbacks.yajl_start_array = json_array_start_const;

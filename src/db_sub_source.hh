@@ -35,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sqlite3.h>
@@ -204,7 +205,15 @@ public:
     lnav::cell_container dls_cell_container;
     lnav::sparse_cursor_container<> dls_row_cursors;
     size_t dls_push_column{0};
-    std::vector<std::chrono::microseconds> dls_time_column;
+    struct timed_row {
+        vis_line_t tr_row;
+        std::chrono::microseconds tr_time;
+    };
+    using timed_row_iterator = std::vector<timed_row>::const_iterator;
+    std::pair<timed_row_iterator, timed_row_iterator> timed_rows_between(
+        std::chrono::microseconds begin, std::chrono::microseconds end) const;
+
+    std::vector<timed_row> dls_time_column;
     /**
      * Parses the time column's text.  Kept for the whole result so that it
      * stays locked onto the column's format instead of trying every format
@@ -215,7 +224,8 @@ public:
     size_t dls_time_column_index{SIZE_MAX};
     /** Whether the time column's integers are microseconds (log_time_usecs). */
     bool dls_time_column_usecs{false};
-    std::optional<size_t> dls_time_column_invalidated_at;
+    std::optional<std::pair<vis_line_t, vis_line_t>>
+        dls_time_column_invalidated_at;
     std::optional<size_t> dls_level_column;
     std::vector<row_style> dls_row_styles;
     bool dls_row_styles_have_errors{false};

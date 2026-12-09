@@ -108,7 +108,7 @@ namespace vtab_types {
 
 template<typename T>
 struct nullable {
-    T* n_value{nullptr};
+    std::optional<T> n_value;
 };
 
 template<typename>
@@ -269,7 +269,11 @@ struct from_sqlite<vtab_types::nullable<T>> {
                                        sqlite3_value** val,
                                        int argi) const
     {
-        return {from_sqlite<T*>()(argc, val, argi)};
+        if (sqlite3_value_type(val[argi]) == SQLITE_NULL) {
+            return {};
+        }
+
+        return {from_sqlite<T>()(argc, val, argi)};
     }
 };
 

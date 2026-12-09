@@ -188,6 +188,21 @@ TEST_CASE("cell_container-basic")
     }
 }
 
+TEST_CASE("cell_container-reset-compressed-size")
+{
+    lnav::cell_container cells;
+    const auto first_capacity = cells.cc_first->cc_capacity;
+    for (size_t index = 0; index <= first_capacity; ++index) {
+        cells.push_null_cell();
+    }
+    REQUIRE(cells.cc_first->cc_compressed_size > 0);
+
+    cells.reset();
+
+    CHECK(cells.cc_first->cc_compressed == nullptr);
+    CHECK(cells.cc_first->cc_compressed_size == 0);
+}
+
 TEST_CASE("cell_container-int-widths")
 {
     // Mix inline values and payload widths so the cursor walks both encodings.

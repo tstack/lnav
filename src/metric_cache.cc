@@ -46,7 +46,7 @@ metric_cache::reset()
 void
 metric_cache::disable()
 {
-    this->reset();
+    *this = metric_cache{};
     this->mc_layout = layout_t::disabled;
 }
 

@@ -589,9 +589,8 @@ db_spectro_value_source::update_stats()
                               .appendf(
                                   FMT_STRING(" column is not in ascending "
                                              "order between rows {} and {}"),
-                                  dls.dls_time_column_invalidated_at.value()
-                                      - 1,
-                                  dls.dls_time_column_invalidated_at.value()))
+                                  int(dls.dls_time_column_invalidated_at->first),
+                                  int(dls.dls_time_column_invalidated_at->second)))
                       .with_note(
                           attr_line_t("An ascending ")
                               .append_quoted("log_time"_variable)
@@ -607,7 +606,9 @@ db_spectro_value_source::update_stats()
             this->dsvs_error_msg
                 = lnav::console::user_message::error(
                       "Cannot generate spectrogram for database results")
-                      .with_reason("the query did not return any rows")
+                      .with_reason(dls.dls_row_cursors.empty()
+                                       ? "the query did not return any rows"
+                                       : "the query did not return any usable timestamps")
                       .move();
         } else {
             this->dsvs_error_msg
@@ -673,22 +674,24 @@ db_spectro_value_source::update_stats()
         return;
     }
 
-    this->dsvs_begin_time = dls.dls_time_column.front();
-    this->dsvs_end_time = dls.dls_time_column.back();
+    this->dsvs_begin_time = dls.dls_time_column.front().tr_time;
+    this->dsvs_end_time = dls.dls_time_column.back().tr_time;
 
-    auto find_res
-        = dls.dls_headers | lnav::itertools::find_if([this](const auto& elem) {
-              return elem.hm_name == this->dsvs_colname;
-          });
-    if (find_res) {
-        auto hm = find_res.value();
-        auto& bs = hm->hm_chart.get_stats_for(this->dsvs_colname);
+    const auto column = this->dsvs_column_index.value();
+    if (dls.dls_time_column.size() == dls.dls_row_cursors.size()) {
+        auto& hm = dls.dls_headers[column];
+        const auto& bs = hm.hm_chart.get_stats_for(this->dsvs_colname);
         this->dsvs_stats.lvs_min_value = bs.bs_min_value;
         this->dsvs_stats.lvs_max_value = bs.bs_max_value;
-        this->dsvs_stats.lvs_tdigest = hm->hm_tdigest;
+        this->dsvs_stats.lvs_tdigest = hm.hm_tdigest;
+        this->dsvs_stats.lvs_count = dls.dls_time_column.size();
+    } else {
+        for (const auto& entry : dls.dls_time_column) {
+            if (auto value = dls.get_cell_as_double(entry.tr_row, column)) {
+                this->dsvs_stats.add_value(*value);
+            }
+        }
     }
-
-    this->dsvs_stats.lvs_count = dls.dls_row_cursors.size();
 }
 
 std::string
@@ -727,12 +730,10 @@ db_spectro_value_source::spectro_row(spectrogram_request& sr,
                                      spectrogram_row& row_out)
 {
     auto& dls = lnav_data.ld_db_row_source;
-    auto begin_row
-        = dls.row_for_time({to_time_t(sr.sr_begin_time), 0}).value_or(0_vl);
-    auto end_row = dls.row_for_time({to_time_t(sr.sr_end_time), 0})
-                       .value_or(vis_line_t(dls.dls_row_cursors.size()));
-
-    for (auto lpc = begin_row; lpc < end_row; ++lpc) {
+    const auto [first, last]
+        = dls.timed_rows_between(sr.sr_begin_time, sr.sr_end_time);
+    for (auto iter = first; iter != last; ++iter) {
+        const auto lpc = iter->tr_row;
         auto get_res
             = dls.get_cell_as_numeric(lpc, this->dsvs_column_index.value());
 
@@ -760,12 +761,10 @@ db_spectro_value_source::spectro_row(spectrogram_request& sr,
         retval->fss_delegate = &dls;
         retval->fss_time_delegate = &dls;
         retval->fss_overlay_delegate = &lnav_data.ld_db_overlay;
-        auto begin_row
-            = dls.row_for_time({to_time_t(sr.sr_begin_time), 0}).value_or(0_vl);
-        auto end_row = dls.row_for_time({to_time_t(sr.sr_end_time), 0})
-                           .value_or(vis_line_t(dls.dls_row_cursors.size()));
-
-        for (auto lpc = begin_row; lpc < end_row; ++lpc) {
+        const auto [first, last]
+            = dls.timed_rows_between(sr.sr_begin_time, sr.sr_end_time);
+        for (auto iter = first; iter != last; ++iter) {
+            const auto lpc = iter->tr_row;
             auto get_res
                 = dls.get_cell_as_double(lpc, this->dsvs_column_index.value());
             if (!get_res) {

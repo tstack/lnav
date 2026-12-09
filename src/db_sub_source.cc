@@ -27,6 +27,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
 #include <iterator>
 #include <map>
 
@@ -134,7 +135,7 @@ db_label_source::text_value_for_line(textview_curses& tc,
             row_level = string2level(sf.data(), sf.length());
         }
 
-        auto cell_length = al.utf8_length_or_length();
+        auto cell_length = al.to_string_fragment().column_width();
         if (actual_col_size < cell_length) {
             log_warning(
                 "invalid column size: actual_col_size=%zd < cell_length=%zd",
@@ -373,7 +374,7 @@ db_label_source::push_header(const std::string& colstr, int type)
 
     auto& hm = this->dls_headers.back();
 
-    hm.hm_column_size = utf8_string_length(colstr).unwrapOr(colstr.length());
+    hm.hm_column_size = string_fragment::from_str(colstr).column_width();
     hm.hm_column_type = type;
     if (colstr == "log_time" || colstr == "min(log_time)"
         || colstr == "log_time_msecs" || colstr == "log_time_usecs")
@@ -393,12 +394,16 @@ db_label_source::push_header(const std::string& colstr, int type)
 void
 db_label_source::update_time_column(std::chrono::microseconds us)
 {
-    if (!this->dls_time_column.empty() && us < this->dls_time_column.back()) {
-        this->dls_time_column_invalidated_at = this->dls_time_column.size();
+    const auto row = vis_line_t(this->dls_row_cursors.size() - 1);
+    if (!this->dls_time_column.empty()
+        && us < this->dls_time_column.back().tr_time)
+    {
+        this->dls_time_column_invalidated_at
+            = std::make_pair(this->dls_time_column.back().tr_row, row);
         this->dls_time_column_index = SIZE_MAX;
         this->dls_time_column.clear();
     } else {
-        this->dls_time_column.push_back(us);
+        this->dls_time_column.push_back({row, us});
     }
 }
 
@@ -428,11 +433,9 @@ db_label_source::update_time_column(const string_fragment& sf)
             dts.relock(ls);
         }
     }
-    if (end == nullptr) {
-        tv.tv_sec = -1;
-        tv.tv_usec = -1;
+    if (end != nullptr) {
+        this->update_time_column(to_us(tv));
     }
-    this->update_time_column(to_us(tv));
 }
 
 void
@@ -445,91 +448,14 @@ db_label_source::push_column(const column_value_t& sv)
     size_t width = 1;
     auto cv_sf = string_fragment::invalid();
 
-    sv.match(
-        [this, &col, &width, &cv_sf, &hm, &row_index](
-            const string_fragment& sf) {
-            if (this->dls_row_style_column == col) {
-                return;
-            }
-            if (col == this->dls_time_column_index) {
-                this->update_time_column(sf);
-            } else if (this->dls_level_column
-                       && this->dls_level_column.value() == col
-                       && this->tss_view != nullptr)
-            {
-                auto& bm = this->tss_view->get_bookmarks();
-                auto lev = string2level(sf.data(), sf.length());
-                switch (lev) {
-                    case log_level_t::LEVEL_FATAL:
-                    case log_level_t::LEVEL_CRITICAL:
-                    case log_level_t::LEVEL_ERROR:
-                        bm[&textview_curses::BM_ERRORS].insert_once(
-                            vis_line_t(row_index));
-                        break;
-                    case log_level_t::LEVEL_WARNING:
-                        bm[&textview_curses::BM_WARNINGS].insert_once(
-                            vis_line_t(row_index));
-                        break;
-                    default:
-                        break;
-                }
-            }
-            width = sf.column_width();
-            if (hm.is_graphable()
-                && sf.length() < lnav::cell_container::SHORT_TEXT_LENGTH)
-            {
-                auto from_res = humanize::try_from<double>(sf);
-                if (from_res.has_value()) {
-                    // First humanized cell fixes the column's unit so
-                    // downstream renderers (chart, stats) can format
-                    // values against the same base unit.
-                    if (hm.hm_unit_suffix.empty()) {
-                        hm.hm_unit_suffix = from_res->unit_suffix.to_string();
-                    }
-                    this->dls_cell_container.push_float_with_units_cell(
-                        from_res.value().value, sf);
-                } else {
-                    this->dls_cell_container.push_text_cell(sf);
-                }
-            } else {
-                this->dls_cell_container.push_text_cell(sf);
-            }
-            cv_sf = sf;
-        },
-        [this, col, &width](int64_t i) {
-            width = count_digits(i);
-            this->dls_cell_container.push_int_cell(i);
-            if (col == this->dls_time_column_index) {
-                auto us = this->dls_time_column_usecs
-                    ? std::chrono::microseconds{i}
-                    : std::chrono::duration_cast<std::chrono::microseconds>(
-                          std::chrono::milliseconds{i});
-
-                this->update_time_column(us);
-            }
-        },
-        [this, &width](double d) {
-            char buffer[1];
-            auto fmt_res = fmt::format_to_n(buffer, 0, FMT_STRING("{}"), d);
-            width = fmt_res.size;
-            this->dls_cell_container.push_float_cell(d);
-        },
-        [this, &width](null_value_t) {
-            width = 6;
-            this->dls_cell_container.push_null_cell();
-        });
-
     if (col == this->dls_row_style_column) {
+        auto& rs = this->dls_row_styles.emplace_back();
         auto col_sf = string_fragment::invalid();
-        if (sv.is<null_value_t>()) {
-            this->dls_row_styles.emplace_back(row_style{});
-        } else if (sv.is<string_fragment>()) {
+        if (sv.is<string_fragment>()) {
             static const intern_string_t SRC
                 = intern_string::lookup("__lnav_style__");
             auto frag = sv.get<string_fragment>();
-            if (frag.empty()) {
-                this->dls_row_styles.emplace_back(row_style{});
-            } else {
+            if (!frag.empty()) {
                 auto parse_res
                     = get_row_style_handlers().parser_for(SRC).of(frag);
                 if (parse_res.isErr()) {
@@ -544,7 +470,6 @@ db_label_source::push_column(const column_value_t& sv)
                     this->dls_row_styles_have_errors = true;
                 } else {
                     auto urs = parse_res.unwrap();
-                    auto rs = row_style{};
                     for (const auto& [col_name, col_style] :
                          urs.urs_column_config)
                     {
@@ -625,10 +550,9 @@ db_label_source::push_column(const column_value_t& sv)
                             rs.rs_column_config[col_index_opt.value()] = ta;
                         }
                     }
-                    this->dls_row_styles.emplace_back(std::move(rs));
                 }
             }
-        } else {
+        } else if (!sv.is<null_value_t>()) {
             log_error("DB row %zu is not a string -- %s",
                       row_index,
                       mapbox::util::apply_visitor(type_visitor(), sv));
@@ -643,11 +567,83 @@ db_label_source::push_column(const column_value_t& sv)
             this->dls_cell_container.push_null_cell();
         } else {
             this->dls_cell_container.push_text_cell(col_sf);
-            width = utf8_string_length(col_sf.data(), col_sf.length())
-                        .unwrapOr(col_sf.length());
+            width = col_sf.column_width();
             this->dls_cell_allocator.reset();
         }
+        hm.hm_column_size = std::max(hm.hm_column_size, width);
+        return;
     }
+
+    sv.match(
+        [this, &col, &width, &cv_sf, &hm, &row_index](
+            const string_fragment& sf) {
+            if (col == this->dls_time_column_index) {
+                this->update_time_column(sf);
+            } else if (this->dls_level_column
+                       && this->dls_level_column.value() == col
+                       && this->tss_view != nullptr)
+            {
+                auto& bm = this->tss_view->get_bookmarks();
+                auto lev = string2level(sf.data(), sf.length());
+                switch (lev) {
+                    case log_level_t::LEVEL_FATAL:
+                    case log_level_t::LEVEL_CRITICAL:
+                    case log_level_t::LEVEL_ERROR:
+                        bm[&textview_curses::BM_ERRORS].insert_once(
+                            vis_line_t(row_index));
+                        break;
+                    case log_level_t::LEVEL_WARNING:
+                        bm[&textview_curses::BM_WARNINGS].insert_once(
+                            vis_line_t(row_index));
+                        break;
+                    default:
+                        break;
+                }
+            }
+            width = sf.column_width();
+            if (hm.is_graphable()
+                && sf.length() < lnav::cell_container::SHORT_TEXT_LENGTH)
+            {
+                auto from_res = humanize::try_from<double>(sf);
+                if (from_res.has_value()) {
+                    // First humanized cell fixes the column's unit so
+                    // downstream renderers (chart, stats) can format
+                    // values against the same base unit.
+                    if (hm.hm_unit_suffix.empty()) {
+                        hm.hm_unit_suffix = from_res->unit_suffix.to_string();
+                    }
+                    this->dls_cell_container.push_float_with_units_cell(
+                        from_res.value().value, sf);
+                } else {
+                    this->dls_cell_container.push_text_cell(sf);
+                }
+            } else {
+                this->dls_cell_container.push_text_cell(sf);
+            }
+            cv_sf = sf;
+        },
+        [this, col, &width](int64_t i) {
+            width = count_digits(i);
+            this->dls_cell_container.push_int_cell(i);
+            if (col == this->dls_time_column_index) {
+                auto us = this->dls_time_column_usecs
+                    ? std::chrono::microseconds{i}
+                    : std::chrono::duration_cast<std::chrono::microseconds>(
+                          std::chrono::milliseconds{i});
+
+                this->update_time_column(us);
+            }
+        },
+        [this, &width](double d) {
+            char buffer[1];
+            auto fmt_res = fmt::format_to_n(buffer, 0, FMT_STRING("{}"), d);
+            width = fmt_res.size;
+            this->dls_cell_container.push_float_cell(d);
+        },
+        [this, &width](null_value_t) {
+            width = 6;
+            this->dls_cell_container.push_null_cell();
+        });
 
     hm.hm_column_size = std::max(this->dls_headers[col].hm_column_size, width);
     if (hm.is_graphable()) {
@@ -719,6 +715,7 @@ db_label_source::clear()
     this->dls_time_scanner.clear();
     this->dls_time_column_index = SIZE_MAX;
     this->dls_time_column_usecs = false;
+    this->dls_time_column_invalidated_at.reset();
     this->dls_cell_width.clear();
     this->dls_row_styles.clear();
     this->dls_row_styles_have_errors = false;
@@ -743,21 +740,45 @@ db_label_source::row_for_time(timeval time_bucket)
 {
     const auto target = to_us(time_bucket);
     const auto iter = std::lower_bound(
-        this->dls_time_column.begin(), this->dls_time_column.end(), target);
+        this->dls_time_column.begin(),
+        this->dls_time_column.end(),
+        target,
+        [](const auto& entry, auto time) { return entry.tr_time < time; });
     if (iter != this->dls_time_column.end()) {
-        return vis_line_t(std::distance(this->dls_time_column.begin(), iter));
+        return iter->tr_row;
     }
     return std::nullopt;
+}
+
+std::pair<db_label_source::timed_row_iterator,
+          db_label_source::timed_row_iterator>
+db_label_source::timed_rows_between(std::chrono::microseconds begin,
+                                    std::chrono::microseconds end) const
+{
+    const auto before
+        = [](const auto& entry, auto time) { return entry.tr_time < time; };
+    const auto first = std::lower_bound(this->dls_time_column.begin(),
+                                        this->dls_time_column.end(),
+                                        begin,
+                                        before);
+    const auto last
+        = std::lower_bound(first, this->dls_time_column.end(), end, before);
+    return {first, last};
 }
 
 std::optional<text_time_translator::row_info>
 db_label_source::time_for_row(vis_line_t row)
 {
-    if ((row < 0_vl) || (((size_t) row) >= this->dls_time_column.size())) {
+    const auto iter = std::lower_bound(
+        this->dls_time_column.begin(),
+        this->dls_time_column.end(),
+        row,
+        [](const auto& entry, auto line) { return entry.tr_row < line; });
+    if (iter == this->dls_time_column.end() || iter->tr_row != row) {
         return std::nullopt;
     }
 
-    return row_info{to_timeval(this->dls_time_column[row]), row};
+    return row_info{to_timeval(iter->tr_time), row};
 }
 
 bool
@@ -1409,12 +1430,13 @@ db_overlay_source::list_static_overlay(const listview_curses& lv,
         scrub_ansi_string(cell_title, &cell_attrs);
         truncate_to(cell_title, dls->dls_max_column_width);
 
-        auto cell_length
-            = utf8_string_length(cell_title).unwrapOr(actual_col_size);
-        int total_fill = actual_col_size - cell_length;
+        const auto cell_length
+            = string_fragment::from_str(cell_title).column_width();
+        auto total_fill
+            = actual_col_size - std::min(actual_col_size, cell_length);
         auto line_len_before = line.length();
 
-        int before = total_fill / 2;
+        const auto before = total_fill / 2;
         total_fill -= before;
         line.append(before, ' ');
         shift_string_attrs(cell_attrs, 0, line.size());

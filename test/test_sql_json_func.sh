@@ -19,6 +19,11 @@ run_cap_test ./drive_sql "select json_concat('[]', x'00', 1)"
 
 run_cap_test ./drive_sql "select json_contains(NULL, 4)"
 
+run_cap_test ./drive_sql "select json_contains(NULL, NULL)"
+
+# a NULL json argument still counts toward the required arguments
+run_cap_test ./drive_sql "select json_contains(NULL)"
+
 run_cap_test ./drive_sql "select json_contains('', 4)"
 
 run_cap_test ./drive_sql "select json_contains('null', NULL)"

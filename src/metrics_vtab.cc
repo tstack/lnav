@@ -29,6 +29,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -142,7 +143,6 @@ CREATE TABLE lnav_db.all_metrics (
             c_sib_end;
         // Column within the current row's parsed values.
         size_t c_col_idx{0};
-        sqlite3_int64 c_rowid{0};
         // The time range from the query's `log_time` constraints.  They are
         // only used to narrow the scan; SQLite still checks every row.
         std::optional<std::chrono::microseconds> c_time_lo;
@@ -275,7 +275,6 @@ CREATE TABLE lnav_db.all_metrics (
         {
             this->c_lss = &lnav_data.ld_log_source;
             this->c_col_idx = 0;
-            this->c_rowid = 0;
             this->c_done = false;
             // Iterators have to be dropped before the ranges they
             // point into; rebuilding the window invalidates both.
@@ -303,7 +302,6 @@ CREATE TABLE lnav_db.all_metrics (
         {
             this->c_col_idx += 1;
             this->advance_past_invalid();
-            this->c_rowid += 1;
             return SQLITE_OK;
         }
 
@@ -315,7 +313,17 @@ CREATE TABLE lnav_db.all_metrics (
 
         int get_rowid(sqlite3_int64& rowid_out)
         {
-            rowid_out = this->c_rowid;
+            // Folded siblings share a visible line, so use the source
+            // content line and the column's original position.
+            constexpr auto COLUMN_BITS
+                = std::numeric_limits<sqlite3_int64>::digits
+                - logfile_sub_source::CONTENT_LINE_BITS;
+            if (this->c_col_idx >= (uint64_t{1} << COLUMN_BITS)) {
+                return SQLITE_TOOBIG;
+            }
+            const auto line
+                = static_cast<uint64_t>((**this->c_sib_iter).get_content_line());
+            rowid_out = (line << COLUMN_BITS) | this->c_col_idx;
             return SQLITE_OK;
         }
 
@@ -558,6 +566,14 @@ CREATE TABLE lnav_db.all_metrics (
             if (!cons.usable) {
                 continue;
             }
+            if (cons.iColumn == LOG_TIME_COL || cons.iColumn == METRIC_COL) {
+                // A different collation can change which text matches or
+                // falls within the bounds used to narrow the scan.
+                const auto* coll = sqlite3_vtab_collation(p_info, lpc);
+                if (coll != nullptr && sqlite3_stricmp(coll, "BINARY") != 0) {
+                    continue;
+                }
+            }
             // A bound on either time column narrows the scan the same way.
             if (cons.iColumn == LOG_TIME_COL
                 || cons.iColumn == LOG_TIME_USECS_COL)
@@ -584,12 +600,6 @@ CREATE TABLE lnav_db.all_metrics (
             } else if (cons.iColumn == METRIC_COL
                        && cons.op == SQLITE_INDEX_CONSTRAINT_EQ && !has_metric)
             {
-                // The scan narrows by exact names, so a comparison with
-                // another collation (e.g. NOCASE) has to see every row.
-                const auto* coll = sqlite3_vtab_collation(p_info, lpc);
-                if (coll != nullptr && sqlite3_stricmp(coll, "BINARY") != 0) {
-                    continue;
-                }
                 has_metric = true;
                 if (sqlite3_vtab_in(p_info, lpc, -1)) {
                     sqlite3_vtab_in(p_info, lpc, 1);

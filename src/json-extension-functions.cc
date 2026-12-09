@@ -56,6 +56,16 @@
 
 namespace {
 
+void
+gen_json_real(yajl_gen gen, double value)
+{
+    if (std::isfinite(value)) {
+        yajl_gen_double(gen, value);
+    } else {
+        yajl_gen_null(gen);
+    }
+}
+
 class sql_json_op : public json_op {
 public:
     explicit sql_json_op(json_ptr& ptr) : json_op(ptr) {};
@@ -151,16 +161,14 @@ contains_null(void* ctx)
 }
 
 bool
-json_contains(vtab_types::nullable<const char> nullable_json_in,
+json_contains(vtab_types::nullable<string_fragment> nullable_json_in,
               sqlite3_value* value)
 {
-    if (nullable_json_in.n_value == nullptr
-        || nullable_json_in.n_value[0] == '\0')
-    {
+    if (!nullable_json_in.n_value || nullable_json_in.n_value->empty()) {
         return false;
     }
 
-    const auto* json_in = nullable_json_in.n_value;
+    const auto json_in = nullable_json_in.n_value.value();
 
     yajl_callbacks cb{};
     contains_userdata cu;
@@ -214,11 +222,11 @@ json_contains(vtab_types::nullable<const char> nullable_json_in,
             break;
     }
 
-    if (yajl_parse(handle.in(), (const unsigned char*) json_in, strlen(json_in))
+    if (yajl_parse(handle.in(), json_in.udata(), json_in.length())
             != yajl_status_ok
         || yajl_complete_parse(handle.in()) != yajl_status_ok)
     {
-        throw yajlpp_error(handle.in(), json_in, strlen(json_in));
+        throw yajlpp_error(handle.in(), json_in.data(), json_in.length());
     }
 
     return cu.cu_result;
@@ -579,7 +587,7 @@ json_concat(std::optional<const char*> json_in,
                     array.gen(sqlite3_value_int64(val));
                     break;
                 case SQLITE_FLOAT:
-                    array.gen(sqlite3_value_double(val));
+                    gen_json_real(gen, sqlite3_value_double(val));
                     break;
                 case SQLITE3_TEXT: {
                     const auto* text_val = sqlite3_value_text(val);
@@ -672,15 +680,9 @@ gen_sql_value(yajl_gen gen, sqlite3_value* val)
             yajl_gen_number(gen, value, strlen(value));
             return;
         }
-        case SQLITE_FLOAT: {
-            const auto value = sqlite3_value_double(val);
-
-            if (std::isfinite(value)) {
-                yajl_gen_double(gen, value);
-                return;
-            }
-            break;
-        }
+        case SQLITE_FLOAT:
+            gen_json_real(gen, sqlite3_value_double(val));
+            return;
         default:
             break;
     }
@@ -743,11 +745,11 @@ sql_json_group_object_final(sqlite3_context* context)
         yajl_gen_map_close(jac->jac_yajl_gen);
         yajl_gen_get_buf(jac->jac_yajl_gen, &buf, &len);
         sqlite3_result_text(context, (const char*) buf, len, SQLITE_TRANSIENT);
-#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
-        sqlite3_result_subtype(context, JSON_SUBTYPE);
-#endif
         yajl_gen_free(jac->jac_yajl_gen);
     }
+#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
+    sqlite3_result_subtype(context, JSON_SUBTYPE);
+#endif
 }
 
 void
@@ -785,11 +787,11 @@ sql_json_group_array_final(sqlite3_context* context)
         yajl_gen_array_close(jac->jac_yajl_gen);
         yajl_gen_get_buf(jac->jac_yajl_gen, &buf, &len);
         sqlite3_result_text(context, (const char*) buf, len, SQLITE_TRANSIENT);
-#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
-        sqlite3_result_subtype(context, JSON_SUBTYPE);
-#endif
         yajl_gen_free(jac->jac_yajl_gen);
     }
+#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
+    sqlite3_result_subtype(context, JSON_SUBTYPE);
+#endif
 }
 
 struct json_object_num_context {
@@ -825,7 +827,7 @@ struct json_object_num_context {
             for (const auto& [key, value] : this->counts) {
                 root.gen(key);
                 if (value.nv_is_real) {
-                    root.gen(value.nv_real);
+                    gen_json_real(gen, value.nv_real);
                 } else {
                     root.gen(value.nv_int);
                 }
@@ -1174,7 +1176,7 @@ struct json_value_stats_context {
                         case SQLITE_FLOAT: {
                             auto scan_res = scn::scan_value<double>(sl->s_text);
                             if (scan_res) {
-                                item.gen(scan_res->value());
+                                gen_json_real(gen, scan_res->value());
                             } else {
                                 item.gen(sl->s_text);
                             }
@@ -1254,7 +1256,7 @@ sql_json_value_stats_final(sqlite3_context* ctx)
         static const char EMPTY[]
             = R"({"total":0,"exact":true,"distinct":0,"top":[]})";
         sqlite3_result_text(ctx, EMPTY, -1, SQLITE_STATIC);
-#ifdef SQLITE_RESULT_SUBTYPE
+#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
         sqlite3_result_subtype(ctx, JSON_SUBTYPE);
 #endif
         return;
@@ -1289,6 +1291,9 @@ sql_json_object_count_of_final(sqlite3_context* ctx)
         ctx, sizeof(json_object_num_context));
     if (!jctx.initialized) {
         sqlite3_result_text(ctx, "{}", -1, SQLITE_STATIC);
+#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
+        sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+#endif
         return;
     }
 
@@ -1334,6 +1339,9 @@ sql_json_object_sum_of_final(sqlite3_context* ctx)
         ctx, sizeof(json_object_num_context));
     if (!jctx.initialized) {
         sqlite3_result_text(ctx, "{}", -1, SQLITE_STATIC);
+#ifdef HAVE_SQLITE3_VALUE_SUBTYPE
+        sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+#endif
         return;
     }
 
