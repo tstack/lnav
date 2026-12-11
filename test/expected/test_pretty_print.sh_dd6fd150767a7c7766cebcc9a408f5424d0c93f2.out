@@ -18,6 +18,7 @@
             "row-time-offset": "hide",
             "hidden-fields": "hide",
             "word-wrap": "none",
+            "compact": false,
             "filter-context": {
                 "before": 0,
                 "after": 0
@@ -59,6 +60,7 @@
             "row-time-offset": "hide",
             "hidden-fields": "hide",
             "word-wrap": "none",
+            "compact": false,
             "filter-context": {
                 "before": 0,
                 "after": 0

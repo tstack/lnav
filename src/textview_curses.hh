@@ -1256,6 +1256,16 @@ public:
         }
     }
 
+    /**
+     * Whether this view should be shown with the compact UI: a single
+     * status bar at the bottom instead of the full set of bars.  Only
+     * the LOG and TEXT views have this setting, the PRETTY view uses the
+     * setting of the view below it.
+     */
+    bool get_compact() const { return this->tc_compact; }
+
+    void set_compact(bool val) { this->tc_compact = val; }
+
     void execute_search(const std::string& regex_orig);
 
     void redo_search();
@@ -1417,6 +1427,7 @@ protected:
     std::optional<vis_line_t> tc_selection_start;
     mouse_event tc_press_event;
     bool tc_hide_fields{true};
+    bool tc_compact{false};
     bool tc_paused{false};
     bool tc_supports_marks{false};
 

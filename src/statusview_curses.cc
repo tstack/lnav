@@ -287,12 +287,11 @@ statusview_curses::window_change()
         int available = remaining / divisor;
         int actual_width;
 
-        if ((sf->get_left_pad() + sf->get_value().length())
-            < (sf->get_min_width() + available))
-        {
-            actual_width = std::max(
-                (int) sf->get_min_width(),
-                (int) (sf->get_left_pad() + sf->get_value().length()));
+        const auto content_width
+            = sf->get_left_pad() + sf->get_value().column_width();
+        if (content_width < (sf->get_min_width() + available)) {
+            actual_width
+                = std::max((int) sf->get_min_width(), (int) content_width);
         } else {
             actual_width = sf->get_min_width() + available;
         }

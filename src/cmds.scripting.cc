@@ -140,7 +140,7 @@ com_export_session_to(exec_context& ec,
         fflush(outfile.in());
         if (to_term) {
             if (ec.ec_ui_callbacks.uc_post_stdout_write) {
-                ec.ec_ui_callbacks.uc_post_stdout_write();
+                ec.ec_ui_callbacks.uc_post_stdout_write(false);
             }
         }
         if (export_res.isErr()) {

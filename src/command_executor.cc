@@ -324,6 +324,7 @@ static Result<std::map<std::string, scoped_value_t>,
 bind_sql_parameters(exec_context& ec, sqlite3_stmt* stmt)
 {
     constexpr auto ZOOM_LEVEL_VAR = "$zoom_level"_frag;
+    constexpr auto KEYPRESS_DELAY_VAR = "$keypress_delay_ms"_frag;
 
     std::map<std::string, scoped_value_t> retval;
     auto param_count = sqlite3_bind_parameter_count(stmt);
@@ -395,6 +396,28 @@ bind_sql_parameters(exec_context& ec, sqlite3_stmt* stmt)
 
                     bind_to_sqlite(stmt, lpc + 1, zoom_level_str);
                     retval[name] = zoom_level_str;
+                }
+            } else if (KEYPRESS_DELAY_VAR == name) {
+                // The time since the last key was pressed.  For a command
+                // that is bound to a key, that is the time between the key
+                // before it and this one.
+                const auto last_iter = gvars.find("last_keypress_ms");
+                if (last_iter == gvars.end()
+                    || !last_iter->second.is<int64_t>())
+                {
+                    sqlite3_bind_null(stmt, lpc + 1);
+                    retval[name] = db_label_source::NULL_STR;
+                } else {
+                    const auto now_ms
+                        = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now()
+                                  .time_since_epoch())
+                              .count();
+                    const auto delay_ms = static_cast<int64_t>(now_ms)
+                        - last_iter->second.get<int64_t>();
+
+                    sqlite3_bind_int64(stmt, lpc + 1, delay_ms);
+                    retval[name] = delay_ms;
                 }
             }
         } else if (name[0] == ':' && ec.ec_line_values != nullptr) {

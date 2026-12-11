@@ -443,17 +443,6 @@ files_sub_source::text_size_for_line(textview_curses& tc,
     return 0;
 }
 
-static auto
-spinner_index()
-{
-    auto now = ui_clock::now();
-
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               now.time_since_epoch())
-               .count()
-        / 100;
-}
-
 bool
 files_overlay_source::list_static_overlay(const listview_curses& lv,
                                           media_t media,
@@ -464,9 +453,6 @@ files_overlay_source::list_static_overlay(const listview_curses& lv,
     if (y != 0) {
         return false;
     }
-    static const char PROG[] = "-\\|/";
-    constexpr size_t PROG_SIZE = sizeof(PROG) - 1;
-
     auto& fc = lnav_data.ld_active_files;
     auto fc_prog = fc.fc_progress;
     safe::WriteAccess<safe_scan_progress> sp(*fc_prog);
@@ -487,12 +473,14 @@ files_overlay_source::list_static_overlay(const listview_curses& lv,
     if (!sp->sp_tailers.empty()) {
         auto first_iter = sp->sp_tailers.begin();
 
-        value_out.with_ansi_string(fmt::format(
-            FMT_STRING("{} Connecting to " ANSI_COLOR(COLOR_CYAN) "{}" ANSI_NORM
-                                                                  ": {}"),
-            PROG[spinner_index() % PROG_SIZE],
-            first_iter->first,
-            first_iter->second.tp_message));
+        const auto pulse_role = ui_pulse_role(role_t::VCR_WARNING);
+
+        value_out.append("\u2022", VC_ROLE.value(pulse_role))
+            .append(attr_line_t::from_ansi_str(fmt::format(
+                FMT_STRING(" Connecting to " ANSI_COLOR(
+                    COLOR_CYAN) "{}" ANSI_NORM ": {}"),
+                first_iter->first,
+                first_iter->second.tp_message)));
         return true;
     }
 

@@ -1609,6 +1609,9 @@ rl_callback(textinput_curses& rc)
                 }
                 rc.set_inactive_value(
                     attr_line_t("search: ").append(rc.get_content()));
+                // The compact status bar already shows the search term
+                // with its hits, so this echo would only cover them up.
+                lnav_data.ld_compact_source.dismiss_message(rc);
                 rc.set_alt_value(HELP_MSG_2(
                     n, N, "to move forward/backward through search results"));
             }

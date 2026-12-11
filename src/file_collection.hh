@@ -321,6 +321,9 @@ struct file_collection {
             && this->fc_other_files.empty();
     }
 
+    /** The number of files that could not be opened because of an error. */
+    size_t error_count() const;
+
     void clear();
 
     bool is_below_open_file_limit() const;

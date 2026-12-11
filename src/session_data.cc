@@ -1038,6 +1038,7 @@ static const json_path_container view_def_handlers = {
     json_path_handler("anchor_offset").for_field(&view_state::vs_anchor_offset),
     json_path_handler("search").for_field(&view_state::vs_search),
     json_path_handler("word_wrap").for_field(&view_state::vs_word_wrap),
+    json_path_handler("compact").for_field(&view_state::vs_compact),
     json_path_handler("filtering").for_field(&view_state::vs_filtering),
     json_path_handler("min_level")
         .with_enum_values(LEVEL_ENUM)
@@ -2342,6 +2343,11 @@ save_session_with_id(const std::string& session_id)
                     view_map.gen("word_wrap");
                     view_map.gen(tc.get_word_wrap());
 
+                    if (lpc == LNV_LOG || lpc == LNV_TEXT) {
+                        view_map.gen("compact");
+                        view_map.gen(tc.get_compact());
+                    }
+
                     auto* tss = tc.get_sub_source();
                     if (tss == nullptr) {
                         continue;
@@ -2626,6 +2632,9 @@ lnav::session::restore_view_states()
             tview.set_follow_search_for(-1, {});
         }
         tview.set_word_wrap(vs.vs_word_wrap);
+        if (view_index == LNV_LOG || view_index == LNV_TEXT) {
+            tview.set_compact(vs.vs_compact);
+        }
         auto has_loc = tview.get_selection().has_value();
         if (!has_loc && vs.vs_top >= 0
             && (view_index == LNV_LOG || tview.get_top() == 0_vl

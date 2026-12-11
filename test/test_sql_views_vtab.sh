@@ -497,6 +497,18 @@ run_cap_test ${lnav_test} -n \
     -c ";UPDATE lnav_views SET options = json_set(options, '\$.row-types.opid', 'hide') WHERE name = 'log'" \
     ${test_dir}/logfile_access_log.0
 
+# The compact UI is set for each of the LOG and TEXT views on its own.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE lnav_views SET options = json_set(options, '\$.compact', json('true')) WHERE name = 'log'" \
+    -c ";SELECT name, options ->> '\$.compact' AS compact FROM lnav_views WHERE name IN ('log', 'text', 'db')" \
+    ${test_dir}/logfile_access_log.0
+
+# Only the LOG and TEXT views have a compact setting, the PRETTY view uses
+# the setting of the view below it.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE lnav_views SET options = json_set(options, '\$.compact', json('true')) WHERE name = 'db'" \
+    ${test_dir}/logfile_access_log.0
+
 run_cap_test ${lnav_test} -n \
     -c ":create-named-search vmk vmk" \
     -c ";SELECT name, pattern, hits FROM lnav_view_searches" \

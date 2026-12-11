@@ -32,6 +32,8 @@
 
 #include <chrono>
 #include <csignal>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -104,6 +106,21 @@ public:
             && !this->bss_fields[BSF_LOADING].empty();
     }
 
+    /**
+     * @return How far along the loading is, if the loading field is showing
+     * a percentage.
+     */
+    std::optional<uint8_t> get_load_percent() const
+    {
+        return this->bss_load_percent;
+    }
+
+    /** @return True if the view is paused and not loading new data. */
+    bool is_paused() const { return this->bss_paused; }
+
+    /** The error attached to the focused line, empty if there is none. */
+    status_field& get_line_error() { return this->bss_line_error; }
+
 private:
     status_field bss_prompt{1024, role_t::VCR_STATUS};
     status_field bss_error{1024, role_t::VCR_ALERT_STATUS};
@@ -115,7 +132,10 @@ private:
     static constexpr size_t HIT_COUNT_FADE_TICKS = 300;
 
     int bss_hit_spinner{0};
-    int bss_load_percent{0};
+    /** How far along the loading is, in [0, 100), when it is known. */
+    std::optional<uint8_t> bss_load_percent;
+    /** The frame of the animation shown while working. */
+    size_t bss_working_step{0};
     bool bss_loading_quiet{false};
     bool bss_paused{false};
     /** Which search the hit count and the term beside it are reporting on. */

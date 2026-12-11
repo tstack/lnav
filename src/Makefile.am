@@ -285,6 +285,7 @@ noinst_HEADERS = \
 	cmd.parser.hh \
 	column_namer.hh \
 	command_executor.hh \
+	compact_status_source.hh \
 	crashd.client.hh \
 	curl_looper.hh \
 	data_scanner.hh \
@@ -536,6 +537,7 @@ libdiag_a_SOURCES = \
 	collation-functions.cc \
 	column_namer.cc \
 	command_executor.cc \
+	compact_status_source.cc \
 	crashd.client.cc \
 	curl_looper.cc \
 	db_status_source.cc \

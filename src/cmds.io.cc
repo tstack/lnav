@@ -342,7 +342,12 @@ com_save_to(exec_context& ec,
     const char* mode = "";
     std::string fn, retval;
     bool to_term = false;
+    // True if the output to the terminal did not end with a newline.
+    bool line_open = false;
     bool anonymize = false;
+    static constexpr auto LOFI_EXIT_MSG = string_fragment::from_const(
+        "---------------- Press any key to exit lo-fi display "
+        "----------------");
     int (*closer)(FILE*) = fclose;
 
     fn = trim(remaining_args(cmdline, args));
@@ -470,9 +475,12 @@ com_save_to(exec_context& ec,
             }
             setvbuf(stdout, nullptr, _IONBF, 0);
             to_term = true;
-            fprintf(outfile,
-                    "\n---------------- Press any key to exit lo-fi display "
-                    "----------------\n\n");
+            // When the view starts at the top of the screen, as it does
+            // with the compact UI, the screen dump puts the message on the
+            // last line, where the status bar was, instead.
+            if (args[0] != "write-screen-to" || tc->get_y() > 0) {
+                fmt::print(outfile, FMT_STRING("\n{}\n\n"), LOFI_EXIT_MSG);
+            }
         } else {
             outfile = *ec_out;
         }
@@ -939,18 +947,29 @@ com_save_to(exec_context& ec,
         std::vector<attr_line_t> rows(screen_height);
         auto dim = tc->get_dimensions();
         attr_line_t ov_al;
+        // The lo-fi display should put each line on the same row as the
+        // TUI, so it starts with the same static lines, like the header
+        // line in the LOG view, and those take rows from the view.
+        const auto lofi = to_term
+            && !lnav_data.ld_flags.is_set<lnav_flags::headless>();
+        const auto ov_media = lofi ? list_overlay_source::media_t::display
+                                   : list_overlay_source::media_t::file;
+        const auto ov_bottom
+            = lofi ? (int) dim.first : (int) tc->get_inner_height();
 
         auto* los = tc->get_overlay_source();
         while (los != nullptr
-               && los->list_static_overlay(*tc,
-                                           list_overlay_source::media_t::file,
-                                           y,
-                                           tc->get_inner_height(),
-                                           ov_al))
+               && los->list_static_overlay(*tc, ov_media, y, ov_bottom, ov_al))
         {
             write_line_to(outfile, ov_al);
             ov_al.clear();
             ++y;
+        }
+        if (lofi) {
+            const auto rows_left = std::max(0, (int) (dim.first - y));
+            if (rows.size() > (size_t) rows_left) {
+                rows.resize(rows_left);
+            }
         }
         tc->listview_value_for_rows(*tc, top, rows);
         for (auto& al : rows) {
@@ -979,9 +998,20 @@ com_save_to(exec_context& ec,
         tc->set_top(orig_top);
 
         if (!lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
-            while (y + wrapped_count < dim.first + 2_vl) {
-                fmt::print(outfile, FMT_STRING("\n"));
-                ++y;
+            if (to_term && tc->get_y() == 0) {
+                // Fill the view's rows and leave the cursor on the last
+                // line of the screen for the message, so nothing scrolls.
+                while (y + wrapped_count < dim.first) {
+                    fmt::print(outfile, FMT_STRING("\n"));
+                    ++y;
+                }
+                fmt::print(outfile, FMT_STRING("{}"), LOFI_EXIT_MSG);
+                line_open = true;
+            } else {
+                while (y + wrapped_count < dim.first + 2_vl) {
+                    fmt::print(outfile, FMT_STRING("\n"));
+                    ++y;
+                }
             }
         }
     } else if (args[0] == "write-raw-to") {
@@ -1207,7 +1237,7 @@ com_save_to(exec_context& ec,
 
     if (to_term) {
         if (ec.ec_ui_callbacks.uc_post_stdout_write) {
-            ec.ec_ui_callbacks.uc_post_stdout_write();
+            ec.ec_ui_callbacks.uc_post_stdout_write(line_open);
         } else {
             log_debug("no post stdout write callback");
         }

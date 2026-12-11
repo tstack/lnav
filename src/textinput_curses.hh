@@ -374,20 +374,34 @@ public:
 
     void clear_inactive_value()
     {
-        this->tc_inactive_value.clear();
+        if (!this->tc_inactive_value.empty()) {
+            this->tc_inactive_value.clear();
+            this->tc_inactive_value_seq += 1;
+        }
         this->set_needs_update();
     }
 
     void set_inactive_value(const std::string& str)
     {
         this->tc_inactive_value.with_ansi_string(str);
+        this->tc_inactive_value_seq += 1;
         this->set_needs_update();
     }
 
     void set_inactive_value(const attr_line_t& al)
     {
         this->tc_inactive_value = al;
+        this->tc_inactive_value_seq += 1;
         this->set_needs_update();
+    }
+
+    /**
+     * Counts the changes to the inactive value, so that a message that
+     * is set again with the same text can be told apart from the old one.
+     */
+    uint64_t get_inactive_value_seq() const
+    {
+        return this->tc_inactive_value_seq;
     }
 
     void clear_alt_value()
@@ -466,6 +480,7 @@ public:
 
     std::optional<std::vector<attr_line_t>> tc_notice;
     attr_line_t tc_inactive_value;
+    uint64_t tc_inactive_value_seq{0};
     attr_line_t tc_alt_value;
 
     std::string tc_search;

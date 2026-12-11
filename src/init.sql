@@ -214,6 +214,19 @@ INSERT INTO lnav_user_notifications (id, priority, expiration, message)
 VALUES ('org.lnav.breadcrumb.focus', -1, DATETIME('now', '+2 minute'),
         'Press <span class="-lnav_status-styles_hotkey">${org.lnav.key.breadcrumb.focus}</span> to focus on the breadcrumb bar');
 
+CREATE TABLE lnav_db.lnav_script_state
+(
+    -- Values that scripts keep from one run to the next, for example
+    -- between presses of the key a script is bound to.  The table is empty
+    -- when lnav starts and is not saved with the session.
+    --
+    -- The name of the value, prefixed with something that identifies the
+    -- script, like 'org.lnav.pop-view.quit-prompt-keypress'.
+    name  TEXT NOT NULL PRIMARY KEY,
+    -- The value.
+    value
+);
+
 CREATE TABLE lnav_db.lnav_views_echo AS
 SELECT name, top, "left", height, inner_height, top_time, search, selection
 FROM lnav_views;

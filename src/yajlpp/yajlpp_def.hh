@@ -649,6 +649,39 @@ struct json_path_handler : public json_path_handler_base {
     }
 
     template<typename... Args,
+             std::enable_if_t<raw_field_is_v<std::optional<bool>, Args...>,
+                              bool> = true>
+    json_path_handler& for_field(Args... args)
+    {
+        this->add_cb(bool_field_cb);
+        this->jph_bool_cb = [args...](yajlpp_parse_context* ypc, int val) {
+            auto* obj = ypc->ypc_obj_stack.top();
+
+            json_path_handler::get_field(obj, args...) = static_cast<bool>(val);
+
+            return 1;
+        };
+        install_optional_null_cb(args...);
+        this->jph_gen_callback = make_gen_callback<false>(
+            [](const auto& field,
+               const auto& ygc,
+               const auto& jph,
+               yajl_gen handle) {
+                if (!is_field_set(field)) {
+                    return yajl_gen_status_ok;
+                }
+                if (ygc.ygc_depth) {
+                    yajl_gen_string(handle, jph.jph_property);
+                }
+                return yajl_gen_bool(handle, field.value());
+            },
+            args...);
+        install_field_getter(args...);
+
+        return *this;
+    }
+
+    template<typename... Args,
              std::enable_if_t<raw_field_is_v<std::vector<std::string>, Args...>,
                               bool> = true>
     json_path_handler& for_field(Args... args)

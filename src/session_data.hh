@@ -51,6 +51,7 @@ struct view_state {
     std::optional<int64_t> vs_anchor_offset;
     std::string vs_search;
     bool vs_word_wrap{false};
+    bool vs_compact{false};
     bool vs_filtering{true};
     std::vector<std::string> vs_commands;
     std::optional<log_level_t> vs_min_log_level;

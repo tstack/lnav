@@ -48,6 +48,7 @@
 #include "base/isc.hh"
 #include "base/time_util.hh"
 #include "bottom_status_source.hh"
+#include "compact_status_source.hh"
 #include "bound_tags.hh"
 #include "command_executor.hh"
 #include "config.h"
@@ -86,6 +87,7 @@ typedef enum {
     LNS_SPECTRO,
     LNS_TIMELINE,
     LNS_DB,
+    LNS_COMPACT,
 
     LNS__MAX
 } lnav_status_t;
@@ -146,9 +148,16 @@ struct lnav_data_t {
     ncplane* ld_window;
     ln_mode_t ld_mode;
     ln_mode_t ld_last_config_mode{ln_mode_t::FILTER};
+    /**
+     * When Escape was last pressed or something was last dismissed, so
+     * that repeated presses to back out of something do not also toggle
+     * the compact UI.
+     */
+    ui_clock::time_point ld_last_escape;
 
     statusview_curses ld_status[LNS__MAX];
     bottom_status_source ld_bottom_source;
+    compact_status_source ld_compact_source;
     filter_status_source ld_filter_status_source;
     filter_help_status_source ld_filter_help_status_source;
     doc_status_source ld_doc_status_source;

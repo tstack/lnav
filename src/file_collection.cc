@@ -154,6 +154,29 @@ file_collection::close_files(const std::vector<std::shared_ptr<logfile>>& files)
     this->regenerate_unique_file_names();
 }
 
+size_t
+file_collection::error_count() const
+{
+    size_t retval = 0;
+    auto stub_map = this->fc_name_to_stubs->readAccess();
+
+    for (const auto& stub : *stub_map) {
+        switch (stub.second.fsi_description.um_level) {
+            case lnav::console::user_message::level::raw:
+            case lnav::console::user_message::level::ok:
+            case lnav::console::user_message::level::info:
+            case lnav::console::user_message::level::warning:
+                break;
+            case lnav::console::user_message::level::error:
+            case lnav::console::user_message::level::fatal:
+                retval += 1;
+                break;
+        }
+    }
+
+    return retval;
+}
+
 void
 file_collection::regenerate_unique_file_names()
 {

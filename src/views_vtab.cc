@@ -299,6 +299,7 @@ struct view_options {
     std::optional<int32_t> vo_overlay_focus;
     std::optional<word_wrap_t> vo_word_wrap;
     std::optional<row_details_t> vo_hidden_fields;
+    std::optional<bool> vo_compact;
     filter_context_options vo_filter_context;
     timeline_row_type_options vo_row_types;
 
@@ -309,7 +310,8 @@ struct view_options {
             && !this->vo_overlay_focus.has_value()
             && !this->vo_word_wrap.has_value()
             && !this->vo_hidden_fields.has_value()
-            && this->vo_filter_context.empty() && this->vo_row_types.empty();
+            && !this->vo_compact.has_value() && this->vo_filter_context.empty()
+            && this->vo_row_types.empty();
     }
 };
 
@@ -395,6 +397,13 @@ get_view_options_handlers()
             .with_enum_values(WORD_WRAP_ENUM)
             .with_description("How to break long lines")
             .for_field(&view_options::vo_word_wrap),
+        yajlpp::property_handler("compact")
+            .with_description(
+                "Show a single status bar at the bottom instead of the full "
+                "set of bars.  Only the LOG and TEXT views support it, the "
+                "PRETTY view uses the setting of the view it was opened "
+                "from.")
+            .for_field(&view_options::vo_compact),
         yajlpp::property_handler("filter-context")
             .with_description(
                 "The lines of context to show around the lines that pass the "
@@ -632,6 +641,9 @@ CREATE TABLE lnav_db.lnav_views (
                 vo.vo_hidden_fields = tc.get_hide_fields()
                     ? row_details_t::hide
                     : row_details_t::show;
+                if (view_index == LNV_LOG || view_index == LNV_TEXT) {
+                    vo.vo_compact = tc.get_compact();
+                }
                 if (tc.get_overlay_source()) {
                     auto ov_sel = tc.get_overlay_selection();
 
@@ -810,6 +822,20 @@ CREATE TABLE lnav_db.lnav_views (
                     return SQLITE_ERROR;
                 }
             }
+            if (vo.vo_compact && index != LNV_LOG && index != LNV_TEXT) {
+                auto um = lnav::console::user_message::error(
+                              attr_line_t("Invalid ")
+                                  .append_quoted("compact"_symbol)
+                                  .append(" option"))
+                              .with_reason(
+                                  "The compact UI can only be set for the "
+                                  "LOG and TEXT views")
+                              .with_help("The PRETTY view uses the setting of "
+                                         "the view that it was opened from")
+                              .move();
+                set_vtable_errmsg(tab, um);
+                return SQLITE_ERROR;
+            }
             if (!vo.vo_row_types.empty() && index != LNV_TIMELINE) {
                 auto um = lnav::console::user_message::error(
                               attr_line_t("Invalid ")
@@ -977,6 +1003,9 @@ CREATE TABLE lnav_db.lnav_views (
         if (vo.vo_hidden_fields) {
             tc.set_hide_fields(vo.vo_hidden_fields.value()
                                == row_details_t::hide);
+        }
+        if (vo.vo_compact) {
+            set_compact_ui(tc, vo.vo_compact.value());
         }
         if (!vo.vo_filter_context.empty()) {
             auto* fc_tss = tc.get_sub_source();

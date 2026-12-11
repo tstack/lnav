@@ -483,6 +483,7 @@ add_library(
         collation-functions.cc
         column_namer.cc
         command_executor.cc
+        compact_status_source.cc
         crashd.client.cc
         curl_looper.cc
         db_status_source.cc
@@ -630,6 +631,7 @@ add_library(
         cmd.parser.cc
         command_executor.hh
         column_namer.hh
+        compact_status_source.hh
         crashd.client.hh
         curl_looper.hh
         db_status_source.hh

@@ -318,6 +318,9 @@ bottom_status_source::update_loading(file_off_t off,
 
     const auto active_role
         = quiet ? role_t::VCR_STATUS : role_t::VCR_ACTIVE_STATUS2;
+    if (total == 0 || off == total) {
+        this->bss_load_percent = std::nullopt;
+    }
     if (total == 0) {
         this->bss_loading_quiet = false;
         sf.set_cylon(false);
@@ -338,16 +341,17 @@ bottom_status_source::update_loading(file_off_t off,
         };
         static auto DOTS_LEN = std::distance(std::begin(DOTS), std::end(DOTS));
 
-        this->bss_load_percent += 1;
+        this->bss_working_step += 1;
         this->bss_loading_quiet = quiet;
         if (quiet && sf.is_cylon()) {
             sf.clear();  // clear cylon style attribute
         }
         sf.set_cylon(!quiet);
         sf.set_role(active_role);
-        sf.set_value(" Working%s  ", DOTS[this->bss_load_percent % DOTS_LEN]);
+        sf.set_value(" Working%s  ", DOTS[this->bss_working_step % DOTS_LEN]);
     } else {
-        int pct = (int) (((double) off / (double) total) * 100.0);
+        // off < total here, so this is always less than 100.
+        const auto pct = static_cast<uint8_t>(off * 100 / total);
 
         if (this->bss_load_percent != pct || this->bss_loading_quiet != quiet
             || sf.empty())
@@ -360,7 +364,7 @@ bottom_status_source::update_loading(file_off_t off,
             }
             sf.set_cylon(!quiet);
             sf.set_role(active_role);
-            sf.set_value(" %s %2d%% ", term, pct);
+            sf.set_value(" %s %2d%% ", term, static_cast<int>(pct));
         }
     }
 }

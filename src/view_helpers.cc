@@ -722,6 +722,79 @@ handle_winch(screen_curses* sc)
     return true;
 }
 
+textview_curses*
+compact_view_for_top()
+{
+    auto top_opt = lnav_data.ld_view_stack.top();
+    if (!top_opt) {
+        return nullptr;
+    }
+
+    auto* tc = top_opt.value();
+    if (tc == &lnav_data.ld_views[LNV_LOG]
+        || tc == &lnav_data.ld_views[LNV_TEXT])
+    {
+        return tc;
+    }
+    if (tc == &lnav_data.ld_views[LNV_PRETTY]
+        && lnav_data.ld_view_stack.size() >= 2)
+    {
+        auto* below = *std::prev(lnav_data.ld_view_stack.end(), 2);
+        if (below == &lnav_data.ld_views[LNV_LOG]
+            || below == &lnav_data.ld_views[LNV_TEXT])
+        {
+            return below;
+        }
+    }
+
+    return nullptr;
+}
+
+void
+set_compact_ui(textview_curses& tc, bool val)
+{
+    if (tc.get_compact() == val) {
+        return;
+    }
+    if (lnav_data.ld_window == nullptr) {
+        // Nothing is laid out when running headless.
+        tc.set_compact(val);
+        return;
+    }
+
+    // Changing the layout changes the height of the view on top, so note
+    // whether it was showing the end of its content, which should stay in
+    // view when the height changes.
+    auto* top_tc = lnav_data.ld_view_stack.top().value_or(nullptr);
+    auto pinned_to_end = false;
+    if (top_tc != nullptr && compact_view_for_top() == &tc
+        && top_tc->get_inner_height() > 0_vl)
+    {
+        const auto last_line = top_tc->get_inner_height() - 1_vl;
+        pinned_to_end = top_tc->is_selectable()
+            ? top_tc->get_selection() == last_line
+            : top_tc->get_top() == top_tc->get_top_for_last_row();
+    }
+
+    tc.set_compact(val);
+    layout_views();
+
+    if (pinned_to_end) {
+        top_tc->set_top_for_last_row();
+    }
+}
+
+bool
+is_compact_layout()
+{
+    if (lnav_data.ld_mode != ln_mode_t::PAGING) {
+        return false;
+    }
+
+    const auto* tc = compact_view_for_top();
+    return tc != nullptr && tc->get_compact();
+}
+
 void
 layout_views()
 {
@@ -832,28 +905,45 @@ layout_views()
     }
 
     bool breadcrumb_open = (lnav_data.ld_mode == ln_mode_t::BREADCRUMBS);
+    // The compact layout drops the top bar, the breadcrumbs, the filter
+    // status bar, the bottom status bar, and the prompt row, and shows
+    // a single bar on the last row instead.
+    const auto compact = is_compact_layout();
 
     auto prompt_height
         = prompt.p_editor.is_enabled() ? prompt.p_editor.tc_height : 1;
     auto min_height = std::min(1U + 10 + 2U, height);
     auto bottom = clamped<int>::from(height, min_height, height);
 
-    bottom -= prompt_height;
+    if (compact) {
+        bottom -= 1;
+        lnav_data.ld_status[LNS_COMPACT].set_y(bottom);
+    } else {
+        bottom -= prompt_height;
+    }
+    lnav_data.ld_status[LNS_COMPACT].set_width(width);
+    lnav_data.ld_status[LNS_COMPACT].set_visible(compact);
+    prompt.p_editor.set_visible(!compact);
     prompt.p_editor.set_y(bottom);
     prompt.p_editor.set_width(width);
     prompt.p_editor.ensure_cursor_visible();
 
     breadcrumb_view->set_width(width);
+    breadcrumb_view->set_visible(!compact);
 
     auto vis = bottom.try_consume(um_height);
     lnav_data.ld_user_message_view.set_y(bottom);
     lnav_data.ld_user_message_view.set_visible(vis);
 
     lnav_data.ld_status[LNS_TOP].set_width(width);
+    lnav_data.ld_status[LNS_TOP].set_visible(!compact);
 
-    bottom -= 1;
+    if (!compact) {
+        bottom -= 1;
+    }
     lnav_data.ld_status[LNS_BOTTOM].set_y(bottom);
     lnav_data.ld_status[LNS_BOTTOM].set_width(width);
+    lnav_data.ld_status[LNS_BOTTOM].set_visible(!compact);
     lnav_data.ld_status[LNS_BOTTOM].set_enabled(!config_panel_open
                                                 && !breadcrumb_open);
 
@@ -930,8 +1020,12 @@ layout_views()
     lnav_data.ld_status[LNS_DB].set_width(width);
     lnav_data.ld_status[LNS_DB].set_visible(vis);
 
-    vis = bottom.try_consume(filter_height + (config_panel_open ? 1 : 0)
-                             + (filters_supported ? 1 : 0));
+    if (compact) {
+        filters_supported = false;
+    }
+    vis = !compact
+        && bottom.try_consume(filter_height + (config_panel_open ? 1 : 0)
+                              + (filters_supported ? 1 : 0));
     if (!vis && lnav_data.ld_mode == ln_mode_t::FILE_DETAILS) {
         filter_height = 5;
         vis = bottom.try_consume(filter_height + (config_panel_open ? 1 : 0)
@@ -993,6 +1087,7 @@ layout_views()
 
     auto bottom_used = bottom - vis_line_t(height);
     for (auto& tc : lnav_data.ld_views) {
+        tc.set_y(compact ? 0 : 2);
         tc.set_height(vis_line_t(bottom_used));
     }
 }
@@ -1728,6 +1823,10 @@ set_view_mode(ln_mode_t mode)
         }
         case ln_mode_t::PAGING: {
             lnav_data.ld_view_stack.top().value()->set_enabled(true);
+            // Closing a panel or prompt counts as a dismissal, so an
+            // Escape that comes right after it does not toggle the
+            // compact UI.
+            lnav_data.ld_last_escape = ui_clock::now();
             break;
         }
         case ln_mode_t::BUSY: {

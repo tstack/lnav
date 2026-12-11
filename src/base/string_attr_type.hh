@@ -198,6 +198,14 @@ enum class role_t : int32_t {
     VCR_SPECTRO_THRESHOLD6,
 
     VCR_TIMELINE_BAR,
+    /** The warning status style with darker text, derived from the theme. */
+    VCR_WARN_STATUS_DARK,
+    /** The warning status style with lighter text, derived from the theme. */
+    VCR_WARN_STATUS_LIGHT,
+    /** The warning style with darker text, derived from the theme. */
+    VCR_WARNING_DARK,
+    /** The warning style with lighter text, derived from the theme. */
+    VCR_WARNING_LIGHT,
 
     /*
      * The roles that mark the current line come last so that they paint over

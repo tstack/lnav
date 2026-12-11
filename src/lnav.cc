@@ -834,18 +834,59 @@ handle_config_ui_key(notcurses* nc, const ncinput& ch, const char* keyseq)
     return true;
 }
 
+/**
+ * Handle an Escape that nothing in the PAGING mode wanted: it toggles the
+ * compact UI.  Turning it on waits for a pause after the previous Escape,
+ * so that pressing it a few times to back out of something does not also
+ * hide the UI.  Turning it off happens right away.
+ */
 static bool
-handle_key(notcurses* nc, const ncinput& ch, const char* keyseq)
+handle_compact_toggle(ui_clock::time_point prev_escape)
+{
+    static constexpr auto ESCAPE_QUIET_PERIOD = 500ms;
+
+    auto* tc = compact_view_for_top();
+    if (tc == nullptr) {
+        return false;
+    }
+
+    if (tc->get_compact()) {
+        set_compact_ui(*tc, false);
+    } else if (ui_clock::now() - prev_escape >= ESCAPE_QUIET_PERIOD) {
+        set_compact_ui(*tc, true);
+    }
+    return true;
+}
+
+static bool
+handle_key_for_mode(notcurses* nc, const ncinput& ch, const char* keyseq)
 {
     static auto* breadcrumb_view = injector::get<breadcrumb_curses*>();
+    static auto& prompt = lnav::prompt::get();
+
+    const auto prev_escape = lnav_data.ld_last_escape;
+    if (ch.id == NCKEY_ESC) {
+        lnav_data.ld_last_escape = ui_clock::now();
+    }
 
     switch (ch.id) {
         case NCKEY_RESIZE:
             break;
         default: {
+            // A message in the compact status bar lasts until the next
+            // key.  A message that this key produces is newer, so it is
+            // still shown.
+            lnav_data.ld_compact_source.dismiss_message(prompt.p_editor);
+
             switch (lnav_data.ld_mode) {
                 case ln_mode_t::PAGING:
-                    return handle_paging_key(nc, ch, keyseq);
+                    if (handle_paging_key(nc, ch, keyseq)) {
+                        return true;
+                    }
+                    if (ch.id == NCKEY_ESC) {
+                        return handle_compact_toggle(prev_escape);
+                    }
+                    return false;
 
                 case ln_mode_t::BREADCRUMBS:
                     if (ch.id == '`' || !breadcrumb_view->handle_key(ch)) {
@@ -920,6 +961,35 @@ handle_key(notcurses* nc, const ncinput& ch, const char* keyseq)
     }
 
     return true;
+}
+
+/**
+ * Handle a key and then record it in the $last_keyseq variable, when it
+ * was pressed in the $last_keypress_ms variable, as milliseconds since the
+ * epoch, and how many keys have been pressed in $keypress_count.  They are
+ * set after the key is handled, so a command that is bound to a key sees
+ * the key before it.
+ */
+static bool
+handle_key(notcurses* nc, const ncinput& ch, const char* keyseq)
+{
+    const auto retval = handle_key_for_mode(nc, ch, keyseq);
+
+    if (ch.id != NCKEY_RESIZE && ch.id != NCKEY_PASTE) {
+        auto& gvars = lnav_data.ld_exec_context.ec_global_vars;
+        const auto now_ms
+            = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+        gvars["last_keypress_ms"] = static_cast<int64_t>(now_ms);
+        gvars["last_keyseq"] = std::string(keyseq);
+
+        static int64_t keypress_count = 0;
+        keypress_count += 1;
+        gvars["keypress_count"] = keypress_count;
+    }
+
+    return retval;
 }
 
 static input_dispatcher::escape_match_t
@@ -1006,6 +1076,31 @@ wait_for_pipers(std::optional<ui_clock::time_point> deadline)
             sleep_time = sleep_time * 2;
         }
         loop_count += 1;
+    }
+}
+
+/**
+ * Copy the state shown in the compact status bar from the other bars, if
+ * the compact bar is showing.
+ */
+static void
+update_compact_status(top_status_source& top_source)
+{
+    if (!lnav_data.ld_status[LNS_COMPACT].is_visible()) {
+        lnav_data.ld_compact_source.reset();
+        return;
+    }
+
+    auto* compact_tc = compact_view_for_top();
+    if (compact_tc != nullptr
+        && lnav_data.ld_compact_source.update(
+            lnav_data.ld_bottom_source,
+            top_source,
+            lnav_data.ld_active_files.error_count(),
+            *compact_tc,
+            lnav::prompt::get().p_editor))
+    {
+        lnav_data.ld_status[LNS_COMPACT].set_needs_update();
     }
 }
 
@@ -1129,6 +1224,7 @@ struct refresh_status_bars {
         if (lnav_data.ld_db_status_source.update_from_db_source()) {
             lnav_data.ld_status[LNS_DB].set_needs_update();
         }
+        update_compact_status(*this->rsb_top_source);
         for (auto& sc : lnav_data.ld_status) {
             sc.do_update();
         }
@@ -1492,7 +1588,8 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
         const auto fl = fcntl(STDOUT_FILENO, F_GETFL, 0);
         fcntl(STDOUT_FILENO, F_SETFL, fl & ~O_NONBLOCK);
     };
-    ec.ec_ui_callbacks.uc_post_stdout_write = [&sc, &mouse_i, &ui_cb_mouse]() {
+    ec.ec_ui_callbacks.uc_post_stdout_write = [&sc, &mouse_i, &ui_cb_mouse](
+                                                  bool line_open) {
         const auto fl = fcntl(STDOUT_FILENO, F_GETFL, 0);
         fcntl(STDOUT_FILENO, F_SETFL, fl | O_NONBLOCK);
 
@@ -1502,6 +1599,12 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
             ncinput_free_paste_content(&nci);
         } while (nci.evtype == NCTYPE_RELEASE || ncinput_lock_p(&nci)
                  || ncinput_modifier_p(&nci));
+        if (line_open) {
+            // Written after the key press so that it does not scroll the
+            // output while it is being shown.
+            fputc('\n', stdout);
+            fflush(stdout);
+        }
         notcurses_enter_alternate_screen(sc.get_notcurses());
         notcurses_focus_events_enable(sc.get_notcurses());
 
@@ -1634,7 +1737,9 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
         }
         if (!lnav::prompt::get().p_editor.is_enabled()) {
             auto search_duration = tc.consume_search_duration();
-            if (search_duration) {
+            // The compact status bar shows the hits for the search, which
+            // this message would cover up until the next key.
+            if (search_duration && !is_compact_layout()) {
                 double secs = search_duration->count() / 1000.0;
                 lnav::prompt::get().p_editor.set_inactive_value(
                     attr_line_t("search completed in ")
@@ -1890,6 +1995,10 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
     lnav_data.ld_status[LNS_DB].set_data_source(&lnav_data.ld_db_status_source);
     lnav_data.ld_status[LNS_DB].set_enabled(false);
     lnav_data.ld_status[LNS_DB].sc_disable_styles = false;
+    lnav_data.ld_status[LNS_COMPACT].set_title("compact");
+    lnav_data.ld_status[LNS_COMPACT].set_data_source(
+        &lnav_data.ld_compact_source);
+    lnav_data.ld_status[LNS_COMPACT].set_visible(false);
 
     lnav_data.ld_user_message_view.set_show_bottom_border(true);
 
@@ -2079,12 +2188,25 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                     ago = humanize::time::point::from_tv(
                               {(time_t) session_data.sd_save_time, 0})
                               .as_time_ago();
-                    auto um = lnav::console::user_message::ok(
-                        attr_line_t("restored session from ")
-                            .append(lnav::roles::number(ago))
-                            .append("; press ")
-                            .append("CTRL-R"_hotkey)
-                            .append(" to reset session"));
+                    auto restored_msg
+                        = attr_line_t("restored session from ")
+                              .append(lnav::roles::number(ago))
+                              .append("; press ")
+                              .append("CTRL-R"_hotkey)
+                              .append(" to reset session");
+                    // Someone who forgot that they turned on the compact
+                    // UI needs to be told how to get the full one back.
+                    // The view states are only applied later, so this
+                    // checks what was loaded.
+                    const auto& loaded_views = session_data.sd_view_states;
+                    if (loaded_views[LNV_LOG].vs_compact
+                        || loaded_views[LNV_TEXT].vs_compact)
+                    {
+                        restored_msg.append(" or ")
+                            .append("Esc"_hotkey)
+                            .append(" for the full UI");
+                    }
+                    auto um = lnav::console::user_message::ok(restored_msg);
                     lnav::prompt::get().p_editor.set_inactive_value(
                         um.to_attr_line());
                 }
@@ -2285,6 +2407,15 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
             if (exec_phase.scanning()) {
                 lnav_data.ld_files_view.set_needs_update();
             }
+            if (lnav_data.ld_files_view.is_visible()
+                && !lnav_data.ld_active_files.fc_progress->readAccess()
+                        ->empty())
+            {
+                // The progress line at the top of the files panel shows a
+                // pulsing bullet or a sparkline that changes without the
+                // panel's contents changing.
+                lnav_data.ld_files_view.set_needs_update();
+            }
             if (lnav_data.ld_status[LNS_BOTTOM].get_needs_update()
                 || lnav_data.ld_status[LNS_FILTER].get_needs_update())
             {
@@ -2349,6 +2480,7 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
             if (top_source->update_user_msg()) {
                 lnav_data.ld_status[LNS_TOP].set_needs_update();
             }
+            update_compact_status(*top_source);
             for (auto& sc : lnav_data.ld_status) {
                 if (sc.do_update()) {
                     updated_views.emplace_back(&sc);

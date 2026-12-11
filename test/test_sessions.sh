@@ -35,6 +35,18 @@ run_cap_test ${lnav_test} -n \
     -c ":load-session" \
     ${test_dir}/logfile_access_log.*
 
+run_cap_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ";UPDATE lnav_views SET options = json_set(options, '\$.compact', json('true')) WHERE name = 'log'" \
+    -c ":save-session" \
+    ${test_dir}/logfile_access_log.1
+
+# compact UI saved in session
+run_cap_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";SELECT name, options ->> '\$.compact' AS compact FROM lnav_views WHERE name IN ('log', 'text')" \
+    ${test_dir}/logfile_access_log.1
+
 # setting log_mark
 run_cap_test ${lnav_test} -nq \
     -c ":reset-session" \

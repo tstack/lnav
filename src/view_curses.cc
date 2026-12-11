@@ -81,6 +81,35 @@ ui_periodic_timer::ui_periodic_timer()
     }
 }
 
+role_t
+ui_pulse_role(role_t base)
+{
+    static constexpr role_t STATUS_PULSE[] = {
+        role_t::VCR_WARN_STATUS_DARK,
+        role_t::VCR_WARN_STATUS,
+        role_t::VCR_WARN_STATUS_LIGHT,
+        role_t::VCR_WARN_STATUS,
+    };
+    static constexpr role_t VIEW_PULSE[] = {
+        role_t::VCR_WARNING_DARK,
+        role_t::VCR_WARNING,
+        role_t::VCR_WARNING_LIGHT,
+        role_t::VCR_WARNING,
+    };
+    static constexpr auto PULSE_SIZE = std::size(STATUS_PULSE);
+    static_assert(std::size(VIEW_PULSE) == PULSE_SIZE);
+
+    require(base == role_t::VCR_WARNING || base == role_t::VCR_WARN_STATUS);
+
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+    const auto& pulse
+        = base == role_t::VCR_WARN_STATUS ? STATUS_PULSE : VIEW_PULSE;
+
+    return pulse[(ms / 300) % PULSE_SIZE];
+}
+
 ui_periodic_timer&
 ui_periodic_timer::singleton()
 {
@@ -1428,6 +1457,49 @@ view_colors::init_roles(const lnav_theme& lt,
         = this->to_attrs(lt, lt.lt_style_status, reporter);
     this->get_role_attrs(role_t::VCR_WARN_STATUS)
         = this->to_attrs(lt, lt.lt_style_warn_status, reporter);
+    {
+        // Shades of the warning text for things that pulse, like the
+        // activity indicator in the compact status bar.
+        static constexpr double SHADE_DELTA = 15.0;
+        const auto derive_shades
+            = [this](role_t base, role_t dark, role_t light) {
+                  const auto& base_ra = this->get_role_attrs(base);
+                  auto& dark_ra = this->get_role_attrs(dark);
+                  auto& light_ra = this->get_role_attrs(light);
+
+                  dark_ra = base_ra;
+                  dark_ra.ra_class_name.clear();
+                  light_ra = base_ra;
+                  light_ra.ra_class_name.clear();
+
+                  auto fg_as_lab_opt
+                      = to_lab_color(base_ra.ra_normal.ta_fg_color);
+                  if (fg_as_lab_opt) {
+                      auto dark_lab = fg_as_lab_opt.value();
+                      auto light_lab = fg_as_lab_opt.value();
+
+                      dark_lab.lc_l
+                          = std::max(0.0, dark_lab.lc_l - SHADE_DELTA);
+                      light_lab.lc_l
+                          = std::min(100.0, light_lab.lc_l + SHADE_DELTA);
+                      this->set_derived_color(
+                          dark_ra,
+                          &text_attrs::ta_fg_color,
+                          styling::color_unit::from_rgb(dark_lab.to_rgb()));
+                      this->set_derived_color(
+                          light_ra,
+                          &text_attrs::ta_fg_color,
+                          styling::color_unit::from_rgb(light_lab.to_rgb()));
+                  }
+              };
+
+        derive_shades(role_t::VCR_WARN_STATUS,
+                      role_t::VCR_WARN_STATUS_DARK,
+                      role_t::VCR_WARN_STATUS_LIGHT);
+        derive_shades(role_t::VCR_WARNING,
+                      role_t::VCR_WARNING_DARK,
+                      role_t::VCR_WARNING_LIGHT);
+    }
     this->get_role_attrs(role_t::VCR_ALERT_STATUS)
         = this->to_attrs(lt, lt.lt_style_alert_status, reporter);
     this->get_role_attrs(role_t::VCR_ACTIVE_STATUS)

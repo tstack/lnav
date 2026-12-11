@@ -18,6 +18,7 @@ the following tables/views:
 * `lnav_format_values`_
 * `lnav_help`_
 * `lnav_log_breakpoints`_
+* `lnav_script_state`_
 * `lnav_user_notifications`_
 * `lnav_views`_
 * `lnav_views_echo`_
@@ -553,6 +554,28 @@ table are as follows:
     ;DELETE FROM lnav_log_breakpoints WHERE description LIKE '%test%'
 
 
+.. _table_lnav_script_state:
+
+lnav_script_state
+-----------------
+
+The :code:`lnav_script_state` table is a place for scripts to keep values
+from one run to the next, for example between presses of the key a script is
+bound to.  The table is empty when **lnav** starts and is not saved with the
+session.  The columns are:
+
+  :name: The name of the value.  This is the primary key, so prefix it with
+    something that identifies the script, like
+    :code:`org.lnav.pop-view.quit-prompt-keypress`.
+  :value: The value.
+
+For example, to remember the key press a script ran for:
+
+.. code-block:: custsqlite
+
+    ;REPLACE INTO lnav_script_state (name, value)
+       VALUES ('com.example.my-script.last-run', $keypress_count)
+
 .. _table_lnav_user_notifications:
 
 lnav_user_notifications
@@ -614,6 +637,9 @@ available in this table:
   Besides the settings for the details overlay, time offsets, hidden fields,
   and word wrap, the following can be read and UPDATEd:
 
+  :compact: For the LOG and TEXT views, :code:`true` if the
+    :ref:`compact UI<ui_compact>` is used for the view.  The PRETTY view
+    uses the setting of the view that it was opened from.
   :filter-context: For a view that supports filtering, an object with the
     :code:`before` and :code:`after` number of lines of context to show
     around the lines that pass the filters, as set by

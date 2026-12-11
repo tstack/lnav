@@ -263,7 +263,9 @@ Display
    * - :kbd:`?` or :kbd:`F1`
      - View/leave builtin help
    * - :kbd:`q`
-     - Return to the previous view/quit
+     - Return to the previous view/quit.  To avoid quitting by accident when
+       pressing :kbd:`q` a few times to leave some views, a press that comes
+       right after another key does not quit.
    * - :kbd:`Shift` + :kbd:`q`
      - Return to the previous view/quit while matching the top times of the two views
    * - :kbd:`a`
@@ -306,6 +308,11 @@ Display
        terminal without any decorations so they can be copied easily.
    * - :kbd:`Ctrl` + :kbd:`w`
      - Toggle word-wrap.
+   * - :kbd:`Esc`
+     - In the LOG, TEXT, and PRETTY views, switch to/from the
+       :ref:`compact UI<ui_compact>`, which shows a single status bar at the
+       bottom.  The PRETTY view uses the setting of the view that it was
+       opened from.
    * - :kbd:`Ctrl` + :kbd:`p`
      - Show/hide the data preview panel that may be opened when entering
        commands or SQL queries.

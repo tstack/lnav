@@ -234,6 +234,52 @@ accidentally closing the prompt when closing a completion popup.
     `bracketed paste <https://en.wikipedia.org/wiki/Bracketed-paste>`_
     mode.
 
+.. _ui_compact:
+
+Compact UI
+----------
+
+In the LOG, TEXT, and PRETTY views, pressing :kbd:`Esc` switches to a
+compact UI that gives the main view almost the whole screen.  The top status
+bar, the breadcrumb bar, the configuration panel header, the bottom status
+bar, and the prompt line are replaced by a single bar on the last line.  That
+bar shows:
+
+* the line number of the focused line and the name of the file it is from;
+* a pulsing bullet, a bar that fills as the work progresses when lnav
+  knows how far along it is, and how long it has been running while files
+  are loading or a query is running, or :code:`‖` when the view is paused;
+* the current search hit, the total number of hits, and the search term;
+* the number of lines that are hidden, for example by filters, when there
+  are any.  The count flashes for a moment when it changes, and a
+  :code:`filtering off` warning is shown when filtering has been disabled
+  with :kbd:`Ctrl` + :kbd:`f`;
+* the number of files that could not be opened, if any;
+* on the right, the latest message from the
+  :code:`lnav_user_notifications` table.
+
+If the focused line has an error attached to it, the error takes the whole
+bar.  The result of a command is shown after the line number, in place of
+the rest of the bar, until the next key is pressed.  A message that does not start with its level, like
+:code:`info:` or :code:`error:`, is marked with a green bullet.
+
+The full UI comes back while a prompt is open, while the configuration
+panels are open, or when a view other than LOG, TEXT, or PRETTY is shown, and
+the compact UI returns afterwards.  Press :kbd:`Esc` again to go back to the
+full UI.  An :kbd:`Esc` that comes right after another one, or right after
+closing a panel or prompt, does not switch to the compact UI, so that
+pressing it a few times to back out of something leaves the UI as it is.
+
+The PRETTY view uses the setting of the view that it was opened from.  The
+setting is saved in the session for each view, and it is also available as
+the :code:`compact` property in the :code:`options` column of the
+:code:`lnav_views` table (see :doc:`sqltab`), for example:
+
+.. code-block:: custsqlite
+
+    ;UPDATE lnav_views SET options = json_set(options, '$.compact', json('true'))
+      WHERE name = 'log'
+
 .. _ui_views:
 
 Views

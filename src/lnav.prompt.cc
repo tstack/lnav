@@ -1794,13 +1794,13 @@ prompt::rl_external_edit(textinput_curses& tc)
                 .append(" -- ")
                 .append(errmsg)
                 .append(")"));
-        tc.tc_inactive_value = um.to_attr_line();
+        tc.set_inactive_value(um.to_attr_line());
         return;
     }
 
     auto um = lnav::console::user_message::info(
         "prompt content transferred to external editor");
-    tc.tc_inactive_value = um.to_attr_line();
+    tc.set_inactive_value(um.to_attr_line());
 }
 
 std::string

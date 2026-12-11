@@ -153,6 +153,16 @@ private:
     std::optional<std::chrono::steady_clock::time_point> upt_deadline;
 };
 
+/**
+ * The role for a bullet that pulses through shades of the warning color to
+ * show that work is in progress.  It advances with the wall clock, so it
+ * keeps pulsing at the same rate however often it is drawn.
+ *
+ * @param base Either VCR_WARNING, for a bullet in a view, or
+ * VCR_WARN_STATUS, for one in a status bar.
+ */
+role_t ui_pulse_role(role_t base);
+
 class alerter {
 public:
     static alerter& singleton();

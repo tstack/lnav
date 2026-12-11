@@ -446,7 +446,12 @@ struct exec_context {
 
     struct ui_callbacks {
         std::function<void()> uc_pre_stdout_write;
-        std::function<void()> uc_post_stdout_write;
+        /**
+         * Wait for a key press and go back to the TUI.  If line_open is
+         * true, the output did not end with a newline, so one is written to
+         * keep the next output from starting on the same line.
+         */
+        std::function<void(bool line_open)> uc_post_stdout_write;
         std::function<void()> uc_redraw;
     };
     ui_callbacks ec_ui_callbacks;

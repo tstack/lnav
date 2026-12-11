@@ -198,7 +198,8 @@ can always use [37m[40m q [0m to pop the top view off of the stack.
 ═════════════════════════════════════════════════════════════════
  [1m?[0m or [1mF1[0m       View/leave this help message.                     
  [1mq[0m             Leave the current view or quit the program when in
-               the log file view.                                
+               the log file view. A press that comes right after 
+               another key does not quit.                        
 [1m Q             Similar to [0m[1m[37m[40m q [0m[1m, except it will try to sync the top[0m
 [1m               time between the current and former views. For    [0m
 [1m               example, when leaving the spectrogram view with   [0m
@@ -378,16 +379,20 @@ can always use [37m[40m q [0m to pop the top view off of the stack.
                 JSON-Pointer reference and value for all fields in
                 the JSON data.                                    
  CTRL-W         Toggle word-wrapping.                             
+[1m Esc            In the LOG, TEXT, and PRETTY views, switch to/from[0m
+[1m                the compact UI, which shows a single status bar at[0m
+[1m                the bottom. The PRETTY view uses the setting of   [0m
+[1m                the view that it was opened from.                 [0m
 [1m CTRL-P         Show/hide the data preview panel that may be      [0m
 [1m                opened when entering commands or SQL queries.     [0m
-[1m CTRL-F         Toggle the enabled/disabled state of all filters  [0m
-[1m                in the current view.                              [0m
+ CTRL-F         Toggle the enabled/disabled state of all filters  
+                in the current view.                              
  x              Toggle the hiding of log message fields. The      
                 hidden fields will be replaced with three bullets 
                 and highlighted in yellow.                        
- CTRL-X         Toggle the cursor mode. Allows moving the selected
-                line instead of keeping it fixed at the top of the
-                current screen.                                   
+[1m CTRL-X         Toggle the cursor mode. Allows moving the selected[0m
+[1m                line instead of keeping it fixed at the top of the[0m
+[1m                current screen.                                   [0m
 [1m F2             Toggle mouse support.                             [0m
 
 [4mQuery[0m

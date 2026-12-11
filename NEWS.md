@@ -21,6 +21,12 @@ Features:
   The `z`/`Z` keys can also be used to increase/decrease the
   context by one in the LOG, TEXT, and TIMELINE views.  Context
   lines are styled using the new `context-line` theme style.
+* A "compact" UI can now be toggled in the LOG and TEXT views
+  by pressing `Esc`.  In this mode, the chrome is hidden and a
+  single status bar is shown at the bottom with the most
+  relevant information.  Activating a prompt or config panel
+  will reveal the usual chrome until you are finished and then
+  the chrome will be hidden again.
 * The source locations in stack trace frames are now underlined
   in the LOG view and clicking one opens the file at that line
   in your editor.  Java/Kotlin, Python, Rust, Go, Node.js, .NET,

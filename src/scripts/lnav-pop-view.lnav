@@ -10,7 +10,30 @@
    ELSE ''
  END as view_alt_msg FROM lnav_view_stack ORDER BY rowid DESC LIMIT 1;
 ;SELECT top_time as last_top_time FROM lnav_views WHERE name = $last_view_name;
-;DELETE FROM lnav_view_stack WHERE rowid = $row_to_delete;
+;SELECT count(*) AS stack_size FROM lnav_view_stack;
+# Popping the last view exits lnav.  A key press that comes right after
+# another key is ignored for that, so that pressing q a few times to back
+# out of some views does not also exit.  The press that is ignored is
+# remembered by its $keypress_count, so the press right after it, the one
+# asking to quit again, exits however soon it comes.  The keymap passes the
+# key as the first argument, so a run from the prompt or a script is never
+# ignored.
+;SELECT coalesce($keypress_count, 0) AS this_keypress,
+        (SELECT value FROM lnav_script_state
+          WHERE name = 'org.lnav.pop-view.quit-prompt-keypress')
+          AS quit_prompt_keypress;
+;SELECT $stack_size = 1 AND $1 IS NOT NULL
+   AND coalesce($keypress_delay_ms, 1000) < 500
+   AND coalesce($quit_prompt_keypress, -1) != $this_keypress - 1
+   AS quit_held;
+;REPLACE INTO lnav_script_state (name, value)
+   SELECT 'org.lnav.pop-view.quit-prompt-keypress', $this_keypress
+    WHERE $quit_held;
+;SELECT CASE WHEN $quit_held
+            THEN format('Press %sq%s again to quit', $ansi_bold, $ansi_norm)
+            ELSE ''
+        END AS quit_msg;
+;DELETE FROM lnav_view_stack WHERE rowid = $row_to_delete AND NOT $quit_held;
 ;SELECT name AS new_top_view_name FROM lnav_view_stack ORDER BY rowid DESC LIMIT 1;
 ;SELECT top_time AS old_top_time FROM lnav_views WHERE name = $new_top_view_name;
 ;UPDATE lnav_views SET top_time = $last_top_time WHERE
@@ -18,4 +41,4 @@
   name = $new_top_view_name AND
   $last_top_time IS NOT NULL;
 :eval :alt-msg ${view_alt_msg}
-:echo
+:eval :echo ${quit_msg}

@@ -123,26 +123,7 @@ filter_status_source::statusview_fields()
             break;
     }
 
-    size_t error_count = 0;
-
-    auto& fc = lnav_data.ld_active_files;
-    {
-        auto stub_map = fc.fc_name_to_stubs->readAccess();
-
-        for (const auto& stub : *stub_map) {
-            switch (stub.second.fsi_description.um_level) {
-                case lnav::console::user_message::level::raw:
-                case lnav::console::user_message::level::ok:
-                case lnav::console::user_message::level::info:
-                case lnav::console::user_message::level::warning:
-                    break;
-                case lnav::console::user_message::level::error:
-                case lnav::console::user_message::level::fatal:
-                    error_count += 1;
-                    break;
-            }
-        }
-    }
+    const auto error_count = lnav_data.ld_active_files.error_count();
 
     if (error_count == 0) {
         this->tss_error.clear();

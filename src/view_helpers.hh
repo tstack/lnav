@@ -93,6 +93,23 @@ bool ensure_view(lnav_view_t expected);
 bool toggle_view(textview_curses* toggle_tc);
 bool handle_winch(screen_curses* sc);
 void layout_views();
+
+/**
+ * The view whose compact setting applies to the view on top of the stack:
+ * the LOG or TEXT view itself, or the one that the PRETTY view was opened
+ * from.  Returns nullptr for every other view.
+ */
+textview_curses* compact_view_for_top();
+
+/**
+ * Turn the compact UI on or off for the given LOG or TEXT view and lay out
+ * the screen again.  A view that was showing the end of its content keeps
+ * showing it.
+ */
+void set_compact_ui(textview_curses& tc, bool val);
+
+/** True when the compact UI should be laid out right now. */
+bool is_compact_layout();
 void update_hits(textview_curses* tc);
 void clear_preview();
 void set_view_mode(ln_mode_t mode);

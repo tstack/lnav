@@ -268,6 +268,29 @@ The following variables are available in SQL statements:
   duration string (e.g. :code:`5m`, :code:`1h`).  Passing this
   value to the `timeslice`_ function can be useful for easily
   adjusting the time slice duration based on the zoom level.
+* :code:`$last_keypress_ms` - When the last key was pressed, as the number
+  of milliseconds since the epoch.  It is updated after a key is handled,
+  so a command that is bound to a key or run from the prompt sees when the
+  key before it was pressed.  For example, the number of milliseconds since
+  then is :code:`unixepoch('subsec') * 1000 - $last_keypress_ms`.  It is
+  NULL until the first key is pressed.
+* :code:`$keypress_delay_ms` - The number of milliseconds since the last key
+  was pressed.  For a command that is bound to a key, this is the time
+  between the key before it and the one that ran the command, which can be
+  used to tell a quick double-press from two separate ones.  It is NULL
+  until the first key is pressed.
+* :code:`$last_keyseq` - The key sequence of the last key that was pressed,
+  in the same form as the :code:`$keyseq` variable that is given to a
+  command bound to a key, for example :code:`x71` for :kbd:`q`.  Like
+  :code:`$last_keypress_ms`, it is updated after a key is handled, so a
+  command bound to a key can compare the two to tell if the same key was
+  pressed twice.  It is NULL until the first key is pressed.
+* :code:`$keypress_count` - The number of keys that have been pressed.  Like
+  :code:`$last_keypress_ms`, it is updated after a key is handled, so a
+  command bound to a key sees the count from before its key.  A command can
+  keep the count in the :ref:`lnav_script_state<table_lnav_script_state>`
+  table and compare it on a later run to tell if its key was the next one
+  pressed.  It is NULL until the first key is pressed.
 
 Environment
 -----------
