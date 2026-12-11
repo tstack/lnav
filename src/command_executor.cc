@@ -879,6 +879,7 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
         } else {
             auto& dls = *(ec.ec_label_source_stack.back());
             if (!dls.dls_row_cursors.empty()) {
+                dls.update_auto_hidden();
                 lnav_data.ld_views[LNV_DB].reload_data();
                 if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
                     retval = "";
@@ -1349,6 +1350,7 @@ execute_init_commands(
 int
 sql_callback(exec_context& ec, sqlite3_stmt* stmt)
 {
+    sqlite3_db_lock db_lock(stmt);
     auto& dls = *(ec.ec_label_source_stack.back());
     const int ncols = sqlite3_column_count(stmt);
 
@@ -1386,18 +1388,19 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
     dls.dls_row_cursors.push_row(dls.dls_cell_container.begin_row());
     dls.dls_push_column = 0;
     for (int lpc = 0; lpc < ncols; lpc++) {
-        const auto value_type = sqlite3_column_type(stmt, lpc);
+        auto* raw_value = sqlite3_column_value(stmt, lpc);
+        const auto value_type = sqlite3_value_type(raw_value);
         db_label_source::column_value_t value;
         auto& hm = dls.dls_headers[lpc];
 
         switch (value_type) {
             case SQLITE_INTEGER:
-                value = (int64_t) sqlite3_column_int64(stmt, lpc);
+                value = (int64_t) sqlite3_value_int64(raw_value);
                 hm.hm_align = text_align_t::end;
                 hm.hm_non_null += 1;
                 break;
             case SQLITE_FLOAT:
-                value = sqlite3_column_double(stmt, lpc);
+                value = sqlite3_value_double(raw_value);
                 hm.hm_align = text_align_t::end;
                 hm.hm_non_null += 1;
                 break;
@@ -1405,9 +1408,7 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
                 value = null_value_t{};
                 break;
             default: {
-                auto frag = string_fragment::from_bytes(
-                    sqlite3_column_text(stmt, lpc),
-                    sqlite3_column_bytes(stmt, lpc));
+                auto frag = sqlite3_value_fragment(raw_value);
                 if (!frag.empty()) {
                     if (isdigit(frag[0])) {
                         hm.hm_align = text_align_t::end;
@@ -1423,7 +1424,6 @@ sql_callback(exec_context& ec, sqlite3_stmt* stmt)
                         hm.hm_graphable = false;
                     }
                     if (hm.hm_sub_type == 0 && hm.hm_non_null < 500) {
-                        auto* raw_value = sqlite3_column_value(stmt, lpc);
                         hm.hm_sub_type = sqlite3_value_subtype(raw_value);
                         if (hm.hm_sub_type != 0) {
                             hm.hm_column_type = SQLITE_TEXT;
@@ -1462,6 +1462,7 @@ internal_sql_callback(exec_context& ec, sqlite3_stmt* stmt)
         return 0;
     }
 
+    sqlite3_db_lock db_lock(stmt);
     const int ncols = sqlite3_column_count(stmt);
 
     auto& vars = ec.ec_local_vars.top();
@@ -1473,22 +1474,20 @@ internal_sql_callback(exec_context& ec, sqlite3_stmt* stmt)
             continue;
         }
 
-        auto value_type = sqlite3_column_type(stmt, lpc);
+        auto* raw_value = sqlite3_column_value(stmt, lpc);
         scoped_value_t value;
-        switch (value_type) {
+        switch (sqlite3_value_type(raw_value)) {
             case SQLITE_INTEGER:
-                value = (int64_t) sqlite3_column_int64(stmt, lpc);
+                value = (int64_t) sqlite3_value_int64(raw_value);
                 break;
             case SQLITE_FLOAT:
-                value = sqlite3_column_double(stmt, lpc);
+                value = sqlite3_value_double(raw_value);
                 break;
             case SQLITE_NULL:
                 value = null_value_t{};
                 break;
             default:
-                value
-                    = std::string((const char*) sqlite3_column_text(stmt, lpc),
-                                  sqlite3_column_bytes(stmt, lpc));
+                value = sqlite3_value_fragment(raw_value).to_string();
                 break;
         }
         vars[column_name] = value;

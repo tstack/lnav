@@ -75,6 +75,9 @@ public:
         size_t retval = 0;
 
         for (const auto& dls_header : this->dls_headers) {
+            if (dls_header.is_hidden()) {
+                continue;
+            }
             retval += dls_header.hm_column_size + 1;
         }
         return retval;
@@ -140,6 +143,15 @@ public:
 
     void reset_user_state();
 
+    /**
+     * Decide which columns are hidden because all of their values are NULL.
+     * Called once the query has finished.
+     */
+    void update_auto_hidden();
+
+    /** The number of columns that are hidden because they are all NULL. */
+    size_t auto_hidden_count() const;
+
     bool is_error() const
     {
         return !(this->dls_step_rc == SQLITE_OK
@@ -159,10 +171,18 @@ public:
             return this->hm_graphable && this->hm_graphable.value();
         }
 
+        bool is_hidden() const
+        {
+            return this->hm_user_hidden.value_or(this->hm_auto_hidden);
+        }
+
         std::string hm_name;
         int hm_column_type{SQLITE3_TEXT};
         unsigned int hm_sub_type{0};
-        bool hm_hidden{false};
+        /** Set by :hide-fields/:show-fields or the row-details overlay. */
+        std::optional<bool> hm_user_hidden;
+        /** Set by update_auto_hidden() when every value is NULL. */
+        bool hm_auto_hidden{false};
         size_t hm_non_null{0};
         std::optional<bool> hm_graphable;
         size_t hm_column_size{0};

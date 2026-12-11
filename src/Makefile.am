@@ -293,6 +293,7 @@ noinst_HEADERS = \
 	data_parser.hh \
 	db_status_source.hh \
 	db_sub_source.hh \
+	db_sub_source.cfg.hh \
 	doc_status_source.hh \
 	document.sections.hh \
 	dump_internals.hh \

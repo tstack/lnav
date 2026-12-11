@@ -37,6 +37,7 @@
 #include "base/date_time_scanner.hh"
 #include "base/func_util.hh"
 #include "base/humanize.hh"
+#include "base/injector.hh"
 #include "base/itertools.enumerate.hh"
 #include "base/itertools.hh"
 #include "base/map_util.hh"
@@ -45,6 +46,7 @@
 #include "base/types.hh"
 #include "command_executor.hh"
 #include "config.h"
+#include "db_sub_source.cfg.hh"
 #include "hist_source_T.hh"
 #include "lnav_util.hh"
 #include "log_level.hh"
@@ -106,7 +108,7 @@ db_label_source::text_value_for_line(textview_curses& tc,
             continue;
         }
         const auto& hm = this->dls_headers[lpc];
-        if (hm.hm_hidden) {
+        if (hm.is_hidden()) {
             continue;
         }
         ssize_t actual_col_size
@@ -211,7 +213,7 @@ db_label_source::text_attrs_for_line(textview_curses& tc,
         }
 
         const auto& hm = this->dls_headers[lpc];
-        if (hm.hm_hidden) {
+        if (hm.is_hidden()) {
             continue;
         }
 
@@ -242,7 +244,7 @@ db_label_source::text_attrs_for_line(textview_curses& tc,
         }
 
         const auto& hm = this->dls_headers[lpc];
-        if (hm.hm_hidden) {
+        if (hm.is_hidden()) {
             continue;
         }
         if (row < (ssize_t) this->dls_row_styles.size()) {
@@ -333,7 +335,7 @@ db_label_source::text_horiz_columns(textview_curses& tc,
         {
             continue;
         }
-        if (this->dls_headers[lpc].hm_hidden) {
+        if (this->dls_headers[lpc].is_hidden()) {
             continue;
         }
         columns_out.insert(cell_start);
@@ -600,7 +602,11 @@ db_label_source::push_column(const column_value_t& sv)
                         break;
                 }
             }
-            width = sf.column_width();
+            // A cell's rendered width is never more than its byte length,
+            // so a cell that is not longer than the column cannot widen it.
+            width = (size_t) sf.length() <= hm.hm_column_size
+                ? sf.length()
+                : sf.column_width();
             if (hm.is_graphable()
                 && sf.length() < lnav::cell_container::SHORT_TEXT_LENGTH)
             {
@@ -820,8 +826,8 @@ db_label_source::list_input_handle_key(listview_curses& lv, const ncinput& ch)
                         auto col_name = col_attr.value().get();
                         auto col_opt = this->column_name_to_index(col_name);
                         if (col_opt) {
-                            this->dls_headers[col_opt.value()].hm_hidden
-                                = !this->dls_headers[col_opt.value()].hm_hidden;
+                            auto& hm = this->dls_headers[col_opt.value()];
+                            hm.hm_user_hidden = !hm.is_hidden();
                         }
                     }
                 }
@@ -1130,8 +1136,47 @@ void
 db_label_source::reset_user_state()
 {
     for (auto& hm : this->dls_headers) {
-        hm.hm_hidden = false;
+        hm.hm_user_hidden = std::nullopt;
     }
+}
+
+void
+db_label_source::update_auto_hidden()
+{
+    const auto& cfg = injector::get<const lnav::db::config&>();
+    auto enabled = cfg.c_hide_null_columns && this->dls_row_cursors.size() > 1;
+
+    if (enabled) {
+        enabled = false;
+        for (size_t lpc = 0; lpc < this->dls_headers.size(); lpc++) {
+            if (lpc != this->dls_row_style_column
+                && this->dls_headers[lpc].hm_non_null > 0)
+            {
+                enabled = true;
+                break;
+            }
+        }
+    }
+
+    for (size_t lpc = 0; lpc < this->dls_headers.size(); lpc++) {
+        auto& hm = this->dls_headers[lpc];
+
+        hm.hm_auto_hidden = enabled && lpc != this->dls_row_style_column
+            && hm.hm_non_null == 0;
+    }
+}
+
+size_t
+db_label_source::auto_hidden_count() const
+{
+    size_t retval = 0;
+
+    for (const auto& hm : this->dls_headers) {
+        if (hm.hm_auto_hidden && hm.is_hidden()) {
+            retval += 1;
+        }
+    }
+    return retval;
 }
 
 std::optional<attr_line_t>
@@ -1193,7 +1238,7 @@ db_overlay_source::list_value_for_overlay(const listview_curses& lv,
                       .append(lnav::roles::h3(hm.hm_name))
                       .right_justify(max_name_width.value_or(0) + 2);
 
-        if (hm.hm_hidden) {
+        if (hm.is_hidden()) {
             al.insert(1, "\u25c7"_comment);
         } else {
             al.insert(1, "\u25c6"_ok);
@@ -1420,7 +1465,7 @@ db_overlay_source::list_static_overlay(const listview_curses& lv,
         }
 
         const auto& hm = dls->dls_headers[lpc];
-        if (hm.hm_hidden) {
+        if (hm.is_hidden()) {
             continue;
         }
         auto actual_col_size

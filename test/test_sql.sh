@@ -1345,3 +1345,43 @@ eq,eq_scan,in_list,in_list_scan,is_null,is_null_scan,not_null,not_null_scan
 eq,eq_scan,total,one_line
 1,1,1,1
 EOF
+
+# A result column whose values are all NULL is hidden in the DB view.
+NULL_COL_QUERY="SELECT column1 AS a, column2 AS b, column3 AS c FROM (VALUES (1, NULL, 'x'), (2, NULL, 'y'))"
+run_cap_test ${lnav_test} -n \
+    -c ";${NULL_COL_QUERY}" \
+    ${test_dir}/logfile_access_log.0
+
+# :show-fields overrides the hiding.
+run_cap_test ${lnav_test} -n \
+    -c ";${NULL_COL_QUERY}" \
+    -c ":show-fields b" \
+    ${test_dir}/logfile_access_log.0
+
+# Exports keep the hidden column.
+run_cap_test ${lnav_test} -n \
+    -c ";${NULL_COL_QUERY}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_access_log.0
+
+# A NULL in a single row is the answer, so it is shown.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT 1 AS a, NULL AS b" \
+    ${test_dir}/logfile_access_log.0
+
+# Columns are not all hidden when every value is NULL.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT column1 AS a, column2 AS b FROM (VALUES (NULL, NULL), (NULL, NULL))" \
+    ${test_dir}/logfile_access_log.0
+
+# A value in the last row keeps the column.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT column1 AS a, column2 AS b FROM (VALUES (1, NULL), (2, NULL), (3, 'z'))" \
+    ${test_dir}/logfile_access_log.0
+
+# The hiding can be turned off.
+run_cap_test ${lnav_test} -n \
+    -c ":config /ui/views/db/hide-null-columns false" \
+    -c ";${NULL_COL_QUERY}" \
+    -c ":reset-config /ui/views/db/hide-null-columns" \
+    ${test_dir}/logfile_access_log.0

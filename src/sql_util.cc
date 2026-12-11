@@ -1285,7 +1285,6 @@ sql_execute_script(sqlite3* db,
                    sqlite3_stmt* stmt,
                    std::vector<lnav::console::user_message>& errors)
 {
-    std::map<std::string, scoped_value_t> lvars;
     bool done = false;
     int param_count;
 
@@ -1298,21 +1297,15 @@ sql_execute_script(sqlite3* db,
         name = sqlite3_bind_parameter_name(stmt, lpc + 1);
         if (name[0] == '$') {
             const char* env_value;
-            auto iter = lvars.find(&name[1]);
-            if (iter != lvars.end()) {
+            auto giter = global_vars.find(&name[1]);
+            if (giter != global_vars.end()) {
                 mapbox::util::apply_visitor(
-                    sqlitepp::bind_visitor(stmt, lpc + 1), iter->second);
+                    sqlitepp::bind_visitor(stmt, lpc + 1), giter->second);
+            } else if ((env_value = getenv(&name[1])) != nullptr) {
+                sqlite3_bind_text(
+                    stmt, lpc + 1, env_value, -1, SQLITE_TRANSIENT);
             } else {
-                auto giter = global_vars.find(&name[1]);
-                if (giter != global_vars.end()) {
-                    mapbox::util::apply_visitor(
-                        sqlitepp::bind_visitor(stmt, lpc + 1), giter->second);
-                } else if ((env_value = getenv(&name[1])) != nullptr) {
-                    sqlite3_bind_text(
-                        stmt, lpc + 1, env_value, -1, SQLITE_TRANSIENT);
-                } else {
-                    sqlite3_bind_null(stmt, lpc + 1);
-                }
+                sqlite3_bind_null(stmt, lpc + 1);
             }
         } else {
             sqlite3_bind_null(stmt, lpc + 1);
@@ -1326,34 +1319,8 @@ sql_execute_script(sqlite3* db,
                 done = true;
                 break;
 
-            case SQLITE_ROW: {
-                int ncols = sqlite3_column_count(stmt);
-
-                for (int lpc = 0; lpc < ncols; lpc++) {
-                    const char* name = sqlite3_column_name(stmt, lpc);
-                    auto value_type = sqlite3_column_type(stmt, lpc);
-                    scoped_value_t value;
-
-                    switch (value_type) {
-                        case SQLITE_INTEGER:
-                            value = (int64_t) sqlite3_column_int64(stmt, lpc);
-                            break;
-                        case SQLITE_FLOAT:
-                            value = sqlite3_column_double(stmt, lpc);
-                            break;
-                        case SQLITE_NULL:
-                            value = null_value_t{};
-                            break;
-                        default:
-                            value = string_fragment::from_bytes(
-                                sqlite3_column_text(stmt, lpc),
-                                sqlite3_column_bytes(stmt, lpc));
-                            break;
-                    }
-                    lvars[name] = value;
-                }
+            case SQLITE_ROW:
                 break;
-            }
 
             default: {
                 const auto* sql_str = sqlite3_sql(stmt);

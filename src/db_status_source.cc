@@ -109,6 +109,14 @@ db_status_source::update_from_db_source()
         } else {
             timing_al.append("started ").append(lnav::roles::time_ago(ago));
         }
+        const auto auto_hidden = dls.auto_hidden_count();
+        if (auto_hidden > 0) {
+            timing_al.append("; ")
+                .append(lnav::roles::number(fmt::to_string(auto_hidden)))
+                .append(auto_hidden == 1
+                            ? " all-NULL column is hidden"
+                            : " all-NULL columns are hidden");
+        }
         timing_al.append(" ");
         changed |= this->dss_fields[DSF_TIMING].set_value(timing_al);
     } else {

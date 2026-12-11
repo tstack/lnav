@@ -114,6 +114,9 @@ static auto uh = injector::bind<lnav::url_handler::config>::to_instance(
 static auto lsc = injector::bind<logfile_sub_source_ns::config>::to_instance(
     +[] { return &lnav_config.lc_log_source; });
 
+static auto dbc = injector::bind<lnav::db::config>::to_instance(
+    +[] { return &lnav_config.lc_db_source; });
+
 static auto annoc = injector::bind<lnav::log::annotate::config>::to_instance(
     +[] { return &lnav_config.lc_log_annotations; });
 
@@ -1327,10 +1330,25 @@ static const json_path_container log_view_handlers = {
                    &logfile_sub_source_ns::config::c_time_column),
 };
 
+static const json_path_container db_view_handlers = {
+    yajlpp::property_handler("hide-null-columns")
+        .with_synopsis("bool")
+        .with_description(
+            "Hide query result columns whose values are all NULL.  Columns "
+            "are only hidden when there is more than one row and another "
+            "column has a value.  The :show-fields command shows a hidden "
+            "column.")
+        .for_field(&_lnav_config::lc_db_source,
+                   &lnav::db::config::c_hide_null_columns),
+};
+
 static const json_path_container views_handlers = {
     yajlpp::property_handler("log")
         .with_description("Log view settings")
         .with_children(log_view_handlers),
+    yajlpp::property_handler("db")
+        .with_description("Query result (DB) view settings")
+        .with_children(db_view_handlers),
 };
 
 static const json_path_container ui_handlers = {

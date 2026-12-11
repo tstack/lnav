@@ -127,6 +127,54 @@ int guess_type_from_pcre(const std::string& pattern, std::string& collator);
 
 const char* sqlite3_type_to_string(int type);
 
+/**
+ * Holds a connection's mutex for the life of the guard.  The mutex is
+ * recursive, so the guarded code can still call the sqlite3 API on the
+ * connection.  Hold it while reading the unprotected values returned by
+ * sqlite3_column_value().
+ */
+class sqlite3_db_lock {
+public:
+    explicit sqlite3_db_lock(sqlite3* db) : dl_mutex(sqlite3_db_mutex(db))
+    {
+        sqlite3_mutex_enter(this->dl_mutex);
+    }
+
+    explicit sqlite3_db_lock(sqlite3_stmt* stmt)
+        : sqlite3_db_lock(sqlite3_db_handle(stmt))
+    {
+    }
+
+    sqlite3_db_lock(const sqlite3_db_lock&) = delete;
+    sqlite3_db_lock& operator=(const sqlite3_db_lock&) = delete;
+
+    ~sqlite3_db_lock() { sqlite3_mutex_leave(this->dl_mutex); }
+
+private:
+    sqlite3_mutex* dl_mutex;
+};
+
+/**
+ * The bytes of a value as a fragment.  Unlike sqlite3_value_text(), this
+ * does not make SQLite NUL-terminate the value, which costs a copy when the
+ * value was produced with an explicit length.
+ *
+ * For result rows, hold a sqlite3_db_lock for the row, fetch each value once
+ * with sqlite3_column_value(), and use this and the other sqlite3_value_*()
+ * accessors on it.  Every sqlite3_column_*() call locks and unlocks the
+ * connection's mutex, the sqlite3_value_*() calls do not.
+ */
+inline string_fragment
+sqlite3_value_fragment(sqlite3_value* val)
+{
+    const auto* ptr = (const char*) sqlite3_value_blob(val);
+    const auto len = sqlite3_value_bytes(val);
+    if (ptr == nullptr || len == 0) {
+        return string_fragment::from_const("");
+    }
+    return string_fragment::from_bytes(ptr, len);
+}
+
 attr_line_t sqlite3_errmsg_to_attr_line(sqlite3* db);
 
 attr_line_t annotate_sql_with_error(sqlite3* db,

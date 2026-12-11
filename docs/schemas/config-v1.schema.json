@@ -1233,6 +1233,19 @@
                                 }
                             },
                             "additionalProperties": false
+                        },
+                        "db": {
+                            "description": "Query result (DB) view settings",
+                            "title": "/ui/views/db",
+                            "type": "object",
+                            "properties": {
+                                "hide-null-columns": {
+                                    "title": "/ui/views/db/hide-null-columns",
+                                    "description": "Hide query result columns whose values are all NULL.  Columns are only hidden when there is more than one row and another column has a value.  The :show-fields command shows a hidden column.",
+                                    "type": "boolean"
+                                }
+                            },
+                            "additionalProperties": false
                         }
                     },
                     "additionalProperties": false

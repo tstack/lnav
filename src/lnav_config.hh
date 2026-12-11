@@ -46,6 +46,7 @@
 #include "base/intern_string.hh"
 #include "base/lnav.console.hh"
 #include "base/result.h"
+#include "db_sub_source.cfg.hh"
 #include "external_opener.cfg.hh"
 #include "external_editor.cfg.hh"
 #include "file_vtab.cfg.hh"
@@ -131,6 +132,7 @@ struct _lnav_config {
     sysclip::config lc_sysclip;
     lnav::url_handler::config lc_url_handlers;
     logfile_sub_source_ns::config lc_log_source;
+    lnav::db::config lc_db_source;
     lnav::log::annotate::config lc_log_annotations;
     lnav::external_opener::config lc_opener;
     lnav::external_editor::config lc_external_editor;

@@ -128,7 +128,7 @@ com_toggle_field(exec_context& ec,
                 if (col_opt.has_value()) {
                     found_fields.emplace_back(name);
 
-                    dls.dls_headers[col_opt.value()].hm_hidden = hide;
+                    dls.dls_headers[col_opt.value()].hm_user_hidden = hide;
                 } else {
                     missing_fields.emplace_back(name);
                 }

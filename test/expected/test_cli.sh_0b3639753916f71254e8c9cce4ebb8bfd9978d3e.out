@@ -9983,6 +9983,9 @@
         "views": {
             "log": {
                 "time-column": "disabled"
+            },
+            "db": {
+                "hide-null-columns": true
             }
         }
     },

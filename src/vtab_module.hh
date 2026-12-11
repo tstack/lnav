@@ -471,6 +471,20 @@ to_sqlite(sqlite3_context* ctx, blob_auto_buffer buf)
     sqlite3_result_blob(ctx, pair.first, pair.second, free);
 }
 
+/*
+ * TODO: Text passed with an explicit length is not known to be
+ * NUL-terminated, so a later sqlite3_value_text()/sqlite3_column_text()
+ * makes SQLite copy it into a larger buffer to add the terminator
+ * (sqlite3VdbeMemAddTerminator).  SQLite 3.53 adds SQLITE_UTF8_ZT for
+ * sqlite3_result_text64()/sqlite3_bind_text64(), which promises that
+ * str[n] is NUL and avoids the copy.  It applies to sources that are always
+ * terminated: std::string, std::filesystem::path, intern_string_t, string
+ * literals, strlen()'d buffers, and the format/path/comment columns in
+ * log_vtab_impl.cc.  Slices of a line buffer (log field values, log_text)
+ * are not terminated and cannot use it.  Older SQLite (e.g. the vcpkg
+ * build) lacks the flag, so wrap it in a helper with an
+ * #ifdef SQLITE_UTF8_ZT fallback to sqlite3_result_text().
+ */
 inline void
 to_sqlite(sqlite3_context* ctx, const std::string& str)
 {
