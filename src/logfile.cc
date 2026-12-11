@@ -3704,6 +3704,8 @@ logfile::begin_indexing_progress()
     auto prog = this->get_index_progress();
 
     this->lf_index_progress.ip_offset.store(0, std::memory_order_relaxed);
+    this->lf_index_progress.ip_start.store(prog ? prog->first : 0,
+                                           std::memory_order_relaxed);
     this->lf_index_progress.ip_total.store(prog ? prog->second : 0,
                                            std::memory_order_relaxed);
     this->lf_index_progress.ip_done.store(false, std::memory_order_relaxed);

@@ -78,10 +78,11 @@ enum class ui_icon_t : int32_t {
     search,
     busy,
     reload,
+    paused,
 };
 
 constexpr auto ui_icon_count
-    = lnav::enums::to_underlying(ui_icon_t::reload) + 1;
+    = lnav::enums::to_underlying(ui_icon_t::paused) + 1;
 
 /** Roles that can be mapped to curses attributes using attrs_for_role() */
 enum class role_t : int32_t {
@@ -198,14 +199,34 @@ enum class role_t : int32_t {
     VCR_SPECTRO_THRESHOLD6,
 
     VCR_TIMELINE_BAR,
-    /** The warning status style with darker text, derived from the theme. */
-    VCR_WARN_STATUS_DARK,
-    /** The warning status style with lighter text, derived from the theme. */
-    VCR_WARN_STATUS_LIGHT,
-    /** The warning style with darker text, derived from the theme. */
-    VCR_WARNING_DARK,
-    /** The warning style with lighter text, derived from the theme. */
-    VCR_WARNING_LIGHT,
+    /**
+     * The warning status style with text a little closer to the background,
+     * derived from the theme.
+     */
+    VCR_WARN_STATUS_HALF_FADED,
+    /**
+     * The warning status style with text closer to the background, derived
+     * from the theme.
+     */
+    VCR_WARN_STATUS_FADED,
+    /** The warning style with text a little closer to the background. */
+    VCR_WARNING_HALF_FADED,
+    /** The warning style with text closer to the background. */
+    VCR_WARNING_FADED,
+    /** The inactive warning status style, a little closer to the background. */
+    VCR_INACTIVE_WARN_STATUS_HALF_FADED,
+    /** The inactive warning status style, closer to the background. */
+    VCR_INACTIVE_WARN_STATUS_FADED,
+    /**
+     * The alert status style with its text a third of the way to the plain
+     * status text, for the end of a flash.
+     */
+    VCR_ALERT_STATUS_FADE1,
+    /** The alert status style with its text two thirds of the way. */
+    VCR_ALERT_STATUS_FADE2,
+    /** The inactive counterparts of the two above. */
+    VCR_INACTIVE_ALERT_STATUS_FADE1,
+    VCR_INACTIVE_ALERT_STATUS_FADE2,
 
     /*
      * The roles that mark the current line come last so that they paint over

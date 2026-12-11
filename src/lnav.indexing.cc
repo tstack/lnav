@@ -91,7 +91,7 @@ indexing_scan_progress(file_off_t off,
         off = total;
     }
 
-    lnav_data.ld_bottom_source.update_loading(off, total);
+    lnav_data.ld_bottom_source.update_file_loading(off, total);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     if (lnav_data.ld_mode == ln_mode_t::FILES) {
         static auto& exec_phase = injector::get<lnav::exec_phase&>();
@@ -637,7 +637,7 @@ rebuild_indexes(std::optional<ui_clock::time_point> deadline)
         }
 
         auto* tss = tc->get_sub_source();
-        if (lnav_data.ld_filter_status_source.update_filtered(tss)) {
+        if (update_filtered_status(tss)) {
             lnav_data.ld_status[LNS_FILTER].set_needs_update();
         }
         if (retval.rir_changes > 0) {

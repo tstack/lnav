@@ -588,6 +588,8 @@ wchar_for_icon(ui_icon_t ic)
             return {U'\u23f3', role_t::VCR_TEXT};
         case ui_icon_t::reload:
             return {U'\u21bb', role_t::VCR_WARNING};
+        case ui_icon_t::paused:
+            return {U'\u23f8', role_t::VCR_WARNING};
     }
 
     ensure(false);

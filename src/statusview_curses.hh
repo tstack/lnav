@@ -70,6 +70,38 @@ public:
 
     bool set_value(const attr_line_t& value);
 
+    /**
+     * Set the value and the role of this field.  Unlike set_value(), a
+     * change in the attributes of the value counts as a change.
+     *
+     * @return True if anything that is drawn has changed.
+     */
+    bool set_styled_value(const attr_line_t& value, role_t role);
+
+    bool set_styled_value(const attr_line_t& value)
+    {
+        return this->set_styled_value(value, this->sf_role);
+    }
+
+    /**
+     * Show what another field shows: its value, whether it is a cylon,
+     * and, if copy_role is true, its role.
+     *
+     * @return True if anything that is drawn has changed.
+     */
+    bool copy_from(const status_field& src, bool copy_role = true)
+    {
+        return this->copy_from(src, src.sf_value, copy_role);
+    }
+
+    /**
+     * Like copy_from() above, but with the given value in place of the
+     * value of the other field.
+     */
+    bool copy_from(const status_field& src,
+                   const attr_line_t& value,
+                   bool copy_role = true);
+
     void set_stitch_value(role_t left, role_t right);
 
     void set_left_pad(size_t val) { this->sf_left_pad = val; }
@@ -78,6 +110,8 @@ public:
 
     /** @return The string value for this field. */
     attr_line_t& get_value() { return this->sf_value; }
+
+    const attr_line_t& get_value() const { return this->sf_value; }
 
     void right_justify(bool yes) { this->sf_right_justify = yes; }
     bool is_right_justified() const { return this->sf_right_justify; }

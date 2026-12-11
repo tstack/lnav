@@ -87,6 +87,7 @@
 #include "breadcrumb_curses.hh"
 #include "CLI/CLI.hpp"
 #include "cmds.hh"
+#include "compact_status_source.hh"
 #include "date/tz.h"
 #include "dump_internals.hh"
 #include "environ_vtab.hh"
@@ -258,6 +259,9 @@ static auto bound_term_extra = injector::bind<term_extra>::to_singleton();
 static auto bound_xterm_mouse = injector::bind<xterm_mouse>::to_singleton();
 
 static auto bound_scripts = injector::bind<available_scripts>::to_singleton();
+
+static auto bound_compact_source
+    = injector::bind<compact_status_source>::to_singleton();
 
 static auto bound_curl
     = injector::bind_multiple<isc::service_base>()
@@ -838,7 +842,8 @@ handle_config_ui_key(notcurses* nc, const ncinput& ch, const char* keyseq)
  * Handle an Escape that nothing in the PAGING mode wanted: it toggles the
  * compact UI.  Turning it on waits for a pause after the previous Escape,
  * so that pressing it a few times to back out of something does not also
- * hide the UI.  Turning it off happens right away.
+ * hide the UI.  Turning it off happens right away.  It does nothing while
+ * the terminal is too short for the full UI.
  */
 static bool
 handle_compact_toggle(ui_clock::time_point prev_escape)
@@ -848,6 +853,9 @@ handle_compact_toggle(ui_clock::time_point prev_escape)
     auto* tc = compact_view_for_top();
     if (tc == nullptr) {
         return false;
+    }
+    if (is_compact_forced()) {
+        return true;
     }
 
     if (tc->get_compact()) {
@@ -876,7 +884,7 @@ handle_key_for_mode(notcurses* nc, const ncinput& ch, const char* keyseq)
             // A message in the compact status bar lasts until the next
             // key.  A message that this key produces is newer, so it is
             // still shown.
-            lnav_data.ld_compact_source.dismiss_message(prompt.p_editor);
+            injector::get<compact_status_source&>().dismiss_message(prompt.p_editor);
 
             switch (lnav_data.ld_mode) {
                 case ln_mode_t::PAGING:
@@ -1084,21 +1092,22 @@ wait_for_pipers(std::optional<ui_clock::time_point> deadline)
  * the compact bar is showing.
  */
 static void
-update_compact_status(top_status_source& top_source)
+update_compact_status(top_status_source& top_source, bool view_settled)
 {
     if (!lnav_data.ld_status[LNS_COMPACT].is_visible()) {
-        lnav_data.ld_compact_source.reset();
+        injector::get<compact_status_source&>().reset();
         return;
     }
 
     auto* compact_tc = compact_view_for_top();
     if (compact_tc != nullptr
-        && lnav_data.ld_compact_source.update(
+        && injector::get<compact_status_source&>().update(
             lnav_data.ld_bottom_source,
             top_source,
             lnav_data.ld_active_files.error_count(),
             *compact_tc,
-            lnav::prompt::get().p_editor))
+            lnav::prompt::get().p_editor,
+            view_settled))
     {
         lnav_data.ld_status[LNS_COMPACT].set_needs_update();
     }
@@ -1170,12 +1179,11 @@ struct refresh_status_bars {
             }
         }
 
+        if (lnav_data.ld_bottom_source.update_activity()) {
+            lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
+        }
         if (ot == lnav::func::op_type::interactive) {
-        } else if (lnav_data.ld_bottom_source
-                       .get_field(bottom_status_source::BSF_LOADING)
-                       .empty()
-                   || lnav_data.ld_bottom_source.is_loading_quiet())
-        {
+        } else if (!lnav_data.ld_bottom_source.is_progress_shown()) {
             prompt.p_editor.clear_inactive_value();
         } else if (prompt.p_editor.tc_inactive_value.al_string
                    != cancel_msg.al_string)
@@ -1198,10 +1206,10 @@ struct refresh_status_bars {
         const auto workers_own_files
             = lnav_data.ld_files_source.is_index_pass_in_flight()
             || lnav::logfile_caches_in_flight();
-        if (!workers_own_files
+        const auto can_draw_views = !workers_own_files
             && (!lnav_data.ld_log_source.is_indexing_in_progress()
-                || lnav_data.ld_log_source.lss_index_generation == 0))
-        {
+                || lnav_data.ld_log_source.lss_index_generation == 0);
+        if (can_draw_views) {
             if (lnav_data.ld_log_source.lss_index_generation == 0
                 && !lnav_data.ld_view_stack.empty())
             {
@@ -1224,7 +1232,9 @@ struct refresh_status_bars {
         if (lnav_data.ld_db_status_source.update_from_db_source()) {
             lnav_data.ld_status[LNS_DB].set_needs_update();
         }
-        update_compact_status(*this->rsb_top_source);
+        // The compact bar reads the view's content too, so it waits for
+        // the same thing as the view.
+        update_compact_status(*this->rsb_top_source, can_draw_views);
         for (auto& sc : lnav_data.ld_status) {
             sc.do_update();
         }
@@ -1408,9 +1418,9 @@ looper()
     lnav_data.ld_log_source.lss_sorting_observer
         = [](auto& lss, auto off, auto size) {
               if (off == (file_ssize_t) size) {
-                  lnav_data.ld_bottom_source.update_loading(0, 0);
+                  lnav_data.ld_bottom_source.update_file_loading(0, 0);
               } else {
-                  lnav_data.ld_bottom_source.update_loading(off, size);
+                  lnav_data.ld_bottom_source.update_file_loading(off, size);
               }
               do_observer_update(nullptr);
               lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
@@ -1997,7 +2007,7 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
     lnav_data.ld_status[LNS_DB].sc_disable_styles = false;
     lnav_data.ld_status[LNS_COMPACT].set_title("compact");
     lnav_data.ld_status[LNS_COMPACT].set_data_source(
-        &lnav_data.ld_compact_source);
+        &injector::get<compact_status_source&>());
     lnav_data.ld_status[LNS_COMPACT].set_visible(false);
 
     lnav_data.ld_user_message_view.set_show_bottom_border(true);
@@ -2199,9 +2209,15 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                     // The view states are only applied later, so this
                     // checks what was loaded.
                     const auto& loaded_views = session_data.sd_view_states;
-                    if (loaded_views[LNV_LOG].vs_compact
-                        || loaded_views[LNV_TEXT].vs_compact)
-                    {
+                    auto any_compact = false;
+                    for (size_t lpc = 0; lpc < LNV__MAX; lpc++) {
+                        if (lnav_data.ld_views[lpc].is_compactable()
+                            && loaded_views[lpc].vs_compact)
+                        {
+                            any_compact = true;
+                        }
+                    }
+                    if (any_compact) {
                         restored_msg.append(" or ")
                             .append("Esc"_hotkey)
                             .append(" for the full UI");
@@ -2480,7 +2496,13 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
             if (top_source->update_user_msg()) {
                 lnav_data.ld_status[LNS_TOP].set_needs_update();
             }
-            update_compact_status(*top_source);
+            if (lnav_data.ld_bottom_source.update_activity()) {
+                lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
+            }
+            if (lnav_data.ld_filter_status_source.update_fade()) {
+                lnav_data.ld_status[LNS_FILTER].set_needs_update();
+            }
+            update_compact_status(*top_source, true);
             for (auto& sc : lnav_data.ld_status) {
                 if (sc.do_update()) {
                     updated_views.emplace_back(&sc);
@@ -2490,6 +2512,16 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                 lnav_data.ld_progress_view.reload_data();
             }
             next_status_update_time = ui_clock::now() + 100ms;
+            if (lnav_data.ld_status[LNS_COMPACT].is_visible()) {
+                // An animation in the compact bar needs updates more often
+                // than the other bars to show each of its steps.
+                const auto frame_time
+                    = injector::get<compact_status_source&>().next_frame_time();
+                if (frame_time) {
+                    next_status_update_time = std::min(
+                        next_status_update_time, frame_time.value());
+                }
+            }
         }
         if (breadcrumb_view->do_update()) {
             log_trace("update crumb");
@@ -4118,8 +4150,9 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
 #endif
         .add_input_delegate(lnav_data.ld_log_source)
         .set_head_space(0_vl)
-        .set_tail_space(2_vl)
+        .set_tail_space(1_vl)
         .set_overlay_source(log_fos.get());
+    lnav_data.ld_views[LNV_LOG].set_compactable(true);
     auto sel_reload_delegate = [](textview_curses& tc) {
         if (!lnav_data.ld_flags.is_set<lnav_flags::headless>()
             && lnav_config.lc_ui_movement.mode == config_movement_mode::CURSOR)
@@ -4134,6 +4167,7 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
         &lnav_data.ld_text_source, &lnav_data.ld_log_source);
     lnav_data.ld_views[LNV_TEXT].set_overlay_source(text_header_source.get());
     lnav_data.ld_views[LNV_TEXT].set_sub_source(&lnav_data.ld_text_source);
+    lnav_data.ld_views[LNV_TEXT].set_compactable(true);
     lnav_data.ld_views[LNV_TEXT].set_reload_config_delegate(
         sel_reload_delegate);
     lnav_data.ld_views[LNV_HISTOGRAM]

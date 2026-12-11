@@ -61,9 +61,17 @@ struct string_attr {
 
     bool operator==(const string_attr& other) const
     {
-        return this->sa_type == other.sa_type
-            && this->sa_range == other.sa_range
-            && this->sa_value == other.sa_value;
+        if (this->sa_type != other.sa_type
+            || !(this->sa_range == other.sa_range))
+        {
+            return false;
+        }
+        // The attributes with no value, like SA_BODY, hold an empty
+        // variant, which cannot be compared.
+        if (!this->sa_value.valid() || !other.sa_value.valid()) {
+            return this->sa_value.valid() == other.sa_value.valid();
+        }
+        return this->sa_value == other.sa_value;
     }
 
     bool operator<(const string_attr& rhs) const

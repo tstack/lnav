@@ -1552,140 +1552,140 @@ static_assert(
 
 namespace lnav_rs_ext {
 extern "C" {
-void lnav_rs_ext$cxxbridge1$205$arena_copy(::lnav_rs_ext::char_arena &arena, ::rust::Str s, ::string_fragment *return$) noexcept {
+void lnav_rs_ext$cxxbridge1$206$arena_copy(::lnav_rs_ext::char_arena &arena, ::rust::Str s, ::string_fragment *return$) noexcept {
   ::string_fragment (*arena_copy$)(::lnav_rs_ext::char_arena &, ::rust::Str) = ::lnav_rs_ext::arena_copy;
   new (return$) ::string_fragment(arena_copy$(arena, s));
 }
 
-void lnav_rs_ext$cxxbridge1$205$version_info(::rust::String *return$) noexcept {
+void lnav_rs_ext$cxxbridge1$206$version_info(::rust::String *return$) noexcept {
   ::rust::String (*version_info$)() = ::lnav_rs_ext::version_info;
   new (return$) ::rust::String(version_info$());
 }
 
-::std::uint64_t lnav_rs_ext$cxxbridge1$205$steady_clock_now() noexcept {
+::std::uint64_t lnav_rs_ext$cxxbridge1$206$steady_clock_now() noexcept {
   ::std::uint64_t (*steady_clock_now$)() = ::lnav_rs_ext::steady_clock_now;
   return steady_clock_now$();
 }
 
-void lnav_rs_ext$cxxbridge1$205$longpoll(::lnav_rs_ext::PollInput const &poll_inpout, ::lnav_rs_ext::PollResult *return$) noexcept {
+void lnav_rs_ext$cxxbridge1$206$longpoll(::lnav_rs_ext::PollInput const &poll_inpout, ::lnav_rs_ext::PollResult *return$) noexcept {
   ::lnav_rs_ext::PollResult (*longpoll$)(::lnav_rs_ext::PollInput const &) = ::lnav_rs_ext::longpoll;
   new (return$) ::lnav_rs_ext::PollResult(longpoll$(poll_inpout));
 }
 
-void lnav_rs_ext$cxxbridge1$205$notify_pollers() noexcept {
+void lnav_rs_ext$cxxbridge1$206$notify_pollers() noexcept {
   void (*notify_pollers$)() = ::lnav_rs_ext::notify_pollers;
   notify_pollers$();
 }
 
-void lnav_rs_ext$cxxbridge1$205$notify_completion() noexcept {
+void lnav_rs_ext$cxxbridge1$206$notify_completion() noexcept {
   void (*notify_completion$)() = ::lnav_rs_ext::notify_completion;
   notify_completion$();
 }
 
-void lnav_rs_ext$cxxbridge1$205$execute_external_command(::rust::String const *src, ::rust::String const *cmd, ::rust::String const *hdrs, ::rust::Vec<::lnav_rs_ext::VarPair> const *vars, ::lnav_rs_ext::ExecResult *return$) noexcept {
+void lnav_rs_ext$cxxbridge1$206$execute_external_command(::rust::String const *src, ::rust::String const *cmd, ::rust::String const *hdrs, ::rust::Vec<::lnav_rs_ext::VarPair> const *vars, ::lnav_rs_ext::ExecResult *return$) noexcept {
   ::lnav_rs_ext::ExecResult (*execute_external_command$)(::rust::String, ::rust::String, ::rust::String, ::rust::Vec<::lnav_rs_ext::VarPair>) = ::lnav_rs_ext::execute_external_command;
   new (return$) ::lnav_rs_ext::ExecResult(execute_external_command$(::rust::String(::rust::unsafe_bitcopy, *src), ::rust::String(::rust::unsafe_bitcopy, *cmd), ::rust::String(::rust::unsafe_bitcopy, *hdrs), ::rust::Vec<::lnav_rs_ext::VarPair>(::rust::unsafe_bitcopy, *vars)));
 }
 
-void lnav_rs_ext$cxxbridge1$205$get_static_file(::rust::Str path, ::rust::Vec<::std::uint8_t> &dst) noexcept {
+void lnav_rs_ext$cxxbridge1$206$get_static_file(::rust::Str path, ::rust::Vec<::std::uint8_t> &dst) noexcept {
   void (*get_static_file$)(::rust::Str, ::rust::Vec<::std::uint8_t> &) = ::lnav_rs_ext::get_static_file;
   get_static_file$(path, dst);
 }
 
-::lnav_rs_ext::LnavLogLevel lnav_rs_ext$cxxbridge1$205$get_lnav_log_level() noexcept {
+::lnav_rs_ext::LnavLogLevel lnav_rs_ext$cxxbridge1$206$get_lnav_log_level() noexcept {
   ::lnav_rs_ext::LnavLogLevel (*get_lnav_log_level$)() = ::lnav_rs_ext::get_lnav_log_level;
   return get_lnav_log_level$();
 }
 
-void lnav_rs_ext$cxxbridge1$205$log_msg(::lnav_rs_ext::LnavLogLevel level, ::rust::Str file, ::std::uint32_t line, ::rust::Str msg) noexcept {
+void lnav_rs_ext$cxxbridge1$206$log_msg(::lnav_rs_ext::LnavLogLevel level, ::rust::Str file, ::std::uint32_t line, ::rust::Str msg) noexcept {
   void (*log_msg$)(::lnav_rs_ext::LnavLogLevel, ::rust::Str, ::std::uint32_t, ::rust::Str) = ::lnav_rs_ext::log_msg;
   log_msg$(level, file, line, msg);
 }
 
-void lnav_rs_ext$cxxbridge1$205$init_ext() noexcept;
+void lnav_rs_ext$cxxbridge1$206$init_ext() noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$compile_tree(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const &tree, ::lnav_rs_ext::Options const &options, ::lnav_rs_ext::CompileResult2 *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$compile_tree(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const &tree, ::lnav_rs_ext::Options const &options, ::lnav_rs_ext::CompileResult2 *return$) noexcept;
 
-::lnav_rs_ext::ExtError *lnav_rs_ext$cxxbridge1$205$add_src_root(::rust::String *path) noexcept;
+::lnav_rs_ext::ExtError *lnav_rs_ext$cxxbridge1$206$add_src_root(::rust::String *path) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$discover_srcs() noexcept;
+void lnav_rs_ext$cxxbridge1$206$discover_srcs() noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$get_status(::lnav_rs_ext::ExtProgress *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$get_status(::lnav_rs_ext::ExtProgress *return$) noexcept;
 
-::std::uint64_t lnav_rs_ext$cxxbridge1$205$statements_version() noexcept;
-::std::size_t lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$sizeof() noexcept;
-::std::size_t lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$alignof() noexcept;
+::std::uint64_t lnav_rs_ext$cxxbridge1$206$statements_version() noexcept;
+::std::size_t lnav_rs_ext$cxxbridge1$206$StatementChanges$operator$sizeof() noexcept;
+::std::size_t lnav_rs_ext$cxxbridge1$206$StatementChanges$operator$alignof() noexcept;
 
-::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$statement_changes_since(::std::uint64_t version, ::rust::Box<::lnav_rs_ext::StatementChanges> *return$) noexcept;
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$206$statement_changes_since(::std::uint64_t version, ::rust::Box<::lnav_rs_ext::StatementChanges> *return$) noexcept;
 
-bool lnav_rs_ext$cxxbridge1$205$StatementChanges$known(::lnav_rs_ext::StatementChanges const &self) noexcept;
+bool lnav_rs_ext$cxxbridge1$206$StatementChanges$known(::lnav_rs_ext::StatementChanges const &self) noexcept;
 
-bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_added(::lnav_rs_ext::StatementChanges const &self) noexcept;
+bool lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_added(::lnav_rs_ext::StatementChanges const &self) noexcept;
 
-bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_removed(::lnav_rs_ext::StatementChanges const &self) noexcept;
+bool lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_removed(::lnav_rs_ext::StatementChanges const &self) noexcept;
 
-bool lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_moved(::lnav_rs_ext::StatementChanges const &self) noexcept;
+bool lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_moved(::lnav_rs_ext::StatementChanges const &self) noexcept;
 
-::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$StatementChanges$statement_changes(::lnav_rs_ext::StatementChanges const &self, ::rust::Slice<::rust::Str const> schemas, ::rust::Vec<::std::uint8_t> *return$) noexcept;
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$206$StatementChanges$statement_changes(::lnav_rs_ext::StatementChanges const &self, ::rust::Slice<::rust::Str const> schemas, ::rust::Vec<::std::uint8_t> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$StatementChanges$renamed(::lnav_rs_ext::StatementChanges const &self, ::rust::Str schema, ::rust::String *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$StatementChanges$renamed(::lnav_rs_ext::StatementChanges const &self, ::rust::Str schema, ::rust::String *return$) noexcept;
 
-::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$205$StatementChanges$added_match(::lnav_rs_ext::StatementChanges const &self, ::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool *return$) noexcept;
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(::lnav_rs_ext::StatementChanges const &self, ::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool *return$) noexcept;
 
-::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$205$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
+::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$206$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::StatementSrc *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::StatementSrc *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$try_log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::StatementSrc *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::StatementSrc *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$get_log_statements_for(::rust::Str file, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$get_log_statements_for(::rust::Str file, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$try_get_log_statements_for(::rust::Str file, bool &busy, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_get_log_statements_for(::rust::Str file, bool &busy, ::rust::Vec<::lnav_rs_ext::FindLogResult> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$try_find_src_file(::rust::Str path, bool &busy, ::rust::String *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_find_src_file(::rust::Str path, bool &busy, ::rust::String *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy, ::string_fragment *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy, ::string_fragment *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$source_languages(::rust::Vec<::rust::String> *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$source_languages(::rust::Vec<::rust::String> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$source_language_extensions(::rust::Vec<::lnav_rs_ext::SourceLanguageExtension> *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$source_language_extensions(::rust::Vec<::lnav_rs_ext::SourceLanguageExtension> *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$log_match_stats() noexcept;
+void lnav_rs_ext$cxxbridge1$206$log_match_stats() noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$start_ext_access(::std::uint16_t port, ::rust::String *api_key, ::lnav_rs_ext::StartExtResult *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$start_ext_access(::std::uint16_t port, ::rust::String *api_key, ::lnav_rs_ext::StartExtResult *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$set_one_time_password(::rust::String *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$set_one_time_password(::rust::String *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$205$stop_ext_access() noexcept;
+void lnav_rs_ext$cxxbridge1$206$stop_ext_access() noexcept;
 } // extern "C"
 
 void init_ext() noexcept {
-  lnav_rs_ext$cxxbridge1$205$init_ext();
+  lnav_rs_ext$cxxbridge1$206$init_ext();
 }
 
 ::lnav_rs_ext::CompileResult2 compile_tree(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const &tree, ::lnav_rs_ext::Options const &options) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::CompileResult2> return$;
-  lnav_rs_ext$cxxbridge1$205$compile_tree(tree, options, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$compile_tree(tree, options, &return$.value);
   return ::std::move(return$.value);
 }
 
 ::std::unique_ptr<::lnav_rs_ext::ExtError> add_src_root(::rust::String path) noexcept {
-  return ::std::unique_ptr<::lnav_rs_ext::ExtError>(lnav_rs_ext$cxxbridge1$205$add_src_root(&path));
+  return ::std::unique_ptr<::lnav_rs_ext::ExtError>(lnav_rs_ext$cxxbridge1$206$add_src_root(&path));
 }
 
 void discover_srcs() noexcept {
-  lnav_rs_ext$cxxbridge1$205$discover_srcs();
+  lnav_rs_ext$cxxbridge1$206$discover_srcs();
 }
 
 ::lnav_rs_ext::ExtProgress get_status() noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::ExtProgress> return$;
-  lnav_rs_ext$cxxbridge1$205$get_status(&return$.value);
+  lnav_rs_ext$cxxbridge1$206$get_status(&return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1693,22 +1693,22 @@ void discover_srcs() noexcept {
 // roots; read it, not `ExtProgress::version`, to know whether to redo what comes
 // from them.  Read it once the scan is no longer working.
 ::std::uint64_t statements_version() noexcept {
-  return lnav_rs_ext$cxxbridge1$205$statements_version();
+  return lnav_rs_ext$cxxbridge1$206$statements_version();
 }
 
 ::std::size_t StatementChanges::layout::size() noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$sizeof();
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$operator$sizeof();
 }
 
 ::std::size_t StatementChanges::layout::align() noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$operator$alignof();
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$operator$alignof();
 }
 
 // The changes since `version`, an earlier statements_version().
 // Fails if the matcher is broken.  Waits for a source scan.
 ::rust::Box<::lnav_rs_ext::StatementChanges> statement_changes_since(::std::uint64_t version) {
   ::rust::MaybeUninit<::rust::Box<::lnav_rs_ext::StatementChanges>> return$;
-  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$statement_changes_since(version, &return$.value);
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$206$statement_changes_since(version, &return$.value);
   if (error$.ptr) {
     throw ::rust::impl<::rust::Error>::error(error$);
   }
@@ -1716,24 +1716,24 @@ void discover_srcs() noexcept {
 }
 
 bool StatementChanges::known() const noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$known(*this);
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$known(*this);
 }
 
 bool StatementChanges::nothing_added() const noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_added(*this);
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_added(*this);
 }
 
 bool StatementChanges::nothing_removed() const noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_removed(*this);
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_removed(*this);
 }
 
 bool StatementChanges::nothing_moved() const noexcept {
-  return lnav_rs_ext$cxxbridge1$205$StatementChanges$nothing_moved(*this);
+  return lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_moved(*this);
 }
 
 ::rust::Vec<::std::uint8_t> StatementChanges::statement_changes(::rust::Slice<::rust::Str const> schemas) const {
   ::rust::MaybeUninit<::rust::Vec<::std::uint8_t>> return$;
-  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$StatementChanges$statement_changes(*this, schemas, &return$.value);
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$206$StatementChanges$statement_changes(*this, schemas, &return$.value);
   if (error$.ptr) {
     throw ::rust::impl<::rust::Error>::error(error$);
   }
@@ -1742,13 +1742,13 @@ bool StatementChanges::nothing_moved() const noexcept {
 
 ::rust::String StatementChanges::renamed(::rust::Str schema) const noexcept {
   ::rust::MaybeUninit<::rust::String> return$;
-  lnav_rs_ext$cxxbridge1$205$StatementChanges$renamed(*this, schema, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$StatementChanges$renamed(*this, schema, &return$.value);
   return ::std::move(return$.value);
 }
 
 bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const {
   ::rust::MaybeUninit<bool> return$;
-  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$205$StatementChanges$added_match(*this, file, line, level, body, options, &return$.value);
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(*this, file, line, level, body, options, &return$.value);
   if (error$.ptr) {
     throw ::rust::impl<::rust::Error>::error(error$);
   }
@@ -1756,7 +1756,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 }
 
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept {
-  return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$205$find_log_statement(file, line, level, body));
+  return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$206$find_log_statement(file, line, level, body));
 }
 
 // The statement that logged the message, with its strings copied into
@@ -1764,7 +1764,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // arena's blocks.
 ::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$205$find_log_statement_json(file, line, level, body, options, arena, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$find_log_statement_json(file, line, level, body, options, arena, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1773,7 +1773,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // found when one is.
 ::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$205$try_find_log_statement_json(file, line, level, body, options, arena, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(file, line, level, body, options, arena, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1787,7 +1787,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // statement explains enough of the message takes the match.
 ::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$205$find_log_statement_by_schema_json(schema, body, options, arena, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(schema, body, options, arena, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1797,7 +1797,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // since its file changed.
 ::lnav_rs_ext::StatementSrc log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::StatementSrc> return$;
-  lnav_rs_ext$cxxbridge1$205$log_statement_src(schema, arena, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$log_statement_src(schema, arena, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1805,13 +1805,13 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // set and nothing is found when one runs.
 ::lnav_rs_ext::StatementSrc try_log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::StatementSrc> return$;
-  lnav_rs_ext$cxxbridge1$205$try_log_statement_src(schema, arena, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_log_statement_src(schema, arena, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
 ::rust::Vec<::lnav_rs_ext::FindLogResult> get_log_statements_for(::rust::Str file) noexcept {
   ::rust::MaybeUninit<::rust::Vec<::lnav_rs_ext::FindLogResult>> return$;
-  lnav_rs_ext$cxxbridge1$205$get_log_statements_for(file, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$get_log_statements_for(file, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1819,7 +1819,7 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // scan runs.
 ::rust::Vec<::lnav_rs_ext::FindLogResult> try_get_log_statements_for(::rust::Str file, bool &busy) noexcept {
   ::rust::MaybeUninit<::rust::Vec<::lnav_rs_ext::FindLogResult>> return$;
-  lnav_rs_ext$cxxbridge1$205$try_get_log_statements_for(file, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_get_log_statements_for(file, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1828,50 +1828,50 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // source scan runs.
 ::rust::String try_find_src_file(::rust::Str path, bool &busy) noexcept {
   ::rust::MaybeUninit<::rust::String> return$;
-  lnav_rs_ext$cxxbridge1$205$try_find_src_file(path, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_find_src_file(path, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
 // Like try_find_src_file(), but the path is copied into `arena`.
 ::string_fragment try_find_src_file_frag(::rust::Str path, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
   ::rust::MaybeUninit<::string_fragment> return$;
-  lnav_rs_ext$cxxbridge1$205$try_find_src_file_frag(path, arena, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_find_src_file_frag(path, arena, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
 ::rust::Vec<::rust::String> source_languages() noexcept {
   ::rust::MaybeUninit<::rust::Vec<::rust::String>> return$;
-  lnav_rs_ext$cxxbridge1$205$source_languages(&return$.value);
+  lnav_rs_ext$cxxbridge1$206$source_languages(&return$.value);
   return ::std::move(return$.value);
 }
 
 // Every extension log2src parses, whether or not the source has files with it.
 ::rust::Vec<::lnav_rs_ext::SourceLanguageExtension> source_language_extensions() noexcept {
   ::rust::MaybeUninit<::rust::Vec<::lnav_rs_ext::SourceLanguageExtension>> return$;
-  lnav_rs_ext$cxxbridge1$205$source_language_extensions(&return$.value);
+  lnav_rs_ext$cxxbridge1$206$source_language_extensions(&return$.value);
   return ::std::move(return$.value);
 }
 
 // Log how the messages matched since the last call were matched, and reset the
 // counters.  Nothing is logged if no messages were matched.
 void log_match_stats() noexcept {
-  lnav_rs_ext$cxxbridge1$205$log_match_stats();
+  lnav_rs_ext$cxxbridge1$206$log_match_stats();
 }
 
 ::lnav_rs_ext::StartExtResult start_ext_access(::std::uint16_t port, ::rust::String api_key) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::StartExtResult> return$;
-  lnav_rs_ext$cxxbridge1$205$start_ext_access(port, &api_key, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$start_ext_access(port, &api_key, &return$.value);
   return ::std::move(return$.value);
 }
 
 ::rust::String set_one_time_password() noexcept {
   ::rust::MaybeUninit<::rust::String> return$;
-  lnav_rs_ext$cxxbridge1$205$set_one_time_password(&return$.value);
+  lnav_rs_ext$cxxbridge1$206$set_one_time_password(&return$.value);
   return ::std::move(return$.value);
 }
 
 void stop_ext_access() noexcept {
-  lnav_rs_ext$cxxbridge1$205$stop_ext_access();
+  lnav_rs_ext$cxxbridge1$206$stop_ext_access();
 }
 } // namespace lnav_rs_ext
 

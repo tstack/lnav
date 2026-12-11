@@ -2343,7 +2343,7 @@ save_session_with_id(const std::string& session_id)
                     view_map.gen("word_wrap");
                     view_map.gen(tc.get_word_wrap());
 
-                    if (lpc == LNV_LOG || lpc == LNV_TEXT) {
+                    if (tc.is_compactable()) {
                         view_map.gen("compact");
                         view_map.gen(tc.get_compact());
                     }
@@ -2632,7 +2632,7 @@ lnav::session::restore_view_states()
             tview.set_follow_search_for(-1, {});
         }
         tview.set_word_wrap(vs.vs_word_wrap);
-        if (view_index == LNV_LOG || view_index == LNV_TEXT) {
+        if (tview.is_compactable()) {
             tview.set_compact(vs.vs_compact);
         }
         auto has_loc = tview.get_selection().has_value();

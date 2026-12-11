@@ -85,16 +85,16 @@ role_t
 ui_pulse_role(role_t base)
 {
     static constexpr role_t STATUS_PULSE[] = {
-        role_t::VCR_WARN_STATUS_DARK,
         role_t::VCR_WARN_STATUS,
-        role_t::VCR_WARN_STATUS_LIGHT,
-        role_t::VCR_WARN_STATUS,
+        role_t::VCR_WARN_STATUS_HALF_FADED,
+        role_t::VCR_WARN_STATUS_FADED,
+        role_t::VCR_WARN_STATUS_HALF_FADED,
     };
     static constexpr role_t VIEW_PULSE[] = {
-        role_t::VCR_WARNING_DARK,
         role_t::VCR_WARNING,
-        role_t::VCR_WARNING_LIGHT,
-        role_t::VCR_WARNING,
+        role_t::VCR_WARNING_HALF_FADED,
+        role_t::VCR_WARNING_FADED,
+        role_t::VCR_WARNING_HALF_FADED,
     };
     static constexpr auto PULSE_SIZE = std::size(STATUS_PULSE);
     static_assert(std::size(VIEW_PULSE) == PULSE_SIZE);
@@ -108,6 +108,23 @@ ui_pulse_role(role_t base)
         = base == role_t::VCR_WARN_STATUS ? STATUS_PULSE : VIEW_PULSE;
 
     return pulse[(ms / 300) % PULSE_SIZE];
+}
+
+role_t
+ui_alert_fade_role(int remaining)
+{
+    static_assert(UI_ALERT_FADE_TICKS == 2);
+
+    switch (remaining) {
+        case 0:
+            return role_t::VCR_STATUS;
+        case 1:
+            return role_t::VCR_ALERT_STATUS_FADE2;
+        case 2:
+            return role_t::VCR_ALERT_STATUS_FADE1;
+        default:
+            return role_t::VCR_ALERT_STATUS;
+    }
 }
 
 ui_periodic_timer&
@@ -335,6 +352,8 @@ view_curses::mvwattrline(ncplane* window,
     }
 
     auto has_icon = std::make_unique<bool[]>(line_width_chars + 1);
+    // Cells whose foreground comes from a role that keeps its color.
+    auto exact_fg = std::make_unique<bool[]>(line_width_chars + 1);
     auto last_ch_col_count = 0;
     std::optional<int> join_start_index;
     for (size_t lpc = 0; lpc < line.size();) {
@@ -577,6 +596,7 @@ view_curses::mvwattrline(ncplane* window,
             for (auto lpc = attr_range.lr_start; lpc < attr_range.lr_end; ++lpc)
             {
                 resolved_line_attrs[lpc].ta_fg_color = attr_fg;
+                exact_fg[lpc] = false;
             }
             continue;
         }
@@ -592,6 +612,7 @@ view_curses::mvwattrline(ncplane* window,
 
         if (attr_range.lr_start < attr_range.lr_end) {
             auto attrs = text_attrs{};
+            auto attrs_exact_fg = false;
             std::optional<const char*> graphic;
 
             if (iter->sa_type == &VC_GRAPHIC) {
@@ -607,6 +628,7 @@ view_curses::mvwattrline(ncplane* window,
                 ncplane_pututf32_yx(
                     window, y, x + attr_range.lr_start, be.value);
                 attrs = vc.attrs_for_role(be.role);
+                attrs_exact_fg = vc.has_exact_fg(be.role);
             } else if (iter->sa_type == &VC_ICON) {
                 auto ic = iter->sa_value.get<ui_icon_t>();
                 auto be = vc.wchar_for_icon(ic);
@@ -627,15 +649,17 @@ view_curses::mvwattrline(ncplane* window,
             } else if (iter->sa_type == &VC_ROLE) {
                 auto role = iter->sa_value.get<role_t>();
                 attrs = vc.attrs_for_role(role);
+                attrs_exact_fg = vc.has_exact_fg(role);
                 if (role == role_t::VCR_SELECTED_TEXT) {
                     retval.mr_selected_text
                         = string_fragment::from_str(line).sub_range(
                             iter->sa_range.lr_start, iter->sa_range.lr_end);
                 }
             } else if (iter->sa_type == &VC_ROLE_FG) {
-                auto role_attrs
-                    = vc.attrs_for_role(iter->sa_value.get<role_t>());
+                const auto role = iter->sa_value.get<role_t>();
+                auto role_attrs = vc.attrs_for_role(role);
                 attrs.ta_fg_color = role_attrs.ta_fg_color;
+                attrs_exact_fg = vc.has_exact_fg(role);
             }
 
             if (graphic || !attrs.empty()) {
@@ -659,6 +683,10 @@ view_curses::mvwattrline(ncplane* window,
                         && resolved_line_attrs[lpc].has_style(
                             text_attrs::style::reverse);
                     resolved_line_attrs[lpc] = attrs | resolved_line_attrs[lpc];
+                    if (!attrs.ta_fg_color.empty()) {
+                        // The attribute applied last decides the color.
+                        exact_fg[lpc] = attrs_exact_fg;
+                    }
                     if (clear_rev) {
                         resolved_line_attrs[lpc].clear_style(
                             text_attrs::style::reverse);
@@ -684,7 +712,7 @@ view_curses::mvwattrline(ncplane* window,
         auto desired_fg = vc.ansi_to_theme_color(cell_attrs.ta_fg_color);
         auto desired_bg = vc.ansi_to_theme_color(cell_attrs.ta_bg_color);
 
-        if (has_icon[lpc]) {
+        if (has_icon[lpc] || exact_fg[lpc]) {
             last_replaced_fg.reset();
             last_replaced_bg.reset();
             fg_replacement.reset();
@@ -1174,6 +1202,7 @@ view_colors::init_roles(const lnav_theme& lt,
              lt.lt_icon_search,
              lt.lt_icon_busy,
              lt.lt_icon_reload,
+             lt.lt_icon_paused,
          })
     {
         size_t index = 0;
@@ -1215,6 +1244,7 @@ view_colors::init_roles(const lnav_theme& lt,
                         icon_role = role_t::VCR_OK;
                         break;
                     case ui_icon_t::reload:
+                    case ui_icon_t::paused:
                         icon_role = role_t::VCR_WARNING;
                         break;
                     default:
@@ -1453,55 +1483,101 @@ view_colors::init_roles(const lnav_theme& lt,
     this->get_role_attrs(role_t::VCR_INVALID_MSG)
         = this->to_attrs(lt, lt.lt_style_invalid_msg, reporter);
 
+    // Shades of the warning text for things that pulse or fade, like the
+    // activity indicator in the status bars.  They go toward the background,
+    // so the text sinks into the bar on both light and dark themes.
+    static constexpr double SHADE_DELTA = 15.0;
+    const auto derive_faded = [this](role_t base,
+                                     role_t half_faded,
+                                     role_t faded) {
+        const auto& base_ra = this->get_role_attrs(base);
+        auto fg_as_lab_opt = to_lab_color(base_ra.ra_normal.ta_fg_color);
+        // Without a known background, assume a dark one.
+        auto bg_as_lab_opt = to_lab_color(base_ra.ra_normal.ta_bg_color);
+        const auto bg_l = bg_as_lab_opt ? bg_as_lab_opt->lc_l : 0.0;
+
+        for (const auto& [role, delta] : {
+                 std::make_pair(half_faded, SHADE_DELTA / 2.0),
+                 std::make_pair(faded, SHADE_DELTA),
+             })
+        {
+            auto& ra = this->get_role_attrs(role);
+
+            ra = base_ra;
+            ra.ra_class_name.clear();
+            if (!fg_as_lab_opt) {
+                continue;
+            }
+
+            auto lab = fg_as_lab_opt.value();
+            const auto toward_bg = bg_l > lab.lc_l ? delta : -delta;
+
+            lab.lc_l = std::clamp(lab.lc_l + toward_bg, 0.0, 100.0);
+            this->set_derived_color(ra,
+                                    &text_attrs::ta_fg_color,
+                                    styling::color_unit::from_rgb(lab.to_rgb()));
+            // The shades are meant to be close to the base color, so making
+            // them contrast would undo them.
+            ra.ra_exact_fg = true;
+        }
+    };
+
+    // Steps between the alert text and the plain status text, so a flash of
+    // a changed count can fade out instead of switching off.
+    const auto derive_alert_fade
+        = [this](role_t alert, role_t plain, role_t fade1, role_t fade2) {
+              const auto& alert_ra = this->get_role_attrs(alert);
+              const auto alert_lab_opt
+                  = to_lab_color(alert_ra.ra_normal.ta_fg_color);
+              const auto plain_lab_opt = to_lab_color(
+                  this->get_role_attrs(plain).ra_normal.ta_fg_color);
+
+              for (const auto& [role, frac] : {
+                       std::make_pair(fade1, 1.0 / 3.0),
+                       std::make_pair(fade2, 2.0 / 3.0),
+                   })
+              {
+                  auto& ra = this->get_role_attrs(role);
+
+                  ra = alert_ra;
+                  ra.ra_class_name.clear();
+                  if (!alert_lab_opt || !plain_lab_opt) {
+                      continue;
+                  }
+
+                  const auto& from = alert_lab_opt.value();
+                  const auto& to = plain_lab_opt.value();
+                  const auto mid = lab_color{
+                      from.lc_l + (to.lc_l - from.lc_l) * frac,
+                      from.lc_a + (to.lc_a - from.lc_a) * frac,
+                      from.lc_b + (to.lc_b - from.lc_b) * frac,
+                  };
+                  this->set_derived_color(
+                      ra,
+                      &text_attrs::ta_fg_color,
+                      styling::color_unit::from_rgb(mid.to_rgb()));
+                  // The steps are meant to sit between the two colors, so
+                  // making them contrast would undo them.
+                  ra.ra_exact_fg = true;
+              }
+          };
+
     this->get_role_attrs(role_t::VCR_STATUS)
         = this->to_attrs(lt, lt.lt_style_status, reporter);
     this->get_role_attrs(role_t::VCR_WARN_STATUS)
         = this->to_attrs(lt, lt.lt_style_warn_status, reporter);
-    {
-        // Shades of the warning text for things that pulse, like the
-        // activity indicator in the compact status bar.
-        static constexpr double SHADE_DELTA = 15.0;
-        const auto derive_shades
-            = [this](role_t base, role_t dark, role_t light) {
-                  const auto& base_ra = this->get_role_attrs(base);
-                  auto& dark_ra = this->get_role_attrs(dark);
-                  auto& light_ra = this->get_role_attrs(light);
-
-                  dark_ra = base_ra;
-                  dark_ra.ra_class_name.clear();
-                  light_ra = base_ra;
-                  light_ra.ra_class_name.clear();
-
-                  auto fg_as_lab_opt
-                      = to_lab_color(base_ra.ra_normal.ta_fg_color);
-                  if (fg_as_lab_opt) {
-                      auto dark_lab = fg_as_lab_opt.value();
-                      auto light_lab = fg_as_lab_opt.value();
-
-                      dark_lab.lc_l
-                          = std::max(0.0, dark_lab.lc_l - SHADE_DELTA);
-                      light_lab.lc_l
-                          = std::min(100.0, light_lab.lc_l + SHADE_DELTA);
-                      this->set_derived_color(
-                          dark_ra,
-                          &text_attrs::ta_fg_color,
-                          styling::color_unit::from_rgb(dark_lab.to_rgb()));
-                      this->set_derived_color(
-                          light_ra,
-                          &text_attrs::ta_fg_color,
-                          styling::color_unit::from_rgb(light_lab.to_rgb()));
-                  }
-              };
-
-        derive_shades(role_t::VCR_WARN_STATUS,
-                      role_t::VCR_WARN_STATUS_DARK,
-                      role_t::VCR_WARN_STATUS_LIGHT);
-        derive_shades(role_t::VCR_WARNING,
-                      role_t::VCR_WARNING_DARK,
-                      role_t::VCR_WARNING_LIGHT);
-    }
+    derive_faded(role_t::VCR_WARN_STATUS,
+                 role_t::VCR_WARN_STATUS_HALF_FADED,
+                 role_t::VCR_WARN_STATUS_FADED);
+    derive_faded(role_t::VCR_WARNING,
+                 role_t::VCR_WARNING_HALF_FADED,
+                 role_t::VCR_WARNING_FADED);
     this->get_role_attrs(role_t::VCR_ALERT_STATUS)
         = this->to_attrs(lt, lt.lt_style_alert_status, reporter);
+    derive_alert_fade(role_t::VCR_ALERT_STATUS,
+                      role_t::VCR_STATUS,
+                      role_t::VCR_ALERT_STATUS_FADE1,
+                      role_t::VCR_ALERT_STATUS_FADE2);
     this->get_role_attrs(role_t::VCR_ACTIVE_STATUS)
         = this->to_attrs(lt, lt.lt_style_active_status, reporter);
     this->get_role_attrs(role_t::VCR_ACTIVE_STATUS2) = role_attrs{
@@ -1657,8 +1733,15 @@ view_colors::init_roles(const lnav_theme& lt,
         = this->to_attrs(lt, lt.lt_style_inactive_status, reporter);
     this->get_role_attrs(role_t::VCR_INACTIVE_WARN_STATUS)
         = this->to_attrs(lt, lt.lt_style_inactive_warn_status, reporter);
+    derive_faded(role_t::VCR_INACTIVE_WARN_STATUS,
+                 role_t::VCR_INACTIVE_WARN_STATUS_HALF_FADED,
+                 role_t::VCR_INACTIVE_WARN_STATUS_FADED);
     this->get_role_attrs(role_t::VCR_INACTIVE_ALERT_STATUS)
         = this->to_attrs(lt, lt.lt_style_inactive_alert_status, reporter);
+    derive_alert_fade(role_t::VCR_INACTIVE_ALERT_STATUS,
+                      role_t::VCR_INACTIVE_STATUS,
+                      role_t::VCR_INACTIVE_ALERT_STATUS_FADE1,
+                      role_t::VCR_INACTIVE_ALERT_STATUS_FADE2);
 
     this->get_role_attrs(role_t::VCR_FOCUSED)
         = this->to_attrs(lt, lt.lt_style_focused, reporter);

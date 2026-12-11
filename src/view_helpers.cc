@@ -36,6 +36,7 @@
 #include "base/itertools.enumerate.hh"
 #include "base/itertools.hh"
 #include "bound_tags.hh"
+#include "compact_status_source.hh"
 #include "config.h"
 #include "document.sections.hh"
 #include "environ_vtab.hh"
@@ -731,18 +732,14 @@ compact_view_for_top()
     }
 
     auto* tc = top_opt.value();
-    if (tc == &lnav_data.ld_views[LNV_LOG]
-        || tc == &lnav_data.ld_views[LNV_TEXT])
-    {
+    if (tc->is_compactable()) {
         return tc;
     }
     if (tc == &lnav_data.ld_views[LNV_PRETTY]
         && lnav_data.ld_view_stack.size() >= 2)
     {
         auto* below = *std::prev(lnav_data.ld_view_stack.end(), 2);
-        if (below == &lnav_data.ld_views[LNV_LOG]
-            || below == &lnav_data.ld_views[LNV_TEXT])
-        {
+        if (below->is_compactable()) {
             return below;
         }
     }
@@ -785,6 +782,40 @@ set_compact_ui(textview_curses& tc, bool val)
 }
 
 bool
+update_filtered_status(text_sub_source* tss)
+{
+    const auto retval = lnav_data.ld_filter_status_source.update_filtered(tss);
+
+    // The compact bar shows the view below the PRETTY view, which may not
+    // be the one the filter bar shows.
+    auto* compact_tc = compact_view_for_top();
+    if (compact_tc != nullptr && lnav_data.ld_status[LNS_COMPACT].is_visible()
+        && injector::get<compact_status_source&>().update_hidden_count(
+            compact_tc->get_sub_source()))
+    {
+        lnav_data.ld_status[LNS_COMPACT].set_needs_update();
+    }
+
+    return retval;
+}
+
+bool
+is_compact_forced()
+{
+    // The full UI takes five rows for its bars and the prompt, which leaves
+    // too little of a short terminal for the view.
+    static constexpr unsigned AUTO_COMPACT_HEIGHT = 15;
+
+    if (lnav_data.ld_window == nullptr) {
+        return false;
+    }
+
+    unsigned width, height;
+    ncplane_dim_yx(lnav_data.ld_window, &height, &width);
+    return height < AUTO_COMPACT_HEIGHT;
+}
+
+bool
 is_compact_layout()
 {
     if (lnav_data.ld_mode != ln_mode_t::PAGING) {
@@ -792,7 +823,7 @@ is_compact_layout()
     }
 
     const auto* tc = compact_view_for_top();
-    return tc != nullptr && tc->get_compact();
+    return tc != nullptr && (tc->get_compact() || is_compact_forced());
 }
 
 void
@@ -912,7 +943,11 @@ layout_views()
 
     auto prompt_height
         = prompt.p_editor.is_enabled() ? prompt.p_editor.tc_height : 1;
-    auto min_height = std::min(1U + 10 + 2U, height);
+    // The rows that are kept for the main view and the bars above it.  The
+    // compact UI has no bars above the view, and it is used in terminals
+    // that are too short for the full UI, so it keeps fewer rows.
+    auto min_height = compact ? std::min(5U, height > 0 ? height - 1 : 0U)
+                              : std::min(1U + 10 + 2U, height);
     auto bottom = clamped<int>::from(height, min_height, height);
 
     if (compact) {

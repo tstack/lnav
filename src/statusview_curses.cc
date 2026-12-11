@@ -30,6 +30,7 @@
  */
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 #include "statusview_curses.hh"
@@ -37,6 +38,32 @@
 #include "base/ansi_scrubber.hh"
 #include "base/itertools.hh"
 #include "config.h"
+
+namespace {
+
+/** The role to use in place of the given one when the bar is inactive. */
+std::optional<role_t>
+inactive_role_for(role_t role)
+{
+    switch (role) {
+        case role_t::VCR_ALERT_STATUS:
+            return role_t::VCR_INACTIVE_ALERT_STATUS;
+        case role_t::VCR_ALERT_STATUS_FADE1:
+            return role_t::VCR_INACTIVE_ALERT_STATUS_FADE1;
+        case role_t::VCR_ALERT_STATUS_FADE2:
+            return role_t::VCR_INACTIVE_ALERT_STATUS_FADE2;
+        case role_t::VCR_WARN_STATUS:
+            return role_t::VCR_INACTIVE_WARN_STATUS;
+        case role_t::VCR_WARN_STATUS_HALF_FADED:
+            return role_t::VCR_INACTIVE_WARN_STATUS_HALF_FADED;
+        case role_t::VCR_WARN_STATUS_FADED:
+            return role_t::VCR_INACTIVE_WARN_STATUS_FADED;
+        default:
+            return std::nullopt;
+    }
+}
+
+}  // namespace
 
 void
 status_field::no_op_action(status_field&)
@@ -88,6 +115,36 @@ status_field::set_value(const attr_line_t& value)
 
     this->sf_value = value;
     return true;
+}
+
+bool
+status_field::set_styled_value(const attr_line_t& value, role_t role)
+{
+    if (value.get_string() == this->sf_value.get_string()
+        && value.get_attrs() == this->sf_value.get_attrs()
+        && role == this->sf_role)
+    {
+        return false;
+    }
+
+    this->sf_value = value;
+    this->sf_role = role;
+    return true;
+}
+
+bool
+status_field::copy_from(const status_field& src,
+                        const attr_line_t& value,
+                        bool copy_role)
+{
+    auto retval = this->set_styled_value(
+        value, copy_role ? src.sf_role : this->sf_role);
+    if (this->sf_cylon != src.sf_cylon) {
+        this->sf_cylon = src.sf_cylon;
+        retval = true;
+    }
+
+    return retval;
 }
 
 void
@@ -172,16 +229,10 @@ statusview_curses::do_update()
             if (!this->sc_enabled) {
                 for (auto& sa : val.get_attrs()) {
                     if (sa.sa_type == &VC_ROLE) {
-                        if (sa.sa_value.get<role_t>()
-                            == role_t::VCR_ALERT_STATUS)
-                        {
-                            sa.sa_value.get<role_t>()
-                                = role_t::VCR_INACTIVE_ALERT_STATUS;
-                        } else if (sa.sa_value.get<role_t>()
-                                   == role_t::VCR_WARN_STATUS)
-                        {
-                            sa.sa_value.get<role_t>()
-                                = role_t::VCR_INACTIVE_WARN_STATUS;
+                        auto& role = sa.sa_value.get<role_t>();
+                        auto inactive_opt = inactive_role_for(role);
+                        if (inactive_opt) {
+                            role = inactive_opt.value();
                         } else if (this->sc_disable_styles) {
                             sa.sa_value = role_t::VCR_NONE;
                         }
@@ -222,10 +273,9 @@ statusview_curses::do_update()
                     && (default_role == role_t::VCR_STATUS_SUBTITLE
                         || default_role == role_t::VCR_STATUS_TITLE))
                 {
-                } else if (default_role == role_t::VCR_ALERT_STATUS) {
-                    default_role = role_t::VCR_INACTIVE_ALERT_STATUS;
-                } else if (default_role == role_t::VCR_WARN_STATUS) {
-                    default_role = role_t::VCR_INACTIVE_WARN_STATUS;
+                } else if (auto inactive_opt = inactive_role_for(default_role))
+                {
+                    default_role = inactive_opt.value();
                 } else if (default_role != role_t::VCR_STATUS_INFO) {
                     default_role = role_t::VCR_INACTIVE_STATUS;
                 }

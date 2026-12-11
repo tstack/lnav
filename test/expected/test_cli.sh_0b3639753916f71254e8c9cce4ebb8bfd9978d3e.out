@@ -292,6 +292,9 @@
                     },
                     "reload": {
                         "value": "↻"
+                    },
+                    "paused": {
+                        "value": "⏸"
                     }
                 },
                 "styles": {
@@ -1358,6 +1361,9 @@
                     },
                     "reload": {
 
+                    },
+                    "paused": {
+
                     }
                 },
                 "styles": {
@@ -2363,6 +2369,9 @@
                     },
                     "reload": {
 
+                    },
+                    "paused": {
+
                     }
                 },
                 "styles": {
@@ -3366,6 +3375,9 @@
 
                     },
                     "reload": {
+
+                    },
+                    "paused": {
 
                     }
                 },
@@ -4406,6 +4418,9 @@
                     },
                     "reload": {
 
+                    },
+                    "paused": {
+
                     }
                 },
                 "styles": {
@@ -5411,6 +5426,9 @@
                     },
                     "reload": {
 
+                    },
+                    "paused": {
+
                     }
                 },
                 "styles": {
@@ -6414,6 +6432,9 @@
 
                     },
                     "reload": {
+
+                    },
+                    "paused": {
 
                     }
                 },
@@ -7429,6 +7450,9 @@
                     },
                     "reload": {
 
+                    },
+                    "paused": {
+
                     }
                 },
                 "styles": {
@@ -8442,6 +8466,9 @@
 
                     },
                     "reload": {
+
+                    },
+                    "paused": {
 
                     }
                 },

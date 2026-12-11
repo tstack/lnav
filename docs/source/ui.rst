@@ -245,22 +245,26 @@ bar, the breadcrumb bar, the configuration panel header, the bottom status
 bar, and the prompt line are replaced by a single bar on the last line.  That
 bar shows:
 
+* :code:`⏸ Paused` at the front when the view is paused.  The word is
+  shown for a few seconds and then fades out, leaving :code:`⏸`;
+* in the same place, a pulsing bullet, a bar that fills as the work
+  progresses when lnav knows how far along it is, and how long it has been
+  running while files are loading or a query is running;
 * the line number of the focused line and the name of the file it is from;
-* a pulsing bullet, a bar that fills as the work progresses when lnav
-  knows how far along it is, and how long it has been running while files
-  are loading or a query is running, or :code:`‖` when the view is paused;
 * the current search hit, the total number of hits, and the search term;
 * the number of lines that are hidden, for example by filters, when there
-  are any.  The count flashes for a moment when it changes, and a
-  :code:`filtering off` warning is shown when filtering has been disabled
-  with :kbd:`Ctrl` + :kbd:`f`;
+  are any.  The count flashes for a moment when it changes.  When filtering
+  has been disabled with :kbd:`Ctrl` + :kbd:`f`, an empty circle and
+  :code:`unfiltered` are shown instead;
 * the number of files that could not be opened, if any;
 * on the right, the latest message from the
   :code:`lnav_user_notifications` table.
 
 If the focused line has an error attached to it, the error takes the whole
 bar.  The result of a command is shown after the line number, in place of
-the rest of the bar, until the next key is pressed.  A message that does not start with its level, like
+the rest of the bar, until the next key is pressed.  While a long operation
+is running, the line number is left out so the message follows the
+activity indicator.  A message that does not start with its level, like
 :code:`info:` or :code:`error:`, is marked with a green bullet.
 
 The full UI comes back while a prompt is open, while the configuration
@@ -269,6 +273,11 @@ the compact UI returns afterwards.  Press :kbd:`Esc` again to go back to the
 full UI.  An :kbd:`Esc` that comes right after another one, or right after
 closing a panel or prompt, does not switch to the compact UI, so that
 pressing it a few times to back out of something leaves the UI as it is.
+
+When the terminal is less than 15 lines tall, the LOG, TEXT, and PRETTY views
+always use the compact UI and :kbd:`Esc` does not switch it off.  The setting
+of the view is left as it was, so the full UI comes back when the terminal is
+made taller, unless the compact UI was turned on before.
 
 The PRETTY view uses the setting of the view that it was opened from.  The
 setting is saved in the session for each view, and it is also available as

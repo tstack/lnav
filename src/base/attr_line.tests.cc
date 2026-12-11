@@ -88,6 +88,19 @@ TEST_CASE("string_attr::cursor-line-paint-order")
     CHECK(!(time_col < cursor));
 }
 
+TEST_CASE("string_attr::void-equality")
+{
+    string_attr keep1{line_range{0, 1}, SA_BODY.value()};
+    string_attr keep2{line_range{0, 1}, SA_BODY.value()};
+    string_attr keep_other{line_range{1, 2}, SA_BODY.value()};
+    string_attr role{line_range{0, 1}, VC_ROLE.value(role_t::VCR_TEXT)};
+
+    CHECK(keep1 == keep2);
+    CHECK(!(keep1 == keep_other));
+    CHECK(!(keep1 == role));
+    CHECK(!(role == keep1));
+}
+
 TEST_CASE("attr_line_t::basic-wrapping")
 {
     text_wrap_settings tws = {3, 21};

@@ -1257,9 +1257,22 @@ public:
     }
 
     /**
+     * Whether this view can be shown with the compact UI.  Only a view
+     * that is compactable has the compact setting, which is saved in the
+     * session and shown in the lnav_views table.
+     */
+    textview_curses& set_compactable(bool val)
+    {
+        this->tc_compactable = val;
+        return *this;
+    }
+
+    bool is_compactable() const { return this->tc_compactable; }
+
+    /**
      * Whether this view should be shown with the compact UI: a single
      * status bar at the bottom instead of the full set of bars.  Only
-     * the LOG and TEXT views have this setting, the PRETTY view uses the
+     * compactable views have this setting, the PRETTY view uses the
      * setting of the view below it.
      */
     bool get_compact() const { return this->tc_compact; }
@@ -1427,6 +1440,7 @@ protected:
     std::optional<vis_line_t> tc_selection_start;
     mouse_event tc_press_event;
     bool tc_hide_fields{true};
+    bool tc_compactable{false};
     bool tc_compact{false};
     bool tc_paused{false};
     bool tc_supports_marks{false};

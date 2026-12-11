@@ -31,6 +31,7 @@
 
 #include "base/snippet_highlighters.hh"
 #include "config.h"
+#include "fmt/format.h"
 
 using namespace lnav::roles::literals;
 
@@ -44,7 +45,7 @@ bottom_status_source::bottom_status_source()
     this->bss_fields[BSF_HITS].set_share(5);
     this->bss_fields[BSF_SEARCH_TERM].set_min_width(10);
     this->bss_fields[BSF_SEARCH_TERM].set_share(1);
-    this->bss_fields[BSF_LOADING].set_width(13);
+    this->bss_fields[BSF_LOADING].set_width(0);
     this->bss_fields[BSF_LOADING].right_justify(true);
     this->bss_fields[BSF_HELP].set_width(14);
     auto help_al = attr_line_t(" ").append("?"_hotkey).append(":View Help ");
@@ -152,7 +153,7 @@ bottom_status_source::update_search_term(textview_curses& tc)
     }
 
     this->bss_paused = tc.is_paused();
-    this->update_loading(0, 0);
+    this->update_activity();
 }
 
 void
@@ -305,68 +306,172 @@ bottom_status_source::update_hits(textview_curses* tc)
     return retval;
 }
 
+namespace {
+
+/** The width of the loading field while it shows the progress of a load. */
+constexpr ssize_t LOADING_PROGRESS_WIDTH = 13;
+
+/** How long a load goes on before its progress is shown. */
+constexpr auto PROGRESS_DELAY = std::chrono::seconds{1};
+
+/**
+ * How long the activity indicator stays after loading stops.  Appends to
+ * files that are being followed are indexed in passes that are over almost
+ * as soon as they start, so without this the indicator would flicker on
+ * and off with each one.
+ */
+constexpr auto ACTIVITY_LINGER = std::chrono::seconds{2};
+
+}  // namespace
+
 void
 bottom_status_source::update_loading(file_off_t off,
                                      file_ssize_t total,
                                      const char* term,
                                      bool quiet)
 {
-    auto& sf = this->bss_fields[BSF_LOADING];
-
     require_ge(off, 0);
     require_ge(total, off);
 
-    const auto active_role
-        = quiet ? role_t::VCR_STATUS : role_t::VCR_ACTIVE_STATUS2;
+    const auto now = std::chrono::steady_clock::now();
     if (total == 0 || off == total) {
         this->bss_load_percent = std::nullopt;
     }
     if (total == 0) {
+        if (this->bss_load_start && this->bss_progress_shown) {
+            this->bss_progress_end = now;
+        }
+        this->bss_load_start = std::nullopt;
         this->bss_loading_quiet = false;
-        sf.set_cylon(false);
-        sf.set_role(role_t::VCR_STATUS);
-        if (this->bss_paused) {
-            sf.set_value("\xE2\x80\x96 Paused"_frag);
-        } else {
-            sf.clear();
-        }
-    } else if (off == total) {
-        static const char* const DOTS[] = {
-            "   ",
-            ".  ",
-            ".. ",
-            "...",
-            ".. ",
-            ".  ",
-        };
-        static auto DOTS_LEN = std::distance(std::begin(DOTS), std::end(DOTS));
-
-        this->bss_working_step += 1;
-        this->bss_loading_quiet = quiet;
-        if (quiet && sf.is_cylon()) {
-            sf.clear();  // clear cylon style attribute
-        }
-        sf.set_cylon(!quiet);
-        sf.set_role(active_role);
-        sf.set_value(" Working%s  ", DOTS[this->bss_working_step % DOTS_LEN]);
+        this->bss_load_working = false;
     } else {
-        // off < total here, so this is always less than 100.
-        const auto pct = static_cast<uint8_t>(off * 100 / total);
-
-        if (this->bss_load_percent != pct || this->bss_loading_quiet != quiet
-            || sf.empty())
-        {
-            this->bss_load_percent = pct;
-            this->bss_loading_quiet = quiet;
-
-            if (quiet && sf.is_cylon()) {
-                sf.clear();  // clear cylon style attribute
-            }
-            sf.set_cylon(!quiet);
-            sf.set_role(active_role);
-            sf.set_value(" %s %2d%% ", term, static_cast<int>(pct));
+        if (!this->bss_load_start) {
+            this->bss_load_start = now;
+        }
+        this->bss_loading_quiet = quiet;
+        this->bss_load_term = term;
+        this->bss_load_working = off == total;
+        if (off == total) {
+            this->bss_working_step += 1;
+        } else {
+            // off < total here, so this is always less than 100.
+            this->bss_load_percent = static_cast<uint8_t>(off * 100 / total);
         }
     }
+
+    this->update_activity();
+}
+
+void
+bottom_status_source::update_file_loading(file_off_t off, file_ssize_t total)
+{
+    if (off == total && !this->bss_load_start) {
+        // A pass over files that have not grown has nothing to load.
+        return;
+    }
+    if (off < total) {
+        this->bss_last_file_load = std::chrono::steady_clock::now();
+    }
+    this->update_loading(off, total);
+}
+
+bool
+bottom_status_source::has_recent_activity() const
+{
+    if (this->bss_paused) {
+        return false;
+    }
+    if (this->is_loading() && !this->bss_loading_quiet) {
+        return true;
+    }
+
+    return this->bss_last_file_load
+        && std::chrono::steady_clock::now() - this->bss_last_file_load.value()
+        < ACTIVITY_LINGER;
+}
+
+bool
+bottom_status_source::update_activity()
+{
+    static const char* const DOTS[] = {
+        "   ",
+        ".  ",
+        ".. ",
+        "...",
+        ".. ",
+        ".  ",
+    };
+    static constexpr auto DOTS_LEN = std::size(DOTS);
+
+    auto& sf = this->bss_fields[BSF_LOADING];
+    const auto elapsed = this->get_load_elapsed();
+    auto value = attr_line_t();
+    auto role = role_t::VCR_STATUS;
+    auto cylon = false;
+
+    // The file loads that come right after one that showed its progress
+    // are part of it, so the bar goes back to the help without lingering.
+    const auto follows_progress = this->bss_progress_end
+        && this->bss_last_file_load
+        && this->bss_last_file_load.value() - this->bss_progress_end.value()
+            < ACTIVITY_LINGER;
+
+    this->bss_progress_shown = false;
+    if (this->is_loading()
+        && (this->bss_loading_quiet || elapsed.value() >= PROGRESS_DELAY))
+    {
+        this->bss_progress_shown = !this->bss_loading_quiet;
+        cylon = !this->bss_loading_quiet;
+        role = this->bss_loading_quiet ? role_t::VCR_STATUS
+                                       : role_t::VCR_ACTIVE_STATUS2;
+        if (this->bss_load_working) {
+            value = attr_line_t(
+                fmt::format(FMT_STRING(" Working{}  "),
+                            DOTS[this->bss_working_step % DOTS_LEN]));
+        } else {
+            value = attr_line_t(
+                fmt::format(FMT_STRING(" {} {:2}% "),
+                            this->bss_load_term,
+                            this->bss_load_percent.value_or(0)));
+        }
+    } else if (this->has_recent_activity()
+               && (this->is_loading() || !follows_progress))
+    {
+        // A bullet that pulses through shades of the warning color, the same
+        // as the one in the compact status bar.
+        value = attr_line_t(" ").append(
+            "\u2022", VC_ROLE.value(ui_pulse_role(role_t::VCR_WARN_STATUS)));
+    } else if (this->bss_paused) {
+        value = attr_line_t("\xE2\x80\x96 Paused");
+    }
+
+    // The progress keeps the same width as it changes, the bullet and the
+    // paused marker only take the room they need beside the help.
+    const auto width = this->bss_progress_shown
+        ? LOADING_PROGRESS_WIDTH
+        : static_cast<ssize_t>(value.column_width());
+    auto retval = false;
+    if (sf.get_width() != width) {
+        sf.set_width(width);
+        retval = true;
+    }
+    if (sf.is_cylon() != cylon) {
+        sf.set_cylon(cylon);
+        retval = true;
+    }
+    if (cylon) {
+        // The cylon draws its own highlight into the value each time it is
+        // drawn, so only a change in the text counts.
+        retval = sf.set_value(value) || retval;
+        if (sf.get_role() != role) {
+            sf.set_role(role);
+            retval = true;
+        }
+    } else {
+        retval = sf.set_styled_value(value, role) || retval;
+    }
+
+    return retval;
 }
 
 size_t
@@ -377,7 +482,11 @@ bottom_status_source::statusview_fields()
     if (this->bss_prompt.empty() && this->bss_error.empty()
         && this->bss_line_error.empty())
     {
-        retval = BSF__MAX - 1;
+        // The progress of a load takes the place of the help, but the
+        // bullet and the paused marker are small enough to go beside it.
+        retval = this->bss_fields[BSF_LOADING].empty() || this->bss_progress_shown
+            ? BSF__MAX - 1
+            : BSF__MAX;
     } else {
         retval = 1;
     }
@@ -397,10 +506,15 @@ bottom_status_source::statusview_value_for_field(int field)
     if (!this->bss_line_error.empty()) {
         return this->bss_line_error;
     }
-    if (field == 4) {
-        if (this->bss_fields[BSF_LOADING].empty()) {
-            return this->bss_fields[BSF_HELP];
+    if (field == BSF_LOADING) {
+        if (this->bss_progress_shown) {
+            return this->bss_fields[BSF_LOADING];
         }
+        return this->bss_fields[BSF_HELP];
+    }
+    if (field == BSF_HELP) {
+        // The right-justified fields are placed from the right edge, so this
+        // puts the bullet to the left of the help.
         return this->bss_fields[BSF_LOADING];
     }
     return this->get_field((field_t) field);

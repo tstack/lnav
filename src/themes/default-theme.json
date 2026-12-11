@@ -81,6 +81,9 @@
                     },
                     "reload": {
                         "value": "\u21bb"
+                    },
+                    "paused": {
+                        "value": "\u23f8"
                     }
                 },
                 "vars": {

@@ -617,6 +617,11 @@
                                             "description": "Icon for a 'reload' button",
                                             "title": "/ui/theme-defs/<theme_name>/icons/reload",
                                             "$ref": "#/definitions/icon"
+                                        },
+                                        "paused": {
+                                            "description": "Icon for a view that is paused",
+                                            "title": "/ui/theme-defs/<theme_name>/icons/paused",
+                                            "$ref": "#/definitions/icon"
                                         }
                                     },
                                     "additionalProperties": false

@@ -1042,7 +1042,13 @@ textfile_sub_source::prescan_files(textfile_sub_source::scan_callback& callback,
                 const auto file_off
                     = prog.ip_offset.load(std::memory_order_relaxed);
 
-                off += std::min(file_off, file_total);
+                // What was indexed before the pass counts as done, so a pass
+                // over files that have not grown adds up to nothing left to
+                // load.
+                off += std::min(
+                    std::max(file_off,
+                             prog.ip_start.load(std::memory_order_relaxed)),
+                    file_total);
                 total += file_total;
                 if (!prog.ip_done.load(std::memory_order_relaxed)) {
                     // A total of zero is a file that cannot say how big it

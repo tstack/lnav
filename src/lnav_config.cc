@@ -757,6 +757,10 @@ static const json_path_container theme_icons_handlers = {
         .with_description("Icon for a 'reload' button")
         .for_child(&lnav_theme::lt_icon_reload)
         .with_children(icon_config_handlers),
+    yajlpp::property_handler("paused")
+        .with_description("Icon for a view that is paused")
+        .for_child(&lnav_theme::lt_icon_paused)
+        .with_children(icon_config_handlers),
 };
 
 static const struct json_path_container theme_styles_handlers = {

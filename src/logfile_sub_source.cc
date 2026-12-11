@@ -1625,7 +1625,11 @@ logfile_sub_source::tick_scan_progress(
         const auto file_total = prog.ip_total.load(std::memory_order_relaxed);
         const auto file_off = prog.ip_offset.load(std::memory_order_relaxed);
 
-        off += std::min(file_off, file_total);
+        // What was indexed before the pass counts as done, so a pass over
+        // files that have not grown adds up to nothing left to load.
+        off += std::min(
+            std::max(file_off, prog.ip_start.load(std::memory_order_relaxed)),
+            file_total);
         total += file_total;
         if (file_off > 0 && !prog.ip_done.load(std::memory_order_relaxed)) {
             // A total of zero is a file that cannot say how big it is.  The
@@ -1871,6 +1875,7 @@ logfile_sub_source::rebuild_index(std::optional<ui_clock::time_point> deadline)
         return {};
     }
 
+    this->lss_filtered_count_before_indexing = this->get_filtered_count();
     this->lss_indexing_in_progress = true;
     auto fin
         = lnav::finally([this]() { this->lss_indexing_in_progress = false; });

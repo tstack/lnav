@@ -641,7 +641,7 @@ CREATE TABLE lnav_db.lnav_views (
                 vo.vo_hidden_fields = tc.get_hide_fields()
                     ? row_details_t::hide
                     : row_details_t::show;
-                if (view_index == LNV_LOG || view_index == LNV_TEXT) {
+                if (tc.is_compactable()) {
                     vo.vo_compact = tc.get_compact();
                 }
                 if (tc.get_overlay_source()) {
@@ -822,7 +822,7 @@ CREATE TABLE lnav_db.lnav_views (
                     return SQLITE_ERROR;
                 }
             }
-            if (vo.vo_compact && index != LNV_LOG && index != LNV_TEXT) {
+            if (vo.vo_compact && !tc.is_compactable()) {
                 auto um = lnav::console::user_message::error(
                               attr_line_t("Invalid ")
                                   .append_quoted("compact"_symbol)
@@ -1025,7 +1025,7 @@ CREATE TABLE lnav_db.lnav_views (
                 fc_tss->tss_context_after = after;
                 fc_tss->text_filters_changed();
                 tc.reload_data();
-                lnav_data.ld_filter_status_source.update_filtered(fc_tss);
+                update_filtered_status(fc_tss);
                 lnav_data.ld_status[LNS_FILTER].set_needs_update();
             }
         }
@@ -1069,7 +1069,7 @@ CREATE TABLE lnav_db.lnav_views (
         {
             tss->tss_apply_filters = do_filtering;
             tss->text_filters_changed();
-            lnav_data.ld_filter_status_source.update_filtered(tss);
+            update_filtered_status(tss);
             lnav_data.ld_status[LNS_FILTER].set_needs_update();
         }
 

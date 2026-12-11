@@ -57,6 +57,15 @@ public:
 
     bool update_filtered(text_sub_source* tss);
 
+    /**
+     * Step the flash of a changed "Lines not shown" count toward the plain
+     * status style.  Called on every status refresh, since the count itself
+     * is only updated when the view is rebuilt.
+     *
+     * @return True if the field changed.
+     */
+    bool update_fade();
+
 private:
     status_field tss_fields[TSF__MAX];
     status_field tss_error;

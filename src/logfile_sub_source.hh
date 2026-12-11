@@ -402,9 +402,16 @@ public:
     /**
      * The lines hidden by filters.  Metric lines folded into the row for
      * their timestamp are shown in that row, so they are not counted.
+     * While the index is being rebuilt, the lines that were added to it
+     * have not been filtered yet, so the count from before the rebuild is
+     * returned.
      */
     int get_filtered_count() const
     {
+        if (this->lss_indexing_in_progress) {
+            return this->lss_filtered_count_before_indexing;
+        }
+
         const auto folded = this->lss_metric_folds.empty()
             ? 0
             : this->lss_metric_folds.back().mf_total;
@@ -1358,6 +1365,8 @@ private:
     bool lss_line_meta_changed{false};
 
     bool lss_indexing_in_progress{false};
+    /** The result of get_filtered_count() when indexing started. */
+    int lss_filtered_count_before_indexing{0};
 };
 
 #endif

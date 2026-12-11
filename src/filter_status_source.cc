@@ -246,29 +246,44 @@ filter_status_source::update_filtered(text_sub_source* tss)
         this->bss_last_filtered_count = curr_filtered_count;
     } else {
         auto& timer = ui_periodic_timer::singleton();
-        auto& al = sf.get_value();
 
         if (curr_filtered_count == this->bss_last_filtered_count) {
-            if (timer.fade_diff(this->bss_filter_counter) == 0
-                && this->tss_fields[TSF_FILTERED].get_role()
-                    != role_t::VCR_STATUS)
-            {
-                this->tss_fields[TSF_FILTERED].set_role(role_t::VCR_STATUS);
-                al.with_attr(
-                    string_attr(line_range{0, -1},
-                                VC_STYLE.value(text_attrs::with_bold())));
-                retval = true;
-            }
+            retval = this->update_fade();
         } else {
             this->tss_fields[TSF_FILTERED].set_role(role_t::VCR_ALERT_STATUS);
             this->bss_last_filtered_count = tss->get_filtered_count();
-            timer.start_fade(this->bss_filter_counter, 3);
+            timer.start_fade(this->bss_filter_counter, 3 + UI_ALERT_FADE_TICKS);
             retval = sf.set_value("%'9d Lines not shown ",
                                   tss->get_filtered_count());
         }
     }
 
     return retval;
+}
+
+bool
+filter_status_source::update_fade()
+{
+    auto& sf = this->tss_fields[TSF_FILTERED];
+    if (this->bss_last_filtered_count == 0 || sf.empty()) {
+        return false;
+    }
+
+    const auto& timer = ui_periodic_timer::singleton();
+    const auto role
+        = ui_alert_fade_role(timer.fade_diff(this->bss_filter_counter));
+    if (sf.get_role() == role) {
+        return false;
+    }
+
+    sf.set_role(role);
+    if (role == role_t::VCR_STATUS) {
+        // Once the flash is over, the count stays bold to stand out from the
+        // rest of the bar.
+        sf.get_value().with_attr(string_attr(
+            line_range{0, -1}, VC_STYLE.value(text_attrs::with_bold())));
+    }
+    return true;
 }
 
 filter_help_status_source::filter_help_status_source()

@@ -90,6 +90,9 @@ public:
     bool update_hits(textview_curses* tc);
 
     /**
+     * Record how far along the current operation is.  A total of zero
+     * means nothing is loading.
+     *
      * @param quiet Draw the field in the regular status bar style, without
      * the animation, for an operation that should not draw attention to
      * itself yet.
@@ -99,11 +102,53 @@ public:
                         const char* term = "Loading",
                         bool quiet = false);
 
-    /** @return True if the loading field is being drawn in the quiet style. */
+    /**
+     * Update the loading field for the indexing of files.  Unlike other
+     * operations, the activity indicator stays up for a moment after files
+     * load, so that it does not flicker while a file is being followed.
+     */
+    void update_file_loading(file_off_t off, file_ssize_t total);
+
+    /**
+     * Draw the loading field for the current time.  A load starts out as a
+     * pulsing bullet and only shows its progress once it has gone on for a
+     * while.  The bullet stays for a moment after loading stops, so the
+     * short loads of a file that is being followed do not make it flicker.
+     * Called on every refresh of the status bars, since what is drawn
+     * changes with time as well as with the loading.
+     *
+     * @return True if the field changed.
+     */
+    bool update_activity();
+
+    /** @return True if something is loading. */
+    bool is_loading() const { return this->bss_load_start.has_value(); }
+
+    /** @return True if the current load should not draw attention yet. */
     bool is_loading_quiet() const
     {
-        return this->bss_loading_quiet
-            && !this->bss_fields[BSF_LOADING].empty();
+        return this->is_loading() && this->bss_loading_quiet;
+    }
+
+    /**
+     * @return True if the progress of a load is being shown, instead of
+     * just the bullet.
+     */
+    bool is_progress_shown() const { return this->bss_progress_shown; }
+
+    /**
+     * @return True if something other than a quiet operation is loading, or
+     * files were loading just now, so the activity indicator should be shown.
+     */
+    bool has_recent_activity() const;
+
+    /** @return How long the current load has been going, if there is one. */
+    std::optional<std::chrono::steady_clock::duration> get_load_elapsed() const
+    {
+        if (!this->bss_load_start) {
+            return std::nullopt;
+        }
+        return std::chrono::steady_clock::now() - this->bss_load_start.value();
     }
 
     /**
@@ -138,6 +183,23 @@ private:
     size_t bss_working_step{0};
     bool bss_loading_quiet{false};
     bool bss_paused{false};
+    /** When the current load started, if something is loading. */
+    std::optional<std::chrono::steady_clock::time_point> bss_load_start;
+    /** When files were last seen loading. */
+    std::optional<std::chrono::steady_clock::time_point> bss_last_file_load;
+    /** What the current load is doing, like "Loading". */
+    const char* bss_load_term{"Loading"};
+    /** True if the current load is done and only finishing up. */
+    bool bss_load_working{false};
+    /** True if the loading field shows progress instead of the bullet. */
+    bool bss_progress_shown{false};
+    /**
+     * When the last load that went on long enough for its progress to be
+     * shown was done.  The bar goes back to the help as soon as such a load
+     * is done, along with the short loads that follow right after it, since
+     * the bullet is only there to bridge the gaps between short loads.
+     */
+    std::optional<std::chrono::steady_clock::time_point> bss_progress_end;
     /** Which search the hit count and the term beside it are reporting on. */
     enum class search_report_t {
         /** The interactive search, which is on its own in the view. */

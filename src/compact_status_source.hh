@@ -42,12 +42,13 @@
 
 /**
  * The single status bar shown at the bottom of the screen in the compact
- * UI.  It shows the focused line number and the file it is from, how long
- * files have been loading, the current search, the number of hidden lines,
- * files that could not be opened, and the latest user notification.  An
- * error attached to the focused line takes the whole bar, and a message
- * from the prompt takes everything after the line number and the activity
- * indicator until the next keypress.
+ * UI.  It shows whether the view is paused, the focused line number and
+ * the file it is from, how long files have been loading, the current
+ * search, the number of hidden lines, files that could not be opened, and
+ * the latest user notification.  An error attached to the focused line
+ * takes the whole bar, and a message from the prompt takes everything
+ * after the paused indicator, the line number, and the activity indicator
+ * until the next keypress.
  *
  * The values come from the full status bars, so this source only decides
  * what to show and keeps its own fields for the layout.
@@ -60,13 +61,27 @@ public:
      * Refresh the fields from the bottom status bar, the view that is
      * shown, and the prompt.
      *
+     * @param view_settled False while the view's content is being
+     *   rebuilt and should not be read, like when the view itself is not
+     *   redrawn.  The fields that come from the view's content keep the
+     *   values they had.
      * @return True if anything that is drawn has changed.
      */
     bool update(bottom_status_source& bss,
                 top_status_source& tss,
                 size_t file_error_count,
                 const textview_curses& tc,
-                const textinput_curses& prompt);
+                const textinput_curses& prompt,
+                bool view_settled);
+
+    /**
+     * Take the number of hidden lines from the view's source.  Called at
+     * the same times as the filter status bar in the full UI is updated,
+     * when the count is known to be settled.
+     *
+     * @return True if the count changed.
+     */
+    bool update_hidden_count(const text_sub_source* tss);
 
     /**
      * Stop showing the prompt's current message.  Only a message that is
@@ -75,9 +90,17 @@ public:
     void dismiss_message(const textinput_curses& prompt);
 
     /**
+     * @return When the next step of an animation in the bar is due, if
+     * one is running.  The bar is only redrawn when update() is called,
+     * so the caller should call it again by then.
+     */
+    std::optional<std::chrono::steady_clock::time_point> next_frame_time()
+        const;
+
+    /**
      * Forget the state that is tracked between updates, like when the
-     * current loading started.  Called while the bar is hidden, since it
-     * does not see the changes that happen then.
+     * view was paused.  Called while the bar is hidden, since it does not
+     * see the changes that happen then.
      */
     void reset();
 
@@ -91,9 +114,10 @@ private:
      * are placed from the right edge in this order.
      */
     enum field_t {
+        CSF_PAUSED,
+        CSF_ACTIVITY,
         CSF_LINE_NUMBER,
         CSF_FILE_NAME,
-        CSF_ACTIVITY,
         CSF_HITS,
         CSF_SEARCH_TERM,
         CSF_HIDDEN,
@@ -106,6 +130,9 @@ private:
 
     bool showing_message() const;
 
+    /** True while the activity indicator is drawn. */
+    bool showing_activity() const;
+
     /** Update the field that says what is hidden from the view. */
     bool update_hidden(const text_sub_source* tss);
 
@@ -115,17 +142,18 @@ private:
     /** Update the field with the name of the focused line's file. */
     bool update_file_name(const textview_curses& tc);
 
-    /** Update the field that says files are loading or the view is paused. */
+    /** Update the field that says files are loading. */
     bool update_activity(bottom_status_source& bss);
+
+    /** Update the field that says the view is paused. */
+    bool update_paused(bool paused);
 
     status_field cs_fields[CSF__MAX];
     status_field cs_line_error{1024, role_t::VCR_ALERT_STATUS};
     /** The view that the last update was for. */
     const textview_curses* cs_last_view{nullptr};
-    /** When the current loading started, if files are loading. */
-    std::optional<std::chrono::steady_clock::time_point> cs_loading_start;
-    /** The role the activity bullet was last drawn in, if it is shown. */
-    std::optional<role_t> cs_activity_role;
+    /** When the view was paused, if it is paused. */
+    std::optional<std::chrono::steady_clock::time_point> cs_paused_start;
     /** The prompt message that was last seen and whether it was dismissed. */
     uint64_t cs_message_seq{0};
     bool cs_message_dismissed{true};

@@ -163,6 +163,20 @@ private:
  */
 role_t ui_pulse_role(role_t base);
 
+/**
+ * How many ui_periodic_timer ticks a flash in VCR_ALERT_STATUS takes to fade
+ * back to VCR_STATUS.  A flash that should stay lit for N ticks is started
+ * with N plus this many.
+ */
+constexpr int UI_ALERT_FADE_TICKS = 2;
+
+/**
+ * The role for a flash in VCR_ALERT_STATUS that fades back to VCR_STATUS.
+ *
+ * @param remaining The ticks left in the flash, from fade_diff().
+ */
+role_t ui_alert_fade_role(int remaining);
+
 class alerter {
 public:
     static alerter& singleton();
@@ -228,6 +242,20 @@ public:
         return selected
             ? this->vc_role_attrs[lnav::enums::to_underlying(role)].ra_reverse
             : this->vc_role_attrs[lnav::enums::to_underlying(role)].ra_normal;
+    }
+
+    /**
+     * @return True if text in the given role should keep its foreground
+     * color, instead of having it changed to contrast with the background.
+     */
+    bool has_exact_fg(role_t role) const
+    {
+        if (role <= role_t::VCR_NONE || role >= role_t::VCR__MAX) {
+            return false;
+        }
+
+        return this->vc_role_attrs[lnav::enums::to_underlying(role)]
+            .ra_exact_fg;
     }
 
     /**
@@ -335,6 +363,13 @@ private:
          * in ra_normal.
          */
         text_attrs ra_theme;
+        /**
+         * True if the foreground is drawn as it is, instead of being
+         * changed to contrast with the background.  Set for the shades
+         * that are derived from another role, since they are meant to be
+         * close to the colors around them.
+         */
+        bool ra_exact_fg{false};
     };
 
     static text_attrs with_theme_colors(const role_attrs& ra);

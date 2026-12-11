@@ -85,6 +85,13 @@ struct metric_display_def;
 struct index_progress {
     std::atomic<file_off_t> ip_offset{0};
     std::atomic<file_ssize_t> ip_total{0};
+    /**
+     * How much of the file was already indexed when the pass started.  The
+     * offset stays at zero until a worker gets to the file, which is how the
+     * file list tells the files being read from the ones still waiting, so
+     * the overall progress counts this part as done instead.
+     */
+    std::atomic<file_off_t> ip_start{0};
     std::atomic<bool> ip_done{false};
     /** Raised by the UI thread when the user interrupts the pass. */
     std::atomic<bool> ip_abort{false};

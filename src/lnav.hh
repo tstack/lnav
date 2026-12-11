@@ -48,7 +48,6 @@
 #include "base/isc.hh"
 #include "base/time_util.hh"
 #include "bottom_status_source.hh"
-#include "compact_status_source.hh"
 #include "bound_tags.hh"
 #include "command_executor.hh"
 #include "config.h"
@@ -157,7 +156,6 @@ struct lnav_data_t {
 
     statusview_curses ld_status[LNS__MAX];
     bottom_status_source ld_bottom_source;
-    compact_status_source ld_compact_source;
     filter_status_source ld_filter_status_source;
     filter_help_status_source ld_filter_help_status_source;
     doc_status_source ld_doc_status_source;

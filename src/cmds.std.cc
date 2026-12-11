@@ -2439,7 +2439,7 @@ com_toggle_filtering(exec_context& ec,
         auto* tss = tc->get_sub_source();
 
         tss->toggle_apply_filters();
-        lnav_data.ld_filter_status_source.update_filtered(tss);
+        update_filtered_status(tss);
         lnav_data.ld_status[LNS_FILTER].set_needs_update();
     }
 

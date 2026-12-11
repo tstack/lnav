@@ -96,8 +96,8 @@ void layout_views();
 
 /**
  * The view whose compact setting applies to the view on top of the stack:
- * the LOG or TEXT view itself, or the one that the PRETTY view was opened
- * from.  Returns nullptr for every other view.
+ * the top view itself if it is compactable, or the one that the PRETTY
+ * view was opened from.  Returns nullptr for every other view.
  */
 textview_curses* compact_view_for_top();
 
@@ -108,8 +108,24 @@ textview_curses* compact_view_for_top();
  */
 void set_compact_ui(textview_curses& tc, bool val);
 
+/**
+ * True when the terminal is too short for the full UI, so the compact UI is
+ * used whatever the setting of the view.
+ */
+bool is_compact_forced();
+
 /** True when the compact UI should be laid out right now. */
 bool is_compact_layout();
+
+/**
+ * Update the hidden-line counts in the filter status bar and the compact
+ * status bar.  Called when the count is settled, after the index is
+ * rebuilt or the filters change.
+ *
+ * @param tss The source of the view that the filter status bar shows.
+ * @return True if the filter status bar changed.
+ */
+bool update_filtered_status(text_sub_source* tss);
 void update_hits(textview_curses* tc);
 void clear_preview();
 void set_view_mode(ln_mode_t mode);

@@ -144,6 +144,7 @@ struct lnav_theme {
     positioned_property<icon_config> lt_icon_search;
     positioned_property<icon_config> lt_icon_busy;
     positioned_property<icon_config> lt_icon_reload;
+    positioned_property<icon_config> lt_icon_paused;
 
     positioned_property<style_config> lt_style_identifier;
     positioned_property<style_config> lt_style_text;
