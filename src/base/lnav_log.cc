@@ -678,7 +678,7 @@ sigabrt(int sig, siginfo_t* info, void* ctx)
     localtime_r(&curr_time, &localtm);
     snprintf(crash_path,
              sizeof(crash_path),
-             "%s/crash-%4d-%02d-%02d-%02d-%02d-%02d.%d.log",
+             "%s/crash-%4d-%02d-%02d-%02d-%02d-%02d.%d.t%u.log",
              lnav_log_crash_dir,
              localtm.tm_year + 1900,
              localtm.tm_mon + 1,
@@ -686,7 +686,10 @@ sigabrt(int sig, siginfo_t* info, void* ctx)
              localtm.tm_hour,
              localtm.tm_min,
              localtm.tm_sec,
-             getpid());
+             getpid(),
+             // A second thread that crashes while the first is still being
+             // reported must not overwrite the first report.
+             current_thid.t_id);
     snprintf(latest_crash_path,
              sizeof(latest_crash_path),
              "%s/latest-crash.log",
