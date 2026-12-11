@@ -15,7 +15,8 @@ Aug 16 00:32:15 Tims-Air syslogd[314]: Configuration Notice:
 	Those messages may not appear in standard system log files or in the ASL #[0m
    Module = [1mcom.apple.cdscheduler[0m
    col_0 = d[1matabase[0m
-[32m The following SQL table contains this line: [0m[4masl_mod[0m
+ Search table [1masl_mod[0m:
+   name = [1mcom.apple.cdscheduler[0m
 	ASL Module "com.apple.cdscheduler" claims selected messages.
 	Those messages may not appear in standard system log files or in the ASL database.
 Aug 16 00:32:15 Tims-Air syslogd[314]: Configuration Notice:

@@ -1,0 +1,12 @@
+log_line,login,error_msg,host,tty,chroot,pwd,user,group_name,tsid,env,command,signal,exit,exit_type
+0,timstack,<NULL>,<NULL>,pts/6,<NULL>,/auto/wstimstack/rpms/lbuild/test,root,<NULL>,<NULL>,<NULL>,/usr/bin/tail /var/log/messages,<NULL>,<NULL>,null
+1,alice,3 incorrect password attempts,<NULL>,pts/0,<NULL>,/home/alice,root,<NULL>,<NULL>,<NULL>,/bin/ls,<NULL>,<NULL>,null
+2,bob,user NOT in sudoers,<NULL>,pts/1,<NULL>,/,root,<NULL>,<NULL>,<NULL>,/bin/sh -c 'a; b',<NULL>,<NULL>,null
+3,root,<NULL>,<NULL>,<NULL>,<NULL>,/,nobody,<NULL>,<NULL>,<NULL>,/usr/bin/id,<NULL>,<NULL>,null
+4,frank,command not allowed,<NULL>,pts/5,<NULL>,/,root,wheel,<NULL>,A=1 B=2,/bin/rm -rf /x,<NULL>,<NULL>,null
+5,gina,<NULL>,build01,pts/7,<NULL>,/home/gina,root,<NULL>,<NULL>,<NULL>,/bin/true,<NULL>,<NULL>,null
+6,hank,<NULL>,<NULL>,pts/8,/srv/jail,/,root,<NULL>,<NULL>,<NULL>,/bin/sh,<NULL>,<NULL>,null
+7,ivy,<NULL>,<NULL>,pts/9,<NULL>,/tmp,root,<NULL>,00000A,<NULL>,/usr/bin/vim /etc/hosts,<NULL>,<NULL>,null
+8,jon,<NULL>,<NULL>,pts/10,<NULL>,/tmp,root,<NULL>,00000B@12.50,<NULL>,/bin/ls -l,<NULL>,0,integer
+9,kim,<NULL>,<NULL>,pts/11,<NULL>,/tmp,root,<NULL>,<NULL>,<NULL>,/bin/sleep 100,INT,130,integer
+10,lee,a reason : an errstr,h1,pts/1,/c,/,root,adm,00000C,X=1 Y=2,/bin/echo 'a b',<NULL>,1,integer

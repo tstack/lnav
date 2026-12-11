@@ -397,6 +397,7 @@ dist_noinst_DATA = \
 	logfile_generic.2 \
 	logfile_generic.3 \
 	logfile_generic_nanos.0 \
+	logfile_generic_sudo.0 \
 	logfile_generic_with_header.0 \
 	logfile_glog.0 \
 	logfile_glog_metrics.csv \
@@ -495,6 +496,7 @@ dist_noinst_DATA = \
 	logfile_strace_log.0 \
 	logfile_strace_log.1 \
 	logfile_strace_log.2 \
+	logfile_sudo.0 \
 	logfile_syslog.0 \
 	logfile_syslog.1 \
 	logfile_syslog.2 \

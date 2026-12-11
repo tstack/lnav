@@ -966,6 +966,11 @@
                             "title": "/<format_name>/search-table/<table_name>",
                             "type": "object",
                             "properties": {
+                                "description": {
+                                    "title": "/<format_name>/search-table/<table_name>/description",
+                                    "description": "A description of the messages this table finds and what its columns hold",
+                                    "type": "string"
+                                },
                                 "pattern": {
                                     "title": "/<format_name>/search-table/<table_name>/pattern",
                                     "description": "The regular expression for this search table.",

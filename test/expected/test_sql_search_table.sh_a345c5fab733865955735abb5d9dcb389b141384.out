@@ -1,0 +1,34 @@
+2024-01-01 00:00:00 INFO sudo: timstack : TTY=pts/6 ; PWD=/tmp ; USER=root ; COMMAND=/bin/ls
+[4m▌ Line 0 parser details.[0m
+ Received Time: [1m2024-01-01T00:00:00.000000+0000[0m — [1min the future[0m  Format: [1m%Y-%m-%d %H:%M:%S[0m  Default Zone: [32mnone[0m
+ [1mPermalink:[0m    #msg00060dd710212000-v1:fe73fdfd3fc33bc652f41c4c4c937604
+ [1mFile:[0m         ]8;;file://{test_dir}/logfile_generic_sudo.0#L1\[1m{test_dir}/logfile_generic_sudo.0[0m]8;;\]8;;file://{test_dir}/logfile_generic_sudo.0#L1\:]8;;\]8;;file://{test_dir}/logfile_generic_sudo.0#L1\[1m1[0m]8;;\
+ [1mPattern:[0m      builtin (1) = [1m[32m([0m[1m[32m?[0mx[1m[32m)[0m[1m[36m^[0m
+  [1m[32m([0m[1m[32m?:[0m\*\*\*[1m\s[0m[1m[36m+[0m[1m[32m)[0m[1m[36m?[0m                              # optional [33m"[0m[1m[36m*[0m[1m[36m*[0m[1m[36m*[0m " prefix
+  [1m[32m([0m[1m[32m?[0m[1m[36m<[0mtimestamp[1m[36m>[0m
+      [1m[32m([0m[1m[32m?:[0m
+          [1m\s[0m
+        [1m[36m|[0m [1m\d[0m[1m[32m{[0m4[1m[32m}[0m[1m[32m[[0m\-\/[1m[32m][0m[1m\d[0m[1m[32m{[0m2[1m[32m}[0m[1m[32m[[0m\-\/[1m[32m][0m[1m\d[0m[1m[32m{[0m2[1m[32m}[0m         # YYYY-MM-DD or YYYY/MM/DD
+        [1m[36m|[0m T                                   # ISO date/time separator
+        [1m[36m|[0m [1m\d[0m[1m[32m{[0m1,2[1m[32m}[0m:[1m\d[0m[1m[32m{[0m2[1m[32m}[0m[1m[32m([0m[1m[32m?:[0m:[1m\d[0m[1m[32m{[0m2[1m[32m}[0m[1m[32m([0m[1m[32m?:[0m[1m[32m[[0m\.,[1m[32m][0m[1m\d[0m[1m[32m{[0m1,9[1m[32m}[0m[1m[32m)[0m[1m[36m?[0m[1m[32m)[0m[1m[36m?[0m   # HH:MM[1m[32m[[0m:SS[.frac[1m[32m][0m]
+        [1m[36m|[0m Z                                   # UTC zulu marker
+        [1m[36m|[0m [1m[32m[[0m+\-[1m[32m][0m[1m\d[0m[1m[32m{[0m2[1m[32m}[0m[33m:[0m[1m[36m?[0m[1m\d[0m[1m[32m{[0m2[1m[32m}[0m                   # timezone offset,[33m [0m[1m[36m+[0m0500 or[33m [0m[1m[36m+[0m05:00
+        [1m[36m|[0m [1m[32m([0m[1m[32m?![0mDBG[1m[36m|[0mDEBUG[1m\d[0m[1m[36m?[0m[1m[36m|[0mERR[1m[36m|[0mINFO[1m[36m|[0mWARN[1m[36m|[0mNONE[1m[36m|[0mCRITICAL[1m[36m|[0mFATAL[1m[32m)[0m    # [1m[36m.[0m[1m[36m.[0m[1m[36m.[0mnot one of these levels
+          [1m[32m[[0mA-Z[1m[32m][0m[1m[32m{[0m3,4[1m[32m}[0m                          # 3-4 uppercase letters [1m[32m([0me[1m[36m.[0mg[1m[36m.[0m month/tz abbrev[1m[32m)[0m
+      [1m[32m)[0m[1m[36m+[0m
+  [1m[32m)[0m
+  [1m[32m([0m[1m[32m?:[0m [1m\d[0m[1m[36m+[0m[1m[32m)[0m[1m[36m?[0m
+  [1m[32m[[0m:|[1m\s[0m\][1m[32m][0m[1m[36m?[0m                                     # optional separator
+  [1m[32m([0mtrc[1m[36m|[0mtrace[1m[36m|[0mcritical[1m[36m|[0mfatal[1m[36m|[0mdbg[1m\d[0m[1m[36m?[0m[1m[36m|[0mdebug[1m\d[0m[1m[36m?[0m[1m[36m|[0minfo[1m[36m|[0mwarn[1m[32m([0m[1m[32m?:[0ming[1m[32m)[0m[1m[36m?[0m[1m[36m|[0merr[1m[32m([0m[1m[32m?:[0mor[1m[32m)[0m[1m[36m?[0m[1m[32m)[0m   # log level
+  [1m[32m[[0m:|[1m\s[0m[1m[32m][0m                                      # separator
+  [1m\s[0m[1m[36m*[0m
+ Known message fields for table [1mgeneric_log[0m:
+ | [1m[32m◆[0m 📊 log_time  = 2024-01-01 00:00:00
+ | [1m[32m◆[0m 📊 log_level = INFO
+ Discovered fields for logline table from message format: [1m#: # : TTY=# ; PWD=# ; USER=# ; COMMAND=#[0m
+   col_0 = su[1mdo[0m
+   col_1 = ti[1mmstack[0m
+   TTY = pts/[1m6[0m
+   PWD = /tmp
+   USER = roo[1mt[0m
+   COMMAND = [1m/bin/ls[0m

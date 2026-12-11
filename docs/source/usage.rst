@@ -575,6 +575,12 @@ columns defined in that format.  Whereas a table created with the command
 will search messages from all different formats and no format-specific
 columns will be included in the table.
 
+A table in a format definition can have a :code:`description` that says what
+messages it finds and what its columns hold.  The description is written as
+a comment above the table's :code:`CREATE TABLE` statement in the SCHEMA view
+and is the table's summary in the :code:`search_table` rows of the
+:code:`lnav_help` table.
+
 A search table is also created for every :ref:`named search<named_searches>`
 in the LOG view, so the hits for a search can be queried from SQL without
 having to write the pattern a second time.  Such a table is named after the

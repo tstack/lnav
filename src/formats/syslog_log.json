@@ -76,7 +76,8 @@
         },
         "search-table": {
             "sudo_log": {
-                "pattern": "sudo:\\s+(?<login>\\S+)\\s*: (?:(?<error_msg>[^;]+);)?(?:\\s*TTY=(?<tty>[^;]+)\\s+;)?\\s*PWD=(?<pwd>[^;]+)\\s+;\\s*USER=(?<user>[^;]+)\\s+;\\s*COMMAND=(?<command>.*)$"
+                "description": "Commands run through sudo(8): the user who ran it, the host, the target user and group, TTY, chroot and working directories, I/O log session ID, environment variables that were set, command, exit status or signal, and any error.",
+                "pattern": "sudo:\\s+(?<login>\\S+)\\s*: (?:(?!HOST=|TTY=|CHROOT=|PWD=)(?<error_msg>[^;]+?)\\s*;\\s*)?(?:HOST=(?<host>[^;]+?)\\s*;\\s*)?(?:TTY=(?<tty>[^;]+?)\\s*;\\s*)?(?:CHROOT=(?<chroot>[^;]+?)\\s*;\\s*)?PWD=(?<pwd>[^;]+?)\\s*;\\s*USER=(?<user>[^;]+?)\\s*;\\s*(?:GROUP=(?<group_name>[^;]+?)\\s*;\\s*)?(?:TSID=(?<tsid>[^;]+?)\\s*;\\s*)?(?:ENV=(?<env>[^;]+?)\\s*;\\s*)?COMMAND=(?<command>.*?)(?: ; SIGNAL=(?<signal>\\S+))?(?: ; EXIT=(?<exit>\\d+))?$"
             }
         },
         "sample": [

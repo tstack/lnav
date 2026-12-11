@@ -54,6 +54,7 @@
 #include "help_text.hh"
 #include "help_text_formatter.hh"
 #include "lnav.hh"
+#include "log_search_table.hh"
 #include "log_vtab_impl.hh"
 #include "mapbox/variant.hpp"
 #include "sql_help.hh"
@@ -326,17 +327,18 @@ struct lnav_help : tvt_iterator_cursor<lnav_help> {
     static constexpr const char* NAME = "lnav_help";
     static constexpr const char* CREATE_STMT = R"(
 -- The reference for lnav's commands, SQL functions and keywords, PRQL
--- transforms, and lnav's own tables, one row per entry.  Find entries by name
+-- transforms, lnav's own tables, and the tables of the log formats, one row
+-- per entry.  Find entries by name
 -- or by tag, for example:
 --   SELECT name, synopsis, summary FROM lnav_help WHERE json_contains(tags, 'filtering')
 -- Tags: scripting
 CREATE TABLE lnav_db.lnav_help (
-    kind TEXT,         -- The kind of entry: command, table, sql_function, sql_aggregate_function, sql_table_function, sql_command, sql_keyword, sql_infix, prql_transform, prql_function, or error_type.
+    kind TEXT,         -- The kind of entry: command, table, log_table, search_table, sql_function, sql_aggregate_function, sql_table_function, sql_command, sql_keyword, sql_infix, prql_transform, prql_function, or error_type.
     name TEXT,         -- The name to call it by; commands start with a colon (e.g. ':filter-out').
     effect TEXT,       -- For a command or SQL dot-command, what running it can change: read (nothing, though it may print to the script's output), output (writes to the file it's given, or with '-' to the script's output), view (lnav's state for this session, such as views, filters, marks, and the files shown), config (configuration or session files), external (runs programs, reads or writes other files, or opens connections), exit (quits lnav), or unknown (not declared; treat it like external).
     aliases TEXT,      -- A JSON array of other names for the same entry.
     summary TEXT,      -- A one-line summary.
-    synopsis TEXT,     -- How to call it, as plain text; for a table, its CREATE TABLE statement with a comment on each column; for an error_type, the HTTP status of a request that fails with it.
+    synopsis TEXT,     -- How to call it, as plain text; for a table, log_table, or search_table, its CREATE TABLE statement with a comment on each column; for an error_type, the HTTP status of a request that fails with it.
     description TEXT,  -- Further detail, when there is more than the summary.
     parameters TEXT,   -- A JSON array of the parameters, each an object with name, summary, nargs (required, optional, zero_or_more, one_or_more), format, and optionally flag, default, enum, and nested parameters.
     examples TEXT,     -- A JSON array of examples, each an object with description, code, and language (default or prql).
@@ -412,34 +414,81 @@ CREATE TABLE lnav_db.lnav_help (
         }
 
         // The tables that aren't made by vtab_module, whose DDL comes from
-        // elsewhere, as in the SCHEMA view.  The tables of the log formats
-        // are left out: there are dozens of them, and lnav_format_values
-        // describes their columns.  The logline table's columns change with
-        // the focused message, so it is left out too.
-        auto add_table = [&retval](const char* name,
+        // elsewhere, as in the SCHEMA view.  The logline table's columns
+        // change with the focused message, so it is left out.
+        auto add_table = [&retval](const char* kind,
+                                   const char* name,
                                    const std::string& summary,
                                    const std::string& ddl,
                                    std::vector<std::string> tags) {
             const auto trimmed = trim(ddl);
             retval.emplace_back(help_table_row{
-                "table",
+                kind,
                 name,
                 summary.empty() ? table_summary(trimmed) : summary,
                 std::move(tags),
                 trimmed,
             });
         };
-        add_table("environ", "", ENVIRON_CREATE_STMT, {"scripting"});
         add_table(
-            "lnav_app_files", "", STATIC_FILE_CREATE_STMT, {"scripting"});
+            "table", "environ", "", ENVIRON_CREATE_STMT, {"scripting"});
+        add_table("table",
+                  "lnav_app_files",
+                  "",
+                  STATIC_FILE_CREATE_STMT,
+                  {"scripting"});
         auto* vtab_manager = injector::get<log_vtab_manager*>();
         auto all_logs
             = vtab_manager->lookup_impl(intern_string::lookup("all_logs"));
         if (all_logs != nullptr) {
-            add_table("all_logs",
+            add_table("table",
+                      "all_logs",
                       "The messages from every file in the LOG view, with the "
                       "columns that every log format has",
                       all_logs->get_table_statement(),
+                      {"vtables"});
+        }
+
+        // The tables of the log formats, as their own kinds so that they
+        // don't crowd out lnav's tables: a log_table for each format and a
+        // search_table for each search table a format defines.  Tables made
+        // when a file is loaded, like Zeek's, come after the rows are built
+        // and are missing.
+        for (const auto& [name, vtab] : *vtab_manager) {
+            const auto* lfvi = dynamic_cast<log_format_vtab_impl*>(vtab.get());
+            const auto* lst = dynamic_cast<log_search_table*>(vtab.get());
+            const log_format* format = nullptr;
+            const char* kind = nullptr;
+            std::string summary;
+
+            if (lfvi != nullptr) {
+                format = lfvi->get_format();
+                kind = "log_table";
+                if (format != nullptr && vtab->vi_description.empty()) {
+                    summary = fmt::format(
+                        FMT_STRING("The messages from the {} log format"),
+                        format->get_name());
+                }
+            } else if (lst != nullptr
+                       && vtab->vi_provenance
+                           == log_vtab_impl::provenance_t::format)
+            {
+                format = lst->lst_format;
+                kind = "search_table";
+                if (format != nullptr && vtab->vi_description.empty()) {
+                    summary = fmt::format(
+                        FMT_STRING("The messages from the {} log format that "
+                                   "match this search table's pattern"),
+                        format->get_name());
+                }
+            }
+            if (format == nullptr) {
+                continue;
+            }
+            add_table(kind,
+                      vtab->get_name().get(),
+                      summary,
+                      vtab->get_table_statement(),
                       {"vtables"});
         }
 

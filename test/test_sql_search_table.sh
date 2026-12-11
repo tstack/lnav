@@ -34,6 +34,42 @@ run_cap_test ${lnav_test} -n \
     -c ":goto 2" \
     ${test_dir}/logfile_syslog.3
 
+# Unnamed groups are shown with the names the table gives their columns.
+run_cap_test ${lnav_test} -n \
+    -c ':create-search-table asl_unnamed ASL Module "([^"]+)" (?<verb>\w+) (\w+)' \
+    -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
+    -c ":goto 2" \
+    ${test_dir}/logfile_syslog.3
+
+# A search table defined by the message's format shows the values of its
+# captures, with <NULL> for a group that took no part in the match.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
+    -c ":goto 3" \
+    ${test_dir}/logfile_syslog.0
+
+# A pattern that matches several times in the message shows each match, up
+# to a limit.
+run_cap_test ${lnav_test} -n \
+    -c ':create-search-table words (?<word>[a-z]+)(?<digit>\d)?' \
+    -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
+    -c ":goto 0" \
+    ${test_dir}/logfile_access_log.0
+
+# The fields sudo can log, in the order it writes them, each in its own
+# column.  The last line has no command and is not in the table.
+run_cap_test ${lnav_test} -n \
+    -c ';SELECT log_line, login, error_msg, host, tty, chroot, pwd, user, group_name, tsid, env, command, signal, exit, typeof(exit) AS exit_type FROM sudo_log' \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_sudo.0
+
+# The text of this generic_log message matches the sudo_log pattern, but the
+# table only covers syslog_log messages, so the details panel leaves it out.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
+    -c ":goto 0" \
+    ${test_dir}/logfile_generic_sudo.0
+
 run_cap_test ${lnav_test} -n \
     -c ';SELECT * FROM mysql_slow_stats' \
     ${test_dir}/logfile_mysql_slow.0

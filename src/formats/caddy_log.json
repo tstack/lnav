@@ -2,7 +2,7 @@
     "$schema": "https://lnav.org/schemas/format-v1.schema.json",
     "caddy_log": {
         "title": "Caddy log format",
-        "description": "",
+        "description": "The JSON access and server logs written by the Caddy web server",
         "file-type": "json",
         "timestamp-field": "ts",
         "duration-field": "duration",

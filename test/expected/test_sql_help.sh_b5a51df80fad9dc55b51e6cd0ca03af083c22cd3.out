@@ -1,0 +1,64 @@
+kind,name,summary
+log_table,generic_log,"Plain-text log lines that start with a timestamp and a level, for files that no other format matches"
+search_table,sudo_log,"Commands run through sudo(8): the user who ran it, the host, the target user and group, TTY, chroot and working directories, I/O log session ID, environment variables that were set, command, exit status or signal, and any error."
+log_table,syslog_log,The system logger format found on most posix systems.
+search_table,vpx_lro_finish,"The end of each vpxd long-running operation (LRO), by ID."
+-- The end of each vpxd long-running operation (LRO), by ID.
+CREATE TABLE lnav_db.vpx_lro_finish  (
+  log_line        INTEGER,                         -- The line number for the log message
+  log_time        DATETIME,                        -- The adjusted timestamp for the log message
+  log_level       TEXT     COLLATE loglevel,       -- The log message level
+  -- BEGIN Format-specific fields:
+  comp            TEXT     COLLATE 'BINARY'       ,
+  opid            TEXT     COLLATE 'BINARY'       ,
+  tid             TEXT     COLLATE 'BINARY'       ,
+  user            TEXT     COLLATE 'BINARY'       ,
+  file            TEXT     COLLATE 'BINARY'       ,
+  item            TEXT     COLLATE 'BINARY'       ,
+  line            INTEGER  COLLATE 'BINARY'       ,
+  prc             TEXT     COLLATE 'BINARY'       ,
+  reason          TEXT     COLLATE 'BINARY'       ,
+  req             TEXT     COLLATE 'BINARY'       ,
+  sid             TEXT     COLLATE 'BINARY'       ,
+  src             TEXT     COLLATE 'BINARY'       ,
+  sub             TEXT     COLLATE 'BINARY'       ,
+  vpxa_update     INTEGER  COLLATE 'BINARY'       ,
+  match_rowid     INTEGER  COLLATE 'BINARY'       , -- A sequence number for the matching log messages in this result, starting at zero.  It follows the order the rows are produced in, so it is not stable across queries.
+  match_index     INTEGER  COLLATE 'BINARY'       , -- The index of the match within a log message
+  lro_id          TEXT     COLLATE 'BINARY'       ,
+
+  -- END Format-specific fields
+  log_part         TEXT     COLLATE naturalnocase,    -- The partition the message is in
+  log_actual_time  DATETIME HIDDEN,                   -- The timestamp from the original log file for this message
+  log_idle_msecs   INTEGER,                           -- The difference in time between this messages and the previous
+  log_mark         BOOLEAN,                           -- True if the log message was marked
+  log_sticky_mark  BOOLEAN HIDDEN,                    -- True if the log message is a sticky header
+  log_comment      TEXT,                              -- The comment for this message
+  log_tags         TEXT,                              -- A JSON list of tags for this message
+  log_user_tags    TEXT HIDDEN,                       -- A JSON list of the tags added by the user
+  log_annotations  TEXT,                              -- A JSON object of annotations for this messages
+  log_filters      TEXT,                              -- A JSON list of filter IDs that matched this message
+  log_opid         TEXT HIDDEN,                       -- The message's OPID from the log message or user
+  log_user_opid    TEXT HIDDEN,                       -- The message's OPID as set by the user
+  log_opid_definition TEXT HIDDEN,                    -- The matching OPID description definition
+  log_format       TEXT HIDDEN,                       -- The name of the log file format
+  log_format_regex TEXT HIDDEN,                       -- The name of the regex used to parse this log message
+  log_time_msecs   INTEGER HIDDEN,                    -- The adjusted timestamp for the log message as the number of milliseconds from the epoch
+  log_path         TEXT HIDDEN COLLATE naturalnocase, -- The path to the log file this message is from
+  log_unique_path  TEXT HIDDEN COLLATE naturalnocase, -- The unique portion of the path this message is from
+  log_text         TEXT HIDDEN,                       -- The full text of the log message
+  log_body         TEXT HIDDEN,                       -- The body of the log message
+  log_raw_text     TEXT HIDDEN,                       -- The raw text from the log file
+  log_line_hash    TEXT HIDDEN,                       -- A hash of the first line of the log message
+  log_line_link    TEXT HIDDEN,                       -- The permalink for the log message
+  log_src_file     TEXT HIDDEN,                       -- The source file the log message came from
+  log_src_line     TEXT HIDDEN,                       -- The source line the log message came from
+  log_thread_id    TEXT HIDDEN,                       -- The ID of the thread that generated this message
+  log_duration     REAL HIDDEN,                       -- The duration associated with this log message
+  log_named_searches TEXT HIDDEN,                     -- A JSON list of the named searches that matched this message
+  log_msg_line_count INTEGER HIDDEN,                  -- The number of lines in the log message
+  log_time_usecs   INTEGER HIDDEN,                    -- The adjusted timestamp for the log message as the number of microseconds from the epoch
+  log_file_line    INTEGER HIDDEN,                    -- The line in the log file where the message starts, counting from one
+  log_file_line_count INTEGER HIDDEN                  -- The number of lines the message takes up in the log file
+, PRIMARY KEY (log_line, match_index)
+);

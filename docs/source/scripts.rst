@@ -20,6 +20,23 @@ their full path in the :kbd:`|` prompt.  Or, scripts can be
 called by just their base name. You can also create :file:`.sql` files that
 contain SQL statements to be executed on startup. A good use for SQL files is
 creating a helper :code:`TABLE` or :code:`VIEW` to be used for other queries.
+SQLite only keeps the text of a :code:`CREATE` statement from the
+:code:`CREATE` keyword on, so a comment above the statement is dropped.  To
+describe the table or view in the SCHEMA view, put the comment just after the
+opening parenthesis of a :code:`CREATE TABLE` or just after the :code:`AS` of
+a :code:`CREATE VIEW`:
+
+.. code-block:: sql
+
+    CREATE TABLE IF NOT EXISTS my_hosts (
+        -- The hosts we care about, and who owns them.
+        hostname TEXT PRIMARY KEY,
+        owner TEXT  -- The team that owns the host.
+    );
+
+    CREATE VIEW IF NOT EXISTS my_host_msgs AS
+        -- Syslog messages from the hosts we care about.
+        SELECT * FROM syslog_log JOIN my_hosts ON log_hostname = hostname;
 
 The following variables are defined in a script:
 

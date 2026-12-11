@@ -19,6 +19,7 @@
         },
         "search-table": {
             "mysql_slow_stats": {
+                "description": "Each query in a MySQL slow query log: user, host, connection ID, query and lock times, rows sent and examined, and the query text.",
                 "pattern": "^#\\s+Time:\\s+[^\\n]+\\n# User@Host: (?<user>[^\\s]+)\\s+@\\s(?<host>[^ ]*)\\s\\[[^\\]]*\\]\\s+Id:\\s+(?<conn_id>\\d+)\\n(?:#\\s+Schema:\\s+(?<schema>[^\\s]+)\\s+Last_errno:\\s+(?<last_errno>\\d+)\\s+Killed:\\s+(?<killed>\\d+)\\n)?# Query_time:\\s+(?<query_time>\\d+\\.\\d+)\\s+Lock_time:\\s+(?<lock_time>\\d+\\.\\d+)\\s+Rows_sent:\\s+(?<rows_sent>\\d+)\\s+Rows_examined:\\s+(?<rows_examined>\\d+)(?:\\s+Rows_affected:\\s+(?<rows_affected>\\d+))?\\n(?:#\\s+Bytes_sent:\\s+(?<bytes_sent>\\d+)\\n)?(?<query>.*)"
             }
         },

@@ -2,7 +2,7 @@
     "$schema": "https://lnav.org/schemas/format-v1.schema.json",
     "web_robot_log": {
         "title": "web robot log",
-        "description": "",
+        "description": "Web server access logs in JSON, one request per line, with the client IP, request, response status, bytes, referrer, and user agent",
         "url": "https://github.com/pamburus/hl/issues/132",
         "file-type": "json",
         "line-format": [

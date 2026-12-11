@@ -82,7 +82,35 @@ public:
                  string_attrs_t& sa,
                  logline_value_vector& values) override;
 
-    bool matches(logline_value_vector& values) override;
+    /**
+     * Whether a query of this table looks at the message at all: it is from
+     * the table's format and from a file that matches the table's glob, and
+     * it has the table's level.
+     */
+    bool covers(const logfile& lf, const logline& ll) const;
+
+    struct capture {
+        intern_string_t c_column;
+        /** Empty when the group did not take part in the match. */
+        std::optional<std::string> c_value;
+    };
+
+    struct message_matches {
+        /** The captures of each match, in the order of the table's columns. */
+        std::vector<std::vector<capture>> mm_matches;
+        /** Whether there were more than the matches asked for. */
+        bool mm_truncated{false};
+    };
+
+    /**
+     * The rows this table would have for a message with the given text: the
+     * columns and values of the pattern's captures, for up to max_matches of
+     * its matches.  The text is checked for valid UTF-8 unless valid_utf
+     * says it already is.
+     */
+    message_matches find_matches(string_fragment text,
+                                 bool valid_utf,
+                                 size_t max_matches) const;
 
     std::shared_ptr<lnav::pcre2pp::code> lst_regex;
     lnav::pcre2pp::match_data lst_match_data;

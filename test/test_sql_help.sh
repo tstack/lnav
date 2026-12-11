@@ -66,3 +66,13 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT kind, name FROM lnav_help WHERE json_contains(tags, 'filtering') AND kind = 'table'" \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_access_log.0
+
+# the tables of the log formats are listed as log_table and search_table
+# rows, with the description as the summary and as a comment before the
+# CREATE TABLE
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT kind, name, summary FROM lnav_help WHERE name IN ('syslog_log', 'generic_log', 'sudo_log', 'vpx_lro_finish')" \
+    -c ":write-csv-to -" \
+    -c ";SELECT synopsis FROM lnav_help WHERE name = 'vpx_lro_finish'" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_access_log.0

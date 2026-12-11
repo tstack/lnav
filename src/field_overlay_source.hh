@@ -102,6 +102,12 @@ public:
      * fos_log_helper, along with the text it matched.
      */
     void build_search_lines(const listview_curses& lv, vis_line_t row);
+
+    /**
+     * The search tables with rows for the message, and the values of their
+     * pattern's captures.
+     */
+    void build_search_table_lines();
     /**
      * Append the lines about `row` that are drawn under it: the applicable
      * annotations hint, the user's opid, and the row's comment, tags, and

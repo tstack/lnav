@@ -45,6 +45,7 @@
 #include "lnav.exec-phase.hh"
 #include "log.annotate.hh"
 #include "log_format_ext.hh"
+#include "log_search_table.hh"
 #include "log_vtab_impl.hh"
 #include "logline_window.hh"
 #include "md2attr_line.hh"
@@ -267,7 +268,6 @@ void
 field_overlay_source::build_field_lines(const listview_curses& lv,
                                         vis_line_t row)
 {
-    auto* vtab_manager = injector::get<log_vtab_manager*>();
     auto& lss = this->fos_lss;
     auto& vc = view_colors::singleton();
 
@@ -1157,22 +1157,101 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
         }
     }
 
-    std::set<std::string> matching_tables;
+    this->build_search_table_lines();
+}
+
+void
+field_overlay_source::build_search_table_lines()
+{
+    static constexpr size_t MAX_TABLE_MATCHES = 3;
+
+    auto* vtab_manager = injector::get<log_vtab_manager*>();
+    auto& vc = view_colors::singleton();
+    const auto& lf = *this->fos_log_helper.ldh_file;
+    const auto& ll = *this->fos_log_helper.ldh_line;
+    const auto& sbr = this->fos_log_helper.ldh_line_values.lvv_sbr;
+    const auto text = sbr.to_string_fragment();
+    const auto valid_utf = sbr.get_metadata().m_valid_utf && ll.is_valid_utf();
+
+    // Tables whose pattern has no captures only have the message's own
+    // columns, so naming them is all there is to show.
+    std::vector<std::string> capture_less;
+    std::vector<std::pair<std::string, log_search_table::message_matches>>
+        with_captures;
+
     for (const auto& [name_sf, vt] : *vtab_manager) {
-        if (vt->matches(this->fos_log_helper.ldh_line_values)) {
-            matching_tables.emplace(name_sf.to_string());
+        const auto* lst = dynamic_cast<const log_search_table*>(vt.get());
+        if (lst == nullptr || !lst->covers(lf, ll)) {
+            continue;
+        }
+        auto mm = lst->find_matches(text, valid_utf, MAX_TABLE_MATCHES);
+        if (mm.mm_matches.empty()) {
+            continue;
+        }
+        if (mm.mm_matches.front().empty()) {
+            capture_less.emplace_back(name_sf.to_string());
+        } else {
+            with_captures.emplace_back(name_sf.to_string(), std::move(mm));
         }
     }
-    if (!matching_tables.empty()) {
+
+    if (!capture_less.empty()) {
         this->fos_lines.emplace_back(
             attr_line_t()
-                .append(
-                    matching_tables.size() == 1
-                        ? " The following SQL table contains this line: "_comment
-                        : " The following SQL tables contains this line: "_comment)
-                .join(matching_tables,
-                      VC_ROLE.value(role_t::VCR_VARIABLE),
-                      ", "));
+                .append(capture_less.size() == 1
+                            ? " The following SQL table contains this line: "_comment
+                            : " The following SQL tables contain this line: "_comment)
+                .join(capture_less, VC_ROLE.value(role_t::VCR_VARIABLE), ", "));
+    }
+
+    for (const auto& [table_name, mm] : with_captures) {
+        for (size_t match_index = 0; match_index < mm.mm_matches.size();
+             match_index++)
+        {
+            const auto& caps = mm.mm_matches[match_index];
+            auto header = attr_line_t(" Search table ")
+                              .append(table_name,
+                                      VC_STYLE.value(
+                                          vc.attrs_for_ident(table_name)
+                                          | text_attrs::style::bold));
+            if (mm.mm_matches.size() > 1) {
+                header.append(", ").append(
+                    fmt::format(FMT_STRING("match_index {}"), match_index));
+            }
+            header.append(":");
+            this->fos_lines.emplace_back(header);
+
+            size_t key_size = 0;
+            for (const auto& cap : caps) {
+                key_size = std::max(key_size, cap.c_column.size());
+            }
+            for (size_t lpc = 0; lpc < caps.size(); lpc++) {
+                const auto& cap = caps[lpc];
+                const auto col_name = cap.c_column.to_string();
+                auto al = attr_line_t("   ")
+                              .append(col_name,
+                                      VC_STYLE.value(
+                                          vc.attrs_for_ident(col_name)))
+                              .pad_to(3 + key_size)
+                              .append(" = ")
+                              .move();
+                if (cap.c_value) {
+                    al.append(scrub_ws(cap.c_value.value()));
+                } else {
+                    al.append("<NULL>"_comment);
+                }
+                this->fos_row_to_field_meta.emplace(
+                    this->fos_lines.size(),
+                    row_info{std::nullopt, cap.c_value.value_or("")});
+                this->fos_lines.emplace_back(al);
+                this->add_key_line_attrs(key_size, lpc == caps.size() - 1);
+            }
+        }
+        if (mm.mm_truncated) {
+            this->fos_lines.emplace_back(
+                attr_line_t("   ").append(
+                    "(more matches in this message are not shown)"_comment));
+        }
     }
 }
 

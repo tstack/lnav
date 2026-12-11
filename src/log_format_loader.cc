@@ -893,6 +893,12 @@ static const struct json_path_container action_handlers = {
 };
 
 static const struct json_path_container search_table_def_handlers = {
+    json_path_handler("description")
+        .with_synopsis("<text>")
+        .with_description(
+            "A description of the messages this table finds and what its "
+            "columns hold")
+        .for_field(&external_log_format::search_table_def::std_description),
     json_path_handler("pattern")
         .with_synopsis("<regex>")
         .with_description("The regular expression for this search table.")

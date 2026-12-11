@@ -439,6 +439,7 @@ this build of **lnav**:
 * SQL functions and keywords
 * PRQL transforms
 * SQLite virtual tables
+* the tables of the log formats and their search tables
 
 It holds the same text as the :ref:`:help<help>` command and this
 documentation, so a script, or a program driving **lnav** through the
@@ -446,9 +447,11 @@ documentation, so a script, or a program driving **lnav** through the
 name or by topic.  The columns in the table are as follows:
 
 :kind: The kind of entry: :code:`command`, :code:`table`,
-  :code:`sql_function`, :code:`sql_aggregate_function`,
+  :code:`log_table` (a log format's table), :code:`search_table` (a search
+  table defined by a log format), :code:`sql_function`, :code:`sql_aggregate_function`,
   :code:`sql_table_function`, :code:`sql_command`, :code:`sql_keyword`,
-  :code:`sql_infix`, :code:`prql_transform`, or :code:`prql_function`.
+  :code:`sql_infix`, :code:`prql_transform`, :code:`prql_function`, or
+  :code:`error_type`.
 :name: The name to call it by.  Command names start with a colon
   (e.g. :code:`:filter-out`).
 :effect: For a command or SQL dot-command (like :code:`.dump`), what

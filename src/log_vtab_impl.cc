@@ -251,6 +251,15 @@ log_vtab_impl::get_table_statement()
     std::ostringstream oss;
     size_t max_name_len = 15;
 
+    for (const auto& line :
+         string_fragment::from_str(this->vi_description).split_lines())
+    {
+        auto trimmed = line.trim();
+        if (trimmed.empty()) {
+            continue;
+        }
+        oss << "-- " << trimmed << "\n";
+    }
     oss << "CREATE TABLE lnav_db." << this->get_name().to_string()
         << LOG_COLUMNS;
     this->get_columns(cols);
@@ -4449,6 +4458,7 @@ log_format_vtab_impl::log_format_vtab_impl(
     : log_vtab_impl(format->get_name()), lfvi_format(format),
       lfvi_stmt_columns(std::make_unique<log_stmt_columns>(0, true))
 {
+    this->vi_description = format->lf_description;
 }
 
 log_format_vtab_impl::~log_format_vtab_impl() = default;

@@ -37,10 +37,12 @@
         },
         "search-table": {
             "zk_notifications": {
+                "description": "ZooKeeper leader-election notifications: this server's state and the notification's values.",
                 "level": "info",
                 "pattern": "Notification: my state:(?<my_state>\\w+); (?<nvalues>.*)"
             },
             "zk_commit_session_id": {
+                "description": "ZooKeeper messages committing a global session, with the session ID.",
                 "level": "info",
                 "pattern": "Committing global session (?<session_id>0x[a-zA-Z0-9]+)"
             }

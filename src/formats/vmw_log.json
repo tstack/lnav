@@ -229,24 +229,30 @@
         },
         "search-table": {
             "vpxd_session_stats": {
+                "description": "Statistics for each vpxd session from vpxd-profile logs, as key/value pairs for each session ID, user name, and client IP.",
                 "pattern": "/SessionStats/SessionPool/Session/Id='(?<SessionId>[^']+)'/Username='(?<Username>[^']+)'/ClientIP='(?<ClientIP>[^']+)'(?<ProfileKey>[^ ]+) (?<ProfileValue>[^\\n]+)",
                 "glob": "*/vpxd-profile*"
             },
             "vpxd_session_pool_stats": {
+                "description": "Statistics for each vpxd session pool from vpxd-profile logs, as key/value pairs for each session ID and user name.",
                 "pattern": "/SessionStats/SessionPool/Id='(?<SessionId>[^']+)'/Username='(?<Username>[^']+)'(?<ProfileKey>[^ ]+) (?<ProfileValue>[^\\n]+)",
                 "glob": "*/vpxd-profile*"
             },
             "vpx_lro_begin": {
+                "description": "The start of each vpxd long-running operation (LRO): its ID, entity, operation, and session ID.  Join with vpx_lro_finish on lro_id to find durations.",
                 "pattern": "\\[VpxLRO\\] -- BEGIN (?<lro_id>\\S+) -- (?<entity>\\S*) -- (?<operation>\\S*) -- (?:(?<SessionId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\((?<SessionSubId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\))?)?"
             },
             "vpx_lro_finish": {
+                "description": "The end of each vpxd long-running operation (LRO), by ID.",
                 "pattern": "\\[VpxLRO\\] -- FINISH (?<lro_id>\\S+)"
             },
             "vpx_lro_error": {
+                "description": "vpxd long-running operations (LRO) that failed: ID, session ID, entity, operation, and the error.",
                 "pattern": "\\[VpxLRO\\] -- ERROR (?<lro_id>\\S+) -- (?:(?<SessionId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\\((?<SessionSubId>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\))?)? -- (?<entity>\\S*) -- (?<operation>\\S*):\\s*(?<error>.*)",
                 "level": "error"
             },
             "vmw_gtest_results": {
+                "description": "The results of the Google Test cases in test.log files: result, test name, and duration.",
                 "glob": "*/test.log",
                 "pattern": "\\[\\s+(?<test_result>\\w+)\\s+\\]\\s+(?<test_name>\\S+)\\s+\\((?<test_duration>\\d+ \\w+)\\)"
             }

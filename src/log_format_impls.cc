@@ -55,7 +55,13 @@ using std::string_literals::operator""s;
 
 class piper_log_format : public log_format {
 public:
-    piper_log_format() { this->lf_has_body = true; }
+    piper_log_format()
+    {
+        this->lf_description
+            = "Lines captured by lnav from the output of a command, with the "
+              "time each line was received";
+        this->lf_has_body = true;
+    }
 
     const intern_string_t get_name() const override
     {
@@ -163,7 +169,13 @@ private:
 
 class o1_generic_log_format : public log_format {
 public:
-    o1_generic_log_format() { this->lf_has_body = true; }
+    o1_generic_log_format()
+    {
+        this->lf_description
+            = "Plain-text log lines that start with a timestamp and a level, "
+              "for files that no other format matches";
+        this->lf_has_body = true;
+    }
 
     static const pcre_format* get_pcre_log_formats()
     {
@@ -487,6 +499,9 @@ class metrics_log_format : public log_format {
 public:
     metrics_log_format()
     {
+        this->lf_description
+            = "Rows of a CSV file of metrics whose first column is a "
+              "timestamp, with a column for each metric";
         this->lf_multiline = false;
         this->lf_is_metric = true;
         this->lf_time_ordered = false;
@@ -1225,6 +1240,9 @@ public:
 
     bro_log_format()
     {
+        this->lf_description
+            = "Zeek (formerly Bro) logs, with a column for each field the "
+              "file's header declares";
         this->lf_multiline = false;
         this->lf_structured = true;
         this->lf_is_self_describing = true;
@@ -2043,6 +2061,9 @@ public:
 
     w3c_log_format()
     {
+        this->lf_description
+            = "W3C Extended Log Format files, like IIS logs, with a column "
+              "for each standard field and the others in x_fields";
         this->lf_multiline = false;
         this->lf_is_self_describing = true;
         this->lf_time_ordered = false;
@@ -2658,7 +2679,13 @@ struct logfmt_pair_handler {
 
 class logfmt_format : public log_format {
 public:
-    logfmt_format() { this->lf_has_body = true; }
+    logfmt_format()
+    {
+        this->lf_description
+            = "Lines of logfmt key=value pairs; the keys other than the "
+              "timestamp, level, and message are in the fields column";
+        this->lf_has_body = true;
+    }
 
     const intern_string_t get_name() const override
     {

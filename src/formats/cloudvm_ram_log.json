@@ -15,6 +15,7 @@
         ],
         "search-table": {
             "cloudvm_ram_sizes": {
+                "description": "The memory sizes of each service in a CloudVM RAM report: allocated, maximum, and current MB, resident set size, cache, mapped files, and memory limit.",
                 "pattern": "^(?!TOTAL)(?<ServiceName>\\S+)\\s+(?<AllocatedMB>-?\\d+)\\s+(?<MaxMB>-?\\d+)\\s+(?<CurrentMB>-?\\d+)\\s+(?<CurrRSS>-?\\d+)\\s+(?<Cache>-?\\d+)\\s+(?<MapFiles>-?\\d+)\\s+(?<MemoryLimit>-?\\d+)"
             }
         }

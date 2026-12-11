@@ -400,7 +400,7 @@
                 },
                 "highlights": {
                     "colors": {
-                        "pattern": "(?:#[a-fA-F0-9]{6}|#[a-fA-F0-9]{3}\\b)",
+                        "pattern": "(?:#[a-fA-F0-9]{6}\\b|#[a-fA-F0-9]{3}\\b)",
                         "style": {
                             "color": "${semantic_highlight_color}"
                         }

@@ -1,0 +1,12 @@
+Nov  3 09:10:02 veridian sudo: timstack : TTY=pts/6 ; PWD=/auto/wstimstack/rpms/lbuild/test ; USER=root ; COMMAND=/usr/bin/tail /var/log/messages
+Nov  3 09:11:02 veridian sudo:    alice : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/bin/ls
+Nov  3 09:12:02 veridian sudo:      bob : user NOT in sudoers ; TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=/bin/sh -c 'a; b'
+Nov  3 09:13:02 veridian sudo:     root : PWD=/ ; USER=nobody ; COMMAND=/usr/bin/id
+Nov  3 09:14:02 veridian sudo:    frank : command not allowed ; TTY=pts/5 ; PWD=/ ; USER=root ; GROUP=wheel ; ENV=A=1 B=2 ; COMMAND=/bin/rm -rf /x
+Nov  3 09:15:02 veridian sudo:     gina : HOST=build01 ; TTY=pts/7 ; PWD=/home/gina ; USER=root ; COMMAND=/bin/true
+Nov  3 09:16:02 veridian sudo:     hank : TTY=pts/8 ; CHROOT=/srv/jail ; PWD=/ ; USER=root ; COMMAND=/bin/sh
+Nov  3 09:17:02 veridian sudo:      ivy : TTY=pts/9 ; PWD=/tmp ; USER=root ; TSID=00000A ; COMMAND=/usr/bin/vim /etc/hosts
+Nov  3 09:18:02 veridian sudo:      jon : TTY=pts/10 ; PWD=/tmp ; USER=root ; TSID=00000B@12.50 ; COMMAND=/bin/ls -l ; EXIT=0
+Nov  3 09:19:02 veridian sudo:      kim : TTY=pts/11 ; PWD=/tmp ; USER=root ; COMMAND=/bin/sleep 100 ; SIGNAL=INT ; EXIT=130
+Nov  3 09:20:02 veridian sudo:      lee : a reason : an errstr ; HOST=h1 ; TTY=pts/1 ; CHROOT=/c ; PWD=/ ; USER=root ; GROUP=adm ; TSID=00000C ; ENV=X=1 Y=2 ; COMMAND=/bin/echo 'a b' ; EXIT=1
+Nov  3 09:21:02 veridian sudo:      mel : a reason without a command ; TTY=pts/2 ; PWD=/ ; USER=root ; 

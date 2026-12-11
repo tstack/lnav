@@ -13,12 +13,26 @@
 ;[1m[36mSELECT[0m count(*) [1m[36mAS[0m stack_size [1m[36mFROM[0m lnav_view_stack;
 [32m# Popping the last view exits lnav.  A key press that comes right after[0m
 [32m# another key is ignored for that, so that pressing q a few times to back[0m
-[32m# out of some views does not also exit.  The keymap passes the key as the[0m
-[32m# first argument, so a run from the prompt or a script is never ignored.[0m
+[32m# out of some views does not also exit.  The press that is ignored is[0m
+[32m# remembered by its $keypress_count, so the press right after it, the one[0m
+[32m# asking to quit again, exits however soon it comes.  The keymap passes the[0m
+[32m# key as the first argument, so a run from the prompt or a script is never[0m
+[32m# ignored.[0m
+;[1m[36mSELECT[0m coalesce($[4mkeypress_count[0m, 0) [1m[36mAS[0m this_keypress,
+        ([1m[36mSELECT[0m value [1m[36mFROM[0m lnav_script_state
+          [1m[36mWHERE[0m [4mname[0m = [35m'org.lnav.pop-view.quit-prompt-keypress'[0m)
+          [1m[36mAS[0m quit_prompt_keypress;
 ;[1m[36mSELECT[0m $[4mstack_size[0m = 1 [1m[36mAND[0m $[4m1[0m [1m[36mIS[0m [1m[36mNOT[0m [1m[36mNULL[0m
-   [1m[36mAND[0m coalesce($[4mkeypress_delay_ms[0m, 1000) < 500 [1m[36mAS[0m quit_held;
-;[1m[36mSELECT[0m [1m[36mCASE[0m [1m[36mWHEN[0m $[4mquit_held[0m [1m[36mTHEN[0m [35m'press q again to quit'[0m [1m[36mELSE[0m [35m''[0m [1m[36mEND[0m
-   [1m[36mAS[0m quit_msg;
+   [1m[36mAND[0m coalesce($[4mkeypress_delay_ms[0m, 1000) < 500
+   [1m[36mAND[0m coalesce($[4mquit_prompt_keypress[0m, -1) != $[4mthis_keypress[0m - 1
+   [1m[36mAS[0m quit_held;
+;[1m[36mREPLACE[0m [1m[36mINTO[0m lnav_script_state (name, value)
+   [1m[36mSELECT[0m [35m'org.lnav.pop-view.quit-prompt-keypress'[0m, $[4mthis_keypress[0m
+    [1m[36mWHERE[0m $[4mquit_held[0m;
+;[1m[36mSELECT[0m [1m[36mCASE[0m [1m[36mWHEN[0m $[4mquit_held[0m
+            [1m[36mTHEN[0m format([35m'Press %sq%s again to quit'[0m, $[4mansi_bold[0m, $[4mansi_norm[0m)
+            [1m[36mELSE[0m [35m''[0m
+        [1m[36mEND[0m [1m[36mAS[0m quit_msg;
 ;[1m[36mDELETE[0m [1m[36mFROM[0m lnav_view_stack [1m[36mWHERE[0m [4mrowid[0m = $[4mrow_to_delete[0m [1m[36mAND[0m [1m[36mNOT[0m $[4mquit_held[0m;
 ;[1m[36mSELECT[0m name [1m[36mAS[0m new_top_view_name [1m[36mFROM[0m lnav_view_stack [1m[36mORDER[0m [1m[36mBY[0m rowid [1m[36mDESC[0m [1m[36mLIMIT[0m 1;
 ;[1m[36mSELECT[0m top_time [1m[36mAS[0m old_top_time [1m[36mFROM[0m lnav_views [1m[36mWHERE[0m [4mname[0m = $[4mnew_top_view_name[0m;

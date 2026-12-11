@@ -170,10 +170,12 @@
         },
         "search-table": {
             "hdfs_finalized_blocks": {
+                "description": "HDFS DataNode block transfers: source, destination, bytes, operation, client and server IDs, block ID, and duration in nanoseconds.",
                 "level": "info",
                 "pattern": "src: (?<blk_src>[^,]+), dest: (?<blk_dest>[^,]+), bytes: (?<blk_bytes>\\d+), op: (?<blk_op>[^,]+), cliID: (?<blk_cliid>[^,]+), offset: (?<blk_offset>[^,]+), srvID: (?<blk_srvid>[^,]+), blockid: (?<blk_id>[^,]+), duration\\(ns\\): (?<blk_duration>\\d+)"
             },
             "zk_established_session_id": {
+                "description": "ZooKeeper client messages that a session was established, with the session ID.",
                 "level": "info",
                 "pattern": "Session establishment complete on server .*, session ?id = (?<session_id>0x[a-zA-Z0-9]+), "
             }

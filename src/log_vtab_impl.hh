@@ -485,8 +485,6 @@ public:
                          string_attrs_t& sa,
                          logline_value_vector& values);
 
-    virtual bool matches(logline_value_vector& values) { return false; }
-
     struct column_index {
         robin_hood::
             unordered_map<string_fragment, std::deque<vis_line_t>, frag_hasher>
@@ -513,6 +511,11 @@ public:
     }
 
     provenance_t vi_provenance{provenance_t::format};
+    /**
+     * What the table is for, written as comment lines before the CREATE
+     * TABLE statement.
+     */
+    std::string vi_description;
     bool vi_supports_indexes{true};
     std::vector<intern_string_t> vi_column_names;
     int vi_column_count{0};
@@ -535,6 +538,8 @@ class log_format_vtab_impl : public log_vtab_impl {
 public:
     explicit log_format_vtab_impl(std::shared_ptr<const log_format> format);
     ~log_format_vtab_impl() override;
+
+    const log_format* get_format() const { return this->lfvi_format.get(); }
 
     bool next(log_cursor& lc, logfile_sub_source& lss) override;
 

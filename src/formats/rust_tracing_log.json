@@ -2,7 +2,7 @@
   "$schema": "https://lnav.org/schemas/format-v1.schema.json",
   "rust_tracing_log": {
     "title": "Rust Tracing crate formatting. Expects a tracing subscribed like so `tracing_subscriber::fmt().json().init()` (or compatibile)",
-    "description": "",
+    "description": "The JSON logs written by the Rust tracing crate's fmt subscriber with JSON output",
     "file-type": "json",
     "timestamp-field": "timestamp",
     "level-field": "level",

@@ -277,11 +277,62 @@ log_search_table::extract(const log_cursor::extract_context& ec,
 }
 
 bool
-log_search_table::matches(logline_value_vector& values)
+log_search_table::covers(const logfile& lf, const logline& ll) const
 {
-    return this->lst_regex->find_in(values.lvv_sbr.to_string_fragment())
-        .ignore_error()
-        .has_value();
+    if (!ll.is_message()) {
+        return false;
+    }
+    if (this->lst_format != nullptr
+        && this->lst_format->get_name() != lf.get_format_name())
+    {
+        return false;
+    }
+    if (this->lst_log_level && this->lst_log_level != ll.get_msg_level()) {
+        return false;
+    }
+    if (!this->lst_log_path_glob.empty()) {
+        const auto path_cons = log_cursor::string_constraint{
+            SQLITE_INDEX_CONSTRAINT_GLOB,
+            this->lst_log_path_glob,
+        };
+        if (!path_cons.matches(lf.get_filename_as_string())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+log_search_table::message_matches
+log_search_table::find_matches(string_fragment text,
+                               bool valid_utf,
+                               size_t max_matches) const
+{
+    std::vector<vtab_column> cols;
+    this->get_columns(cols);
+
+    const auto cap_count = this->lst_regex->get_capture_count();
+    const auto first_cap_col = cols.size() - cap_count;
+    message_matches retval;
+
+    this->lst_regex->capture_from(text)
+        .with_options(valid_utf ? PCRE2_NO_UTF_CHECK : 0)
+        .for_each([&](lnav::pcre2pp::match_data& md) {
+            if (retval.mm_matches.size() == max_matches) {
+                retval.mm_truncated = true;
+                return;
+            }
+            auto& caps = retval.mm_matches.emplace_back();
+            for (size_t lpc = 0; lpc < cap_count; lpc++) {
+                auto cap = md[lpc + 1];
+                caps.emplace_back(capture{
+                    cols[first_cap_col + lpc].vc_name,
+                    cap ? std::make_optional(cap->to_string())
+                        : std::nullopt,
+                });
+            }
+        });
+
+    return retval;
 }
 
 void

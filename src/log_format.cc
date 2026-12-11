@@ -6630,6 +6630,7 @@ external_log_format::register_vtabs(
             elf_search_table.first);
         lst->lst_format = this;
         lst->lst_log_path_glob = elf_search_table.second.std_glob;
+        lst->vi_description = elf_search_table.second.std_description;
         if (elf_search_table.second.std_level != LEVEL_UNKNOWN) {
             lst->lst_log_level = elf_search_table.second.std_level;
         }
