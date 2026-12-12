@@ -635,7 +635,9 @@ println(FILE* file, const attr_line_t& al)
              || (file == stderr && !IS_STDERR_TTY))
             && !IS_YES_COLOR))
     {
-        fmt::print(file, "{}\n", str);
+        // Format before writing so a failed flush (such as a closed pipe)
+        // cannot leave fmt trying to append into a full stdio buffer.
+        fmt::println(file, "{}", str);
         return;
     }
 
