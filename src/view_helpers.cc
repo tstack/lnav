@@ -644,41 +644,39 @@ build_all_help_text()
 
     all_help_text.append("\n").append("Command Reference"_h2);
 
+    // Each entry is formatted on its own and then appended.  Wrapping
+    // text looks through all of the attributes of what it is appended to, so
+    // formatting the entries straight into the help text would take time
+    // that grows with the square of its size.
+    auto append_entry = [&all_help_text](const help_text& ht,
+                                         size_t example_width) {
+        attr_line_t entry;
+
+        format_help_text_for_term(ht, 70, entry);
+        if (!ht.ht_example.empty()) {
+            entry.append("\n");
+            format_example_text_for_term(ht, eval_example, example_width, entry);
+        }
+        all_help_text.append(2, '\n').append(entry);
+    };
+
     for (const auto& cmd : lnav_commands) {
         if (cmd.second->c_name != cmd.first
             || cmd.second->c_help.ht_summary == nullptr)
         {
             continue;
         }
-        all_help_text.append(2, '\n');
-        format_help_text_for_term(cmd.second->c_help, 70, all_help_text);
-        if (!cmd.second->c_help.ht_example.empty()) {
-            all_help_text.append("\n");
-            format_example_text_for_term(
-                cmd.second->c_help, eval_example, 90, all_help_text);
-        }
+        append_entry(cmd.second->c_help, 90);
     }
 
     all_help_text.append("\n").append("SQL Reference"_h2);
 
     for (const auto& iter : sql_funcs) {
-        all_help_text.append(2, '\n');
-        format_help_text_for_term(*iter.second, 70, all_help_text);
-        if (!iter.second->ht_example.empty()) {
-            all_help_text.append(1, '\n');
-            format_example_text_for_term(
-                *iter.second, eval_example, 90, all_help_text);
-        }
+        append_entry(*iter.second, 90);
     }
 
     for (const auto& iter : sql_keywords) {
-        all_help_text.append(2, '\n');
-        format_help_text_for_term(*iter.second, 70, all_help_text);
-        if (!iter.second->ht_example.empty()) {
-            all_help_text.append(1, '\n');
-            format_example_text_for_term(
-                *iter.second, eval_example, 79, all_help_text);
-        }
+        append_entry(*iter.second, 79);
     }
 
     lnav_data.ld_help_source.replace_with(all_help_text);

@@ -49,6 +49,13 @@ bool update_active_files(file_collection& new_files);
 lnav::progress_result_t do_observer_update(const logfile* lf);
 
 /**
+ * Record how far the indexing of files is in lnav::foreground_progress.  A
+ * pass over files that have not grown has nothing to load, so it does not
+ * start a run.  A total of zero means the indexing is done.
+ */
+void update_file_loading(file_off_t off, file_ssize_t total);
+
+/**
  * The UI tick for a parallel indexing pass.  Called on the UI thread while
  * workers run, with the offsets summed over the files in flight and a
  * per-file breakdown of the same reading in `in_flight`.

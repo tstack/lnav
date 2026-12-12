@@ -11,6 +11,8 @@ AM_CPPFLAGS = \
 	-I$(top_srcdir)/src/third-party/notcurses/include \
 	-I$(top_srcdir)/src/third-party/parallel_hashmap \
 	-I$(top_srcdir)/src/third-party/scnlib/include \
+	-I$(top_srcdir)/src/third-party/type_safe/include \
+	-I$(top_srcdir)/src/third-party/debug_assert \
     $(LIBARCHIVE_CFLAGS) \
     $(SQLITE3_CFLAGS) \
     $(PCRE_CFLAGS) \
@@ -76,6 +78,7 @@ noinst_HEADERS = \
     opt_util.hh \
     paths.hh \
     piper.file.hh \
+    portion.hh \
     progress.hh \
     relative_time.hh \
     result.h \

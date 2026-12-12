@@ -1158,7 +1158,7 @@ struct refresh_status_bars {
                 if ((!exec_phase.interactive() && ch.id == 'q')
                     || (ncinput_ctrl_p(&ch) && ch.id == ']'))
                 {
-                    lnav_data.ld_bottom_source.update_loading(0, 0);
+                    lnav::foreground_progress::instance().finish();
                     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
                     retval = lnav::progress_result_t::interrupt;
                 } else {
@@ -1418,9 +1418,9 @@ looper()
     lnav_data.ld_log_source.lss_sorting_observer
         = [](auto& lss, auto off, auto size) {
               if (off == (file_ssize_t) size) {
-                  lnav_data.ld_bottom_source.update_file_loading(0, 0);
+                  update_file_loading(0, 0);
               } else {
-                  lnav_data.ld_bottom_source.update_file_loading(off, size);
+                  update_file_loading(off, size);
               }
               do_observer_update(nullptr);
               lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
@@ -2069,13 +2069,14 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
             lnav_data.ld_views[LNV_TIMELINE].get_sub_source());
         tss->ts_index_progress
             = [refresher](std::optional<timeline_source::progress_t> prog) {
+                  auto& fp = lnav::foreground_progress::instance();
                   if (prog) {
-                      lnav_data.ld_bottom_source.update_loading(
-                          prog->p_curr,
-                          prog->p_total,
-                          prog->p_caching ? "Caching" : "Loading");
+                      fp.update("timeline",
+                                prog->p_caching ? "Caching" : "Loading",
+                                prog->p_curr,
+                                prog->p_total);
                   } else {
-                      lnav_data.ld_bottom_source.update_loading(0, 0);
+                      fp.finish();
                   }
                   lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
                   return refresher->doit(lnav::func::op_type::blocking);
@@ -3376,6 +3377,7 @@ main(int argc, char* argv[])
         lnav_rs_ext::init_ext();
     }
 #endif
+    lnav::ext::watch_foreground_progress();
 
     auto log_fos = std::make_unique<field_overlay_source>(
         lnav_data.ld_log_source, lnav_data.ld_text_source);

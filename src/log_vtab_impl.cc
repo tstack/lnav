@@ -1092,8 +1092,9 @@ vt_next(sqlite3_vtab_cursor* cur)
     do {
         log_cursor_latest = vc->log_cursor.summarize();
         if (((log_cursor_latest.lcs_curr_line % 1024) == 0)
-            && (log_vtab_data.lvd_progress != nullptr
-                && log_vtab_data.lvd_progress(log_cursor_latest)))
+            && ((log_vtab_data.lvd_progress != nullptr
+                 && log_vtab_data.lvd_progress(log_cursor_latest))
+                || log_vtab_stop_requested()))
         {
             break;
         }
@@ -1169,8 +1170,9 @@ vt_next_no_rowid(sqlite3_vtab_cursor* cur)
     do {
         log_cursor_latest = vc->log_cursor.summarize();
         if (((log_cursor_latest.lcs_curr_line % 1024) == 0)
-            && (log_vtab_data.lvd_progress != nullptr
-                && log_vtab_data.lvd_progress(log_cursor_latest)))
+            && ((log_vtab_data.lvd_progress != nullptr
+                 && log_vtab_data.lvd_progress(log_cursor_latest))
+                || log_vtab_stop_requested()))
         {
             break;
         }
@@ -4302,6 +4304,27 @@ static const sqlite3_module no_rowid_vtab_module = {
     nullptr, /* xFindFunction - function overloading */
 };
 
+bool
+log_vtab_stop_requested(bool check_clock)
+{
+    auto& lvd = log_vtab_data;
+
+    if (lvd.lvd_cancelled != nullptr
+        && lvd.lvd_cancelled->load(std::memory_order_relaxed))
+    {
+        return true;
+    }
+    if (lvd.lvd_deadline) {
+        lvd.lvd_deadline_calls += 1;
+        if ((check_clock || (lvd.lvd_deadline_calls % 16) == 0)
+            && std::chrono::steady_clock::now() >= lvd.lvd_deadline.value())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int
 progress_callback(void* ptr)
 {
@@ -4310,7 +4333,7 @@ progress_callback(void* ptr)
     if (log_vtab_data.lvd_progress != nullptr) {
         retval = log_vtab_data.lvd_progress(log_cursor_latest);
     }
-    if (!log_vtab_data.lvd_looping) {
+    if (!log_vtab_data.lvd_looping || log_vtab_stop_requested(false)) {
         retval = 1;
     }
 

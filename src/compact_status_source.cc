@@ -32,6 +32,7 @@
 #include "base/humanize.hh"
 #include "base/humanize.time.hh"
 #include "base/itertools.hh"
+#include "base/portion.hh"
 #include "config.h"
 #include "fmt/format.h"
 #include "logfile_sub_source.hh"
@@ -39,6 +40,7 @@
 
 using namespace std::chrono_literals;
 using namespace lnav::roles::literals;
+using namespace lnav::literals;
 
 namespace {
 
@@ -243,11 +245,11 @@ compact_status_source::update_activity(bottom_status_source& bss)
         const auto blink_role = ui_pulse_role(role_t::VCR_WARN_STATUS);
 
         al.append(" ");
-        const auto pct = bss.get_load_percent();
-        if (pct > 0) {
-            // sparkline() draws zero as a blank, so the start of the load
-            // is bumped up to the lowest bar.
-            al.append(humanize::sparkline(pct.value(), 0, 100),
+        const auto pct = bss.get_load_portion();
+        if (pct > 0_pct) {
+            // sparkline() draws zero as a blank, so the bullet stays until
+            // the load is past 0%.
+            al.append(humanize::sparkline(pct->get_value(), 0, 100),
                       VC_ROLE.value(blink_role));
         } else {
             al.append("\u2022", VC_ROLE.value(blink_role));

@@ -29,6 +29,8 @@
 
 #include "progress.hh"
 
+#include "lnav_log.hh"
+
 using namespace std::chrono_literals;
 
 namespace lnav {
@@ -99,6 +101,117 @@ progress_tracker::progress_tracker()
     static auto inner = DIST_SLICE_CONTAINER(progress_reporter_t, prog_reps);
 
     *this->pt_tasks.writeAccess() = &inner;
+}
+
+bool
+task_progress::is_quiet(std::chrono::steady_clock::time_point now) const
+{
+    return this->tp_status == progress_status_t::working
+        && !this->tp_request_id.empty()
+        && now - this->tp_status_change_time < QUIET_PERIOD;
+}
+
+std::optional<portion_t>
+task_progress::portion() const
+{
+    if (this->tp_total == 0 || this->tp_completed >= this->tp_total) {
+        return std::nullopt;
+    }
+
+    return portion_of(this->tp_completed, this->tp_total);
+}
+
+foreground_progress&
+foreground_progress::instance()
+{
+    static foreground_progress retval;
+
+    return retval;
+}
+
+void
+foreground_progress::update(const char* id,
+                            const char* step,
+                            uint64_t completed,
+                            uint64_t total)
+{
+    require_ge(total, completed);
+
+    if (total == 0) {
+        this->finish();
+        return;
+    }
+
+    auto changed = false;
+    {
+        auto st = this->fp_state.writeAccess();
+
+        if (st->tp_status == progress_status_t::idle) {
+            st->tp_status = progress_status_t::working;
+            st->tp_status_change_time = std::chrono::steady_clock::now();
+            changed = true;
+        } else if (st->tp_id != id || st->tp_step != step
+                   || st->tp_request_id != this->fp_request_id)
+        {
+            changed = true;
+        }
+        if (changed) {
+            st->tp_id = id;
+            st->tp_step = step;
+            st->tp_request_id = this->fp_request_id;
+            st->tp_version += 1;
+        }
+        st->tp_completed = completed;
+        st->tp_total = total;
+    }
+    if (changed && this->fp_on_change) {
+        this->fp_on_change();
+    }
+}
+
+void
+foreground_progress::finish()
+{
+    {
+        auto st = this->fp_state.writeAccess();
+
+        if (st->tp_status == progress_status_t::idle) {
+            return;
+        }
+        // The id and step are kept, so a reader that missed the whole run
+        // can still tell what it was.
+        st->tp_status = progress_status_t::idle;
+        st->tp_status_change_time = std::chrono::steady_clock::now();
+        st->tp_completed = 0;
+        st->tp_total = 0;
+        st->tp_version += 1;
+    }
+    if (this->fp_on_change) {
+        this->fp_on_change();
+    }
+}
+
+bool
+foreground_progress::is_working() const
+{
+    return this->fp_state.readAccess()->tp_status
+        == progress_status_t::working;
+}
+
+task_progress
+foreground_progress::get() const
+{
+    return *this->fp_state.readAccess();
+}
+
+foreground_progress::request_scope::request_scope(std::string request_id)
+    : rs_prev(std::exchange(instance().fp_request_id, std::move(request_id)))
+{
+}
+
+foreground_progress::request_scope::~request_scope()
+{
+    instance().fp_request_id = std::move(this->rs_prev);
 }
 
 }  // namespace lnav

@@ -14,35 +14,54 @@ printf ':echo from an installed script\n' \
 printf ':filter-out GET\n' \
     > ${HOME}/.lnav/formats/installed/ext_access_installed_hide.lnav
 
-${lnav_test} -n \
-    -c ":external-access 0 test-key" \
-    ${test_dir}/logfile_access_log.0 \
-    > ext_access_lnav.out 2> ext_access_lnav.err &
-lnav_pid=$!
+# Starts lnav in the background and sets lnav_pid and url, or exits.  Each
+# instance must be stopped within five seconds: lnav aborts when a test runs it
+# for longer.
+start_lnav() {
+    ${lnav_test} -n \
+        -c ":external-access 0 test-key" \
+        ${test_dir}/logfile_access_log.0 \
+        > ext_access_lnav.out 2> ext_access_lnav.err &
+    lnav_pid=$!
 
-url=""
-for lpc in $(seq 1 40); do
-    url=$(${lnav_test} -m instances list -o url 2> /dev/null | head -1)
-    if test x"${url}" != x""; then
-        break
-    fi
-    if ! kill -0 ${lnav_pid} 2> /dev/null; then
-        break
-    fi
-    sleep 0.25
-done
+    url=""
+    for lpc in $(seq 1 40); do
+        url=$(${lnav_test} -m instances list -o url 2> /dev/null | head -1)
+        if test x"${url}" != x""; then
+            break
+        fi
+        if ! kill -0 ${lnav_pid} 2> /dev/null; then
+            break
+        fi
+        sleep 0.25
+    done
 
-if test x"${url}" = x""; then
+    if test x"${url}" = x""; then
+        kill ${lnav_pid} 2> /dev/null
+        wait ${lnav_pid} 2> /dev/null
+        if grep -q "without Rust" ext_access_lnav.err; then
+            echo "skipping, lnav was compiled without Rust extensions"
+            exit 0
+        fi
+        echo "lnav did not open an external-access port"
+        cat ext_access_lnav.err
+        exit 1
+    fi
+}
+
+stop_lnav() {
     kill ${lnav_pid} 2> /dev/null
     wait ${lnav_pid} 2> /dev/null
-    if grep -q "without Rust" ext_access_lnav.err; then
-        echo "skipping, lnav was compiled without Rust extensions"
-        exit 0
-    fi
-    echo "lnav did not open an external-access port"
-    cat ext_access_lnav.err
-    exit 1
-fi
+    # The next instance must not find this one's discovery file.
+    for lpc in $(seq 1 40); do
+        if test x"$(${lnav_test} -m instances list -o url 2> /dev/null | head -1)" = x""; then
+            break
+        fi
+        sleep 0.05
+    done
+}
+
+start_lnav
 
 curl -s -o ext_access_theme.css \
     -w '%{http_code} %{content_type}\n' \
@@ -127,7 +146,10 @@ exec_with_effects "read,output,view" $':rebuild\n;SELECT name FROM pragma_databa
 # can't use, fails the request rather than being ignored; known ones match in any case.
 rm -f ext_access_headers.out
 for hdr in "X-Lnav-Allow-Effect: read" "X-Lnav-Dry-Run: 1" "X-Lnav-Db-View: sharde" \
-    "x-lnav-allow-effects: read, output" "X-LNAV-DB-VIEW: SHARED" "X-Lnav-Var-n: MQ=="; do
+    "x-lnav-allow-effects: read, output" "X-LNAV-DB-VIEW: SHARED" "X-Lnav-Var-n: MQ==" \
+    "X-Lnav-Timeout-Ms: 0" "X-Lnav-Timeout-Ms: 1.5s" "X-Lnav-Timeout-Ms: 5000" \
+    "X-Lnav-Request-Id: req-1" "X-Lnav-Request-Id: test id with spaces" \
+    "X-Lnav-Request-Id: test-req-00000001"; do
     echo "--- ${hdr}" >> ext_access_headers.out
     curl -s -w ' %{http_code}\n' \
         -H "${api_key_header}" \
@@ -158,8 +180,126 @@ curl -s -o /dev/null -w '%{http_code}\n' \
     --data-binary 'null' \
     "${url}/api/poll" >> ext_access_headers.out
 
-kill ${lnav_pid} 2> /dev/null
-wait ${lnav_pid} 2> /dev/null
+# The scripts that are stopped, and the waits for them, get an lnav of their own.
+stop_lnav
+start_lnav
+
+# A script that runs past its X-Lnav-Timeout-Ms, or that is cancelled with
+# POST /api/cancel, is stopped.  The responses say how long they took, so only
+# the error type and the HTTP status are kept.  The waits are short, since
+# lnav aborts when a test runs it for more than five seconds.
+slow_sql=$';WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c\n:write-csv-to -\n'
+
+# Runs a script with the given headers and prints the error type, if any, and
+# the HTTP status.
+exec_stop() {
+    local script="$1"
+    shift
+    curl -s -w ' %{http_code}\n' \
+        -H "${api_key_header}" \
+        -H "Content-Type: text/x-lnav-script" \
+        "$@" \
+        --data-binary "${script}" \
+        "${url}/api/exec" | sed -E 's/^\{"type":"([^"]*)".*\}/\1/'
+}
+
+# Cancels the request with the given ID and prints what it was doing.
+cancel_req() {
+    curl -s \
+        -H "${api_key_header}" \
+        -H "Content-Type: application/json" \
+        --data-binary "{\"request_id\":\"$1\"}" \
+        "${url}/api/cancel"
+    echo
+}
+
+rm -f ext_access_stop.out ext_access_stop_*.out
+echo "--- timeout" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 100" >> ext_access_stop.out
+echo "--- timeout after a command ran" >> ext_access_stop.out
+exec_stop $':echo first\n'"${slow_sql}" -H "X-Lnav-Timeout-Ms: 100" \
+    >> ext_access_stop.out
+echo "--- a fast script with a timeout" >> ext_access_stop.out
+exec_stop $';SELECT 1 AS n\n:write-csv-to -\n' -H "X-Lnav-Timeout-Ms: 60000" \
+    >> ext_access_stop.out
+echo "--- cancel while running" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-run-00000001" \
+    -H "X-Lnav-Timeout-Ms: 3000" > ext_access_stop_run.out &
+run_pid=$!
+sleep 0.2
+cancel_req test-run-00000001 >> ext_access_stop.out
+wait ${run_pid}
+cat ext_access_stop_run.out >> ext_access_stop.out
+echo "--- cancel while queued behind another script" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 600" \
+    > ext_access_stop_busy.out &
+busy_pid=$!
+sleep 0.15
+exec_stop $':echo queued\n' -H "X-Lnav-Request-Id: test-queued-00001" \
+    > ext_access_stop_queued.out &
+queued_pid=$!
+sleep 0.15
+cancel_req test-queued-00001 >> ext_access_stop.out
+wait ${busy_pid} ${queued_pid}
+cat ext_access_stop_queued.out ext_access_stop_busy.out >> ext_access_stop.out
+echo "--- cancel while more requests wait than the server used to have threads for" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 600" \
+    > ext_access_stop_busy.out &
+busy_pid=$!
+sleep 0.15
+wait_pids=""
+for lpc in 1 2 3 4 5; do
+    exec_stop $':echo queued\n' -H "X-Lnav-Request-Id: test-many-0000000${lpc}" \
+        > ext_access_stop_many_${lpc}.out &
+    wait_pids="${wait_pids} $!"
+done
+sleep 0.15
+for lpc in 1 2 3 4 5; do
+    cancel_req test-many-0000000${lpc} >> ext_access_stop.out
+done
+wait ${busy_pid} ${wait_pids}
+cat ext_access_stop_many_*.out ext_access_stop_busy.out >> ext_access_stop.out
+echo "--- cancel before the request arrives" >> ext_access_stop.out
+cancel_req test-early-000001 >> ext_access_stop.out
+exec_stop $':echo early\n' -H "X-Lnav-Request-Id: test-early-000001" >> ext_access_stop.out
+echo "--- an ID that is in use" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-dup-00000001" \
+    -H "X-Lnav-Timeout-Ms: 400" > ext_access_stop_dup.out &
+dup_pid=$!
+sleep 0.15
+exec_stop $':echo dup\n' -H "X-Lnav-Request-Id: test-dup-00000001" >> ext_access_stop.out
+wait ${dup_pid}
+cat ext_access_stop_dup.out >> ext_access_stop.out
+echo "--- the poll reports a running script's progress" >> ext_access_stop.out
+exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-progress-001" \
+    -H "X-Lnav-Timeout-Ms: 900" > ext_access_stop_progress.out &
+progress_pid=$!
+sleep 0.5
+# Only what doesn't depend on timing: whether lnav is busy, with what, and for
+# which request.
+poll_loading() {
+    curl -s \
+        -H "${api_key_header}" \
+        -H "Content-Type: application/json" \
+        --data-binary 'null' \
+        "${url}/api/poll" \
+        | sed -E 's/.*"loading":\{"active":([a-z]+),"step":"([^"]*)".*"request_id":"([^"]*)".*/active=\1 step=\2 request=\3/'
+    echo
+}
+poll_loading >> ext_access_stop.out
+wait ${progress_pid}
+cat ext_access_stop_progress.out >> ext_access_stop.out
+poll_loading >> ext_access_stop.out
+echo "--- a bad request_id" >> ext_access_stop.out
+curl -s -w ' %{http_code}\n' \
+    -H "${api_key_header}" \
+    -H "Content-Type: application/json" \
+    --data-binary '{"request_id":""}' \
+    "${url}/api/cancel" >> ext_access_stop.out
+echo "--- lnav still runs scripts" >> ext_access_stop.out
+exec_stop $':echo alive\n' >> ext_access_stop.out
+
+stop_lnav
 
 run_test cat ext_access_theme.status
 
@@ -275,9 +415,9 @@ run_test cat ext_access_headers.out
 
 check_output "unknown X-Lnav- headers are not refused?" <<EOF
 --- X-Lnav-Allow-Effect: read
-{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Allow-Effect","reason":"lnav would ignore it"} 400
+{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Allow-Effect","reason":"lnav would ignore it"} 400
 --- X-Lnav-Dry-Run: 1
-{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Dry-Run","reason":"lnav would ignore it"} 400
+{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Dry-Run","reason":"lnav would ignore it"} 400
 --- X-Lnav-Db-View: sharde
 {"help":"the only value is \"shared\"","msg":"invalid value for X-Lnav-Db-View: sharde","reason":"lnav would ignore the header"} 400
 --- x-lnav-allow-effects: read, output
@@ -289,6 +429,20 @@ hi
 --- X-Lnav-Var-n: MQ==
 hi
  200
+--- X-Lnav-Timeout-Ms: 0
+{"help":"the value is a number of milliseconds, from 1 to 4294967295","msg":"invalid value for X-Lnav-Timeout-Ms: 0","reason":"lnav would run the script without a time limit"} 400
+--- X-Lnav-Timeout-Ms: 1.5s
+{"help":"the value is a number of milliseconds, from 1 to 4294967295","msg":"invalid value for X-Lnav-Timeout-Ms: 1.5s","reason":"lnav would run the script without a time limit"} 400
+--- X-Lnav-Timeout-Ms: 5000
+hi
+ 200
+--- X-Lnav-Request-Id: req-1
+{"help":"use 16 to 128 printable ASCII characters, like a UUID","msg":"invalid value for X-Lnav-Request-Id: req-1","reason":"the ID is shorter than 16 characters"} 400
+--- X-Lnav-Request-Id: test id with spaces
+{"help":"use 16 to 128 printable ASCII characters, like a UUID","msg":"invalid value for X-Lnav-Request-Id: test id with spaces","reason":"the ID has characters other than printable ASCII"} 400
+--- X-Lnav-Request-Id: test-req-00000001
+hi
+ 200
 --- X-Lnav-Allow-Effects: read|X-Lnav-Allow-Effects: read, output, view, config
 {"help":"send the header once, with all of its values","msg":"header given more than once: X-Lnav-Allow-Effects","reason":"lnav would use only one of the values"} 400
 --- X-Lnav-Allow-Effects: read|x-lnav-allow-effects: read
@@ -297,4 +451,51 @@ hi
 {"help":"send the header once, with all of its values","msg":"header given more than once: X-Lnav-Db-View","reason":"lnav would use only one of the values"} 400
 --- poll with X-Lnav-Foo
 400
+EOF
+
+run_test cat ext_access_stop.out
+
+check_output "scripts are not stopped by a timeout or a cancel?" <<EOF
+--- timeout
+script-timed-out 504
+--- timeout after a command ran
+script-timed-out 504
+--- a fast script with a timeout
+n
+1
+ 200
+--- cancel while running
+{"state":"running"}
+script-cancelled 409
+--- cancel while queued behind another script
+{"state":"queued"}
+script-cancelled 409
+script-timed-out 504
+--- cancel while more requests wait than the server used to have threads for
+{"state":"queued"}
+{"state":"queued"}
+{"state":"queued"}
+{"state":"queued"}
+{"state":"queued"}
+script-cancelled 409
+script-cancelled 409
+script-cancelled 409
+script-cancelled 409
+script-cancelled 409
+script-timed-out 504
+--- cancel before the request arrives
+{"state":"unknown"}
+script-cancelled 409
+--- an ID that is in use
+bad-request-header 400
+script-timed-out 504
+--- the poll reports a running script's progress
+active=true step=Loading request=test-progress-001
+script-timed-out 504
+active=false step= request=
+--- a bad request_id
+{"help":"use 16 to 128 printable ASCII characters, like a UUID","msg":"invalid request_id: ","reason":"the ID is shorter than 16 characters"} 400
+--- lnav still runs scripts
+alive
+ 200
 EOF

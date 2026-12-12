@@ -190,6 +190,19 @@ Features:
   the other commands.  In the filters panel, `I` and `O` create
   them the same way.
 * A script sent to the external-access server's `/api/exec`
+  can be given a time limit with an `X-Lnav-Timeout-Ms` header.
+  A script that runs longer is stopped and the request fails
+  with a `script-timed-out` error (504).  A request with an
+  `X-Lnav-Request-Id` header can be stopped from another
+  connection with `POST /api/cancel`, whether it is running or
+  still waiting for another script, and fails with a
+  `script-cancelled` error (409).
+* The external-access server's `/api/poll` response has a
+  `loading` object with the progress the bottom status bar
+  shows (loading files, running SQL, caching, writing), along
+  with the `X-Lnav-Request-Id` of the script it's for, so a
+  client can show how far along its own scripts are.
+* A script sent to the external-access server's `/api/exec`
   can be limited to the effects listed in an
   `X-Lnav-Allow-Effects` header (e.g. `read, output, view`):
   commands with any other effect fail the request with a 403

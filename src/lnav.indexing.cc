@@ -33,6 +33,7 @@
 #include "lnav.indexing.hh"
 
 #include "all_logs_vtab.hh"
+#include "base/progress.hh"
 #include "bound_tags.hh"
 #include "ext.access.hh"
 #include "lnav.events.hh"
@@ -82,7 +83,7 @@ indexing_scan_progress(file_off_t off,
         return lnav::progress_result_t::interrupt;
     }
 
-    // update_loading() require()s that the offset not run past the total, and
+    // foreground_progress::update() require()s that the offset not run past the total, and
     // an aggregate can do exactly that: a file that grows after the fstat
     // that seeded its denominator indexes right past it.  The sources clamp
     // their sums for the same reason; this is the entry point that would
@@ -91,7 +92,7 @@ indexing_scan_progress(file_off_t off,
         off = total;
     }
 
-    lnav_data.ld_bottom_source.update_file_loading(off, total);
+    update_file_loading(off, total);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     if (lnav_data.ld_mode == ln_mode_t::FILES) {
         static auto& exec_phase = injector::get<lnav::exec_phase&>();
@@ -142,6 +143,17 @@ indexing_scan_progress(file_off_t off,
         lnav_data.ld_file_details_view.reload_data();
     }
     return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
+}
+
+void
+update_file_loading(file_off_t off, file_ssize_t total)
+{
+    auto& fp = lnav::foreground_progress::instance();
+
+    if (off == total && !fp.is_working()) {
+        return;
+    }
+    fp.update(lnav::foreground_progress::FILES_ID, "Loading", off, total);
 }
 
 lnav::progress_result_t

@@ -34,6 +34,8 @@
 #include "fmt/format.h"
 
 using namespace lnav::roles::literals;
+using namespace lnav::literals;
+using namespace std::chrono_literals;
 
 bottom_status_source::bottom_status_source()
 {
@@ -163,19 +165,16 @@ bottom_status_source::update_percent(listview_curses* lc)
     vis_line_t top = lc->get_top();
     vis_line_t bottom, height;
     unsigned long width;
-    double percent;
+    auto portion = 0_pct;
 
     lc->get_dimensions(height, width);
 
-    if (lc->get_inner_height() > 0) {
-        bottom = std::min(top + height - 1_vl, lc->get_inner_height() - 1_vl);
-        percent = (double) (bottom + 1);
-        percent /= (double) lc->get_inner_height();
-        percent *= 100.0;
-    } else {
-        percent = 0.0;
+    const auto inner_height = lc->get_inner_height();
+    if (inner_height > 0) {
+        bottom = std::min(top + height - 1_vl, inner_height - 1_vl);
+        portion = lnav::portion_of(bottom + 1_vl, inner_height);
     }
-    sf.set_value("%3d%% ", (int) percent);
+    sf.set_value(fmt::format(FMT_STRING("{:3}% "), portion));
 }
 
 bool
@@ -312,7 +311,7 @@ namespace {
 constexpr ssize_t LOADING_PROGRESS_WIDTH = 13;
 
 /** How long a load goes on before its progress is shown. */
-constexpr auto PROGRESS_DELAY = std::chrono::seconds{1};
+constexpr auto PROGRESS_DELAY = 1s;
 
 /**
  * How long the activity indicator stays after loading stops.  Appends to
@@ -320,60 +319,12 @@ constexpr auto PROGRESS_DELAY = std::chrono::seconds{1};
  * as soon as they start, so without this the indicator would flicker on
  * and off with each one.
  */
-constexpr auto ACTIVITY_LINGER = std::chrono::seconds{2};
+constexpr auto ACTIVITY_LINGER = 2s;
+
+/** How long each frame of the dots shown while working is drawn. */
+constexpr auto WORKING_FRAME = 150ms;
 
 }  // namespace
-
-void
-bottom_status_source::update_loading(file_off_t off,
-                                     file_ssize_t total,
-                                     const char* term,
-                                     bool quiet)
-{
-    require_ge(off, 0);
-    require_ge(total, off);
-
-    const auto now = std::chrono::steady_clock::now();
-    if (total == 0 || off == total) {
-        this->bss_load_percent = std::nullopt;
-    }
-    if (total == 0) {
-        if (this->bss_load_start && this->bss_progress_shown) {
-            this->bss_progress_end = now;
-        }
-        this->bss_load_start = std::nullopt;
-        this->bss_loading_quiet = false;
-        this->bss_load_working = false;
-    } else {
-        if (!this->bss_load_start) {
-            this->bss_load_start = now;
-        }
-        this->bss_loading_quiet = quiet;
-        this->bss_load_term = term;
-        this->bss_load_working = off == total;
-        if (off == total) {
-            this->bss_working_step += 1;
-        } else {
-            // off < total here, so this is always less than 100.
-            this->bss_load_percent = static_cast<uint8_t>(off * 100 / total);
-        }
-    }
-
-    this->update_activity();
-}
-
-void
-bottom_status_source::update_file_loading(file_off_t off, file_ssize_t total)
-{
-    if (off == total && !this->bss_load_start) {
-        // A pass over files that have not grown has nothing to load.
-        return;
-    }
-    if (off < total) {
-        this->bss_last_file_load = std::chrono::steady_clock::now();
-    }
-    this->update_loading(off, total);
-}
 
 bool
 bottom_status_source::has_recent_activity() const
@@ -381,7 +332,7 @@ bottom_status_source::has_recent_activity() const
     if (this->bss_paused) {
         return false;
     }
-    if (this->is_loading() && !this->bss_loading_quiet) {
+    if (this->is_loading() && !this->is_loading_quiet()) {
         return true;
     }
 
@@ -393,7 +344,7 @@ bottom_status_source::has_recent_activity() const
 bool
 bottom_status_source::update_activity()
 {
-    static const char* const DOTS[] = {
+    static constexpr const char* const DOTS[] = {
         "   ",
         ".  ",
         ".. ",
@@ -403,8 +354,27 @@ bottom_status_source::update_activity()
     };
     static constexpr auto DOTS_LEN = std::size(DOTS);
 
+    const auto now = std::chrono::steady_clock::now();
+    const auto was_loading = this->is_loading();
+    const auto prev_version = this->bss_load.tp_version;
+    this->bss_load = lnav::foreground_progress::instance().get();
+    // A run can start and finish between two refreshes, so a change in the
+    // version counts as files loading too.  Files only start loading when
+    // there is something new in them.
+    if (this->bss_load.tp_id == lnav::foreground_progress::FILES_ID
+        && (this->bss_load.tp_version != prev_version
+            || (this->is_loading()
+                && this->bss_load.tp_completed < this->bss_load.tp_total)))
+    {
+        this->bss_last_file_load = now;
+    }
+    if (was_loading && !this->is_loading() && this->bss_progress_shown) {
+        this->bss_progress_end = now;
+    }
+
     auto& sf = this->bss_fields[BSF_LOADING];
     const auto elapsed = this->get_load_elapsed();
+    const auto quiet = this->is_loading_quiet();
     auto value = attr_line_t();
     auto role = role_t::VCR_STATUS;
     auto cylon = false;
@@ -417,22 +387,23 @@ bottom_status_source::update_activity()
             < ACTIVITY_LINGER;
 
     this->bss_progress_shown = false;
+    // The work for an external-access script is not shown as the bullet,
+    // since it is quiet at first.
     if (this->is_loading()
-        && (this->bss_loading_quiet || elapsed.value() >= PROGRESS_DELAY))
+        && (!this->bss_load.tp_request_id.empty()
+            || elapsed.value() >= PROGRESS_DELAY))
     {
-        this->bss_progress_shown = !this->bss_loading_quiet;
-        cylon = !this->bss_loading_quiet;
-        role = this->bss_loading_quiet ? role_t::VCR_STATUS
-                                       : role_t::VCR_ACTIVE_STATUS2;
-        if (this->bss_load_working) {
-            value = attr_line_t(
-                fmt::format(FMT_STRING(" Working{}  "),
-                            DOTS[this->bss_working_step % DOTS_LEN]));
+        this->bss_progress_shown = !quiet;
+        cylon = !quiet;
+        role = quiet ? role_t::VCR_STATUS : role_t::VCR_ACTIVE_STATUS2;
+        const auto pct = this->get_load_portion();
+        if (pct) {
+            value = attr_line_t(fmt::format(
+                FMT_STRING(" {} {:2}% "), this->bss_load.tp_step, pct.value()));
         } else {
-            value = attr_line_t(
-                fmt::format(FMT_STRING(" {} {:2}% "),
-                            this->bss_load_term,
-                            this->bss_load_percent.value_or(0)));
+            value = attr_line_t(fmt::format(
+                FMT_STRING(" Working{}  "),
+                DOTS[(elapsed.value() / WORKING_FRAME) % DOTS_LEN]));
         }
     } else if (this->has_recent_activity()
                && (this->is_loading() || !follows_progress))

@@ -312,6 +312,9 @@ mod ffi {
         pub task_states: Vec<usize>,
         /// The `log_index.seq` from the previous response.  0 asks for a reset.
         pub log_index_seq: u64,
+        /// The `loading.seq` from the previous response, so the poll waits only
+        /// while what the bottom status bar shows hasn't changed.
+        pub loading_seq: u64,
         /// Identifies an editor client, like an IDE plugin, across polls.
         pub client_id: String,
         /// The directories, as lnav sees them, that the client can open files
@@ -357,12 +360,33 @@ mod ffi {
         pub changes: Vec<LogIndexChange>,
     }
 
+    /// What the bottom status bar's progress shows: lnav loading or indexing
+    /// files, running SQL, caching, or writing.
+    #[derive(Serialize, Default)]
+    struct LoadingState {
+        /// lnav is busy with one of those now.
+        pub active: bool,
+        /// What it's doing, as the bottom status bar says it: "Loading",
+        /// "Caching", "Writing".  Empty when it isn't busy.
+        pub step: String,
+        /// How far it has got, out of `total`; the percentage the bottom status
+        /// bar shows.  Equal to `total` when there's no way to tell.
+        pub completed: u64,
+        pub total: u64,
+        /// The `X-Lnav-Request-Id` of the external-access script lnav was
+        /// running when it got this far, or empty.
+        pub request_id: String,
+        /// Changes when any of the other fields does.
+        pub seq: u64,
+    }
+
     #[derive(Serialize)]
     struct PollResult {
         pub next_input: PollInput,
         pub background_tasks: Vec<ExtProgress>,
         pub log_index: LogIndexState,
         pub open_requests: Vec<OpenRequest>,
+        pub loading: LoadingState,
     }
 
     #[derive(Serialize)]
@@ -449,6 +473,11 @@ mod ffi {
             hdrs: String,
             vars: Vec<VarPair>,
         ) -> ExecResult;
+
+        /// Cancels the request with this `X-Lnav-Request-Id`, and says what it was
+        /// doing: `running`, `queued`, or `unknown`, for an ID that has no request,
+        /// which is then cancelled if it arrives within a few seconds.
+        fn cancel_external_command(id: String) -> String;
 
         fn get_static_file(path: &str, dst: &mut Vec<u8>);
 

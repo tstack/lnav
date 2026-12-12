@@ -102,6 +102,14 @@ size_t active_client_count();
  */
 void forget_clients();
 
+/**
+ * Wake the polling clients when lnav::foreground_progress starts, finishes,
+ * or starts something else, so they hear about it at once.  The progress in
+ * between is picked up by the polls, which come back every third of a second
+ * while lnav is busy.
+ */
+void watch_foreground_progress();
+
 }  // namespace lnav::ext
 
 #endif

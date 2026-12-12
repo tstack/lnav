@@ -1,5 +1,6 @@
 use crate::ffi::{
-    execute_external_command, get_static_file, longpoll, version_info, PollInput, VarPair,
+    cancel_external_command, execute_external_command, get_static_file, longpoll, version_info,
+    PollInput, VarPair,
 };
 use cookie::Cookie;
 use rouille::input::cookies;
@@ -19,6 +20,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::{error, fmt, thread};
 use uuid::Uuid;
+
+/// The server's threads; see `start_server`.
+const EXT_ACCESS_THREADS: usize = 16;
 
 static SERVER: LazyLock<Mutex<Option<(JoinHandle<()>, Sender<()>, u16)>>> =
     LazyLock::new(|| None.into());
@@ -161,7 +165,32 @@ fn script_var_name(header: &str) -> Option<&str> {
 }
 
 /// The `X-Lnav-` headers the server reads; `X-Lnav-Var-<name>` is matched by its prefix.
-const KNOWN_LNAV_HEADERS: [&str; 2] = ["X-Lnav-Db-View", "X-Lnav-Allow-Effects"];
+const KNOWN_LNAV_HEADERS: [&str; 4] = [
+    "X-Lnav-Db-View",
+    "X-Lnav-Allow-Effects",
+    "X-Lnav-Request-Id",
+    "X-Lnav-Timeout-Ms",
+];
+
+/// The shortest `X-Lnav-Request-Id`: an ID only has to be unique, but a short one, like `1`, is
+/// one that another client could pick too, and then a cancel could stop the wrong request.
+const MIN_REQUEST_ID_LEN: usize = 16;
+
+/// The longest `X-Lnav-Request-Id`.
+const MAX_REQUEST_ID_LEN: usize = 128;
+
+/// Why a request ID can't be used, or `None` when it can.
+fn request_id_error(id: &str) -> Option<&'static str> {
+    if id.len() < MIN_REQUEST_ID_LEN {
+        Some("the ID is shorter than 16 characters")
+    } else if id.len() > MAX_REQUEST_ID_LEN {
+        Some("the ID is longer than 128 characters")
+    } else if !id.chars().all(|c| c.is_ascii_graphic()) {
+        Some("the ID has characters other than printable ASCII")
+    } else {
+        None
+    }
+}
 
 /// A 400 response for an `X-Lnav-` header this lnav doesn't know, or a value it can't use, or
 /// `None` when they're all fine.  A client sending a header lnav would ignore, like one added in a
@@ -206,6 +235,25 @@ fn check_lnav_headers(request: &Request) -> Option<Response> {
                 format!("invalid value for X-Lnav-Db-View: {}", value),
                 "lnav would ignore the header",
                 "the only value is \"shared\"".to_string(),
+            ))
+        } else if name.eq_ignore_ascii_case("X-Lnav-Timeout-Ms")
+            && !value.parse::<u32>().is_ok_and(|ms| ms > 0)
+        {
+            Some((
+                format!("invalid value for X-Lnav-Timeout-Ms: {}", value),
+                "lnav would run the script without a time limit",
+                "the value is a number of milliseconds, from 1 to 4294967295".to_string(),
+            ))
+        } else if let Some(why) =
+            request_id_error(value).filter(|_| name.eq_ignore_ascii_case("X-Lnav-Request-Id"))
+        {
+            Some((
+                format!("invalid value for X-Lnav-Request-Id: {}", value),
+                why,
+                format!(
+                    "use {} to {} printable ASCII characters, like a UUID",
+                    MIN_REQUEST_ID_LEN, MAX_REQUEST_ID_LEN
+                ),
             ))
         } else {
             None
@@ -260,6 +308,31 @@ fn do_exec(request: &Request) -> Response {
         };
         Response::json(&res.error).with_status_code(status)
     }
+}
+
+#[derive(serde::Deserialize)]
+struct CancelInput {
+    request_id: String,
+}
+
+/// Cancels a script sent with an `X-Lnav-Request-Id`.  It runs on the server's thread,
+/// not lnav's main thread, which is busy running the script.
+fn do_cancel(request: &Request) -> Response {
+    let body: CancelInput = try_or_400!(input::json_input(request));
+    if let Some(why) = request_id_error(&body.request_id) {
+        return Response::json(&serde_json::json!({
+            "msg": format!("invalid request_id: {}", body.request_id),
+            "reason": why,
+            "help": format!(
+                "use {} to {} printable ASCII characters, like a UUID",
+                MIN_REQUEST_ID_LEN, MAX_REQUEST_ID_LEN
+            ),
+        }))
+        .with_status_code(400);
+    }
+    let state = cancel_external_command(body.request_id);
+
+    Response::json(&serde_json::json!({ "state": state }))
 }
 
 fn do_poll(request: &Request) -> Response {
@@ -356,6 +429,13 @@ pub fn start_server(port: u16, api_key: String) -> Result<u16, Box<dyn Error + S
                 )
             },
 
+            (POST) (/api/cancel) => {
+                accept!(request,
+                    "application/json" => do_cancel(request),
+                    "*/*" => Response::empty_406(),
+                )
+            },
+
             (POST) (/api/poll) => {
                 accept!(request,
                     "application/json" => do_poll(request),
@@ -366,7 +446,11 @@ pub fn start_server(port: u16, api_key: String) -> Result<u16, Box<dyn Error + S
             _ => do_static(request)
         )
     })?
-    .pool_size(4);
+    // Each request holds a thread until it's answered: a long-poll for up to ten seconds, a
+    // script until it ends.  Scripts still run one at a time on lnav's main thread, so more
+    // threads only let more clients wait at once, and leave one free for a POST /api/cancel
+    // while every client is polling and has a script running.
+    .pool_size(EXT_ACCESS_THREADS);
     let retval = server.server_addr().port();
     let handle = thread::spawn(move || {
         while rx.try_recv().is_err() {

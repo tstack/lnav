@@ -1092,6 +1092,7 @@ namespace lnav_rs_ext {
   struct OpenRequest;
   struct LogIndexChange;
   struct LogIndexState;
+  struct LoadingState;
   struct PollResult;
   struct ExecError;
   struct ExecResult;
@@ -1327,6 +1328,9 @@ struct PollInput final {
   ::rust::Vec<::std::size_t> task_states;
   // The `log_index.seq` from the previous response.  0 asks for a reset.
   ::std::uint64_t log_index_seq CXX_DEFAULT_VALUE(0);
+  // The `loading.seq` from the previous response, so the poll waits only
+  // while what the bottom status bar shows hasn't changed.
+  ::std::uint64_t loading_seq CXX_DEFAULT_VALUE(0);
   // Identifies an editor client, like an IDE plugin, across polls.
   ::rust::String client_id;
   // The directories, as lnav sees them, that the client can open files
@@ -1385,6 +1389,30 @@ struct LogIndexState final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LogIndexState
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
+// What the bottom status bar's progress shows: lnav loading or indexing
+// files, running SQL, caching, or writing.
+struct LoadingState final {
+  // lnav is busy with one of those now.
+  bool active CXX_DEFAULT_VALUE(false);
+  // What it's doing, as the bottom status bar says it: "Loading",
+  // "Caching", "Writing".  Empty when it isn't busy.
+  ::rust::String step;
+  // How far it has got, out of `total`; the percentage the bottom status
+  // bar shows.  Equal to `total` when there's no way to tell.
+  ::std::uint64_t completed CXX_DEFAULT_VALUE(0);
+  ::std::uint64_t total CXX_DEFAULT_VALUE(0);
+  // The `X-Lnav-Request-Id` of the external-access script lnav was
+  // running when it got this far, or empty.
+  ::rust::String request_id;
+  // Changes when any of the other fields does.
+  ::std::uint64_t seq CXX_DEFAULT_VALUE(0);
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$PollResult
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$PollResult
 struct PollResult final {
@@ -1392,6 +1420,7 @@ struct PollResult final {
   ::rust::Vec<::lnav_rs_ext::ExtProgress> background_tasks;
   ::lnav_rs_ext::LogIndexState log_index;
   ::rust::Vec<::lnav_rs_ext::OpenRequest> open_requests;
+  ::lnav_rs_ext::LoadingState loading;
 
   using IsRelocatable = ::std::true_type;
 };
@@ -1585,6 +1614,11 @@ void lnav_rs_ext$cxxbridge1$206$notify_completion() noexcept {
 void lnav_rs_ext$cxxbridge1$206$execute_external_command(::rust::String const *src, ::rust::String const *cmd, ::rust::String const *hdrs, ::rust::Vec<::lnav_rs_ext::VarPair> const *vars, ::lnav_rs_ext::ExecResult *return$) noexcept {
   ::lnav_rs_ext::ExecResult (*execute_external_command$)(::rust::String, ::rust::String, ::rust::String, ::rust::Vec<::lnav_rs_ext::VarPair>) = ::lnav_rs_ext::execute_external_command;
   new (return$) ::lnav_rs_ext::ExecResult(execute_external_command$(::rust::String(::rust::unsafe_bitcopy, *src), ::rust::String(::rust::unsafe_bitcopy, *cmd), ::rust::String(::rust::unsafe_bitcopy, *hdrs), ::rust::Vec<::lnav_rs_ext::VarPair>(::rust::unsafe_bitcopy, *vars)));
+}
+
+void lnav_rs_ext$cxxbridge1$206$cancel_external_command(::rust::String const *id, ::rust::String *return$) noexcept {
+  ::rust::String (*cancel_external_command$)(::rust::String) = ::lnav_rs_ext::cancel_external_command;
+  new (return$) ::rust::String(cancel_external_command$(::rust::String(::rust::unsafe_bitcopy, *id)));
 }
 
 void lnav_rs_ext$cxxbridge1$206$get_static_file(::rust::Str path, ::rust::Vec<::std::uint8_t> &dst) noexcept {

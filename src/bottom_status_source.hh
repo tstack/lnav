@@ -37,6 +37,7 @@
 #include <string>
 #include <tuple>
 
+#include "base/progress.hh"
 #include "grep_proc.hh"
 #include "statusview_curses.hh"
 #include "textview_curses.hh"
@@ -90,44 +91,28 @@ public:
     bool update_hits(textview_curses* tc);
 
     /**
-     * Record how far along the current operation is.  A total of zero
-     * means nothing is loading.
-     *
-     * @param quiet Draw the field in the regular status bar style, without
-     * the animation, for an operation that should not draw attention to
-     * itself yet.
-     */
-    void update_loading(file_off_t off,
-                        file_ssize_t total,
-                        const char* term = "Loading",
-                        bool quiet = false);
-
-    /**
-     * Update the loading field for the indexing of files.  Unlike other
-     * operations, the activity indicator stays up for a moment after files
-     * load, so that it does not flicker while a file is being followed.
-     */
-    void update_file_loading(file_off_t off, file_ssize_t total);
-
-    /**
      * Draw the loading field for the current time.  A load starts out as a
      * pulsing bullet and only shows its progress once it has gone on for a
      * while.  The bullet stays for a moment after loading stops, so the
      * short loads of a file that is being followed do not make it flicker.
-     * Called on every refresh of the status bars, since what is drawn
-     * changes with time as well as with the loading.
+     * The loading is read from lnav::foreground_progress.  Called on every
+     * refresh of the status bars, since what is drawn changes with time as
+     * well as with the loading.
      *
      * @return True if the field changed.
      */
     bool update_activity();
 
     /** @return True if something is loading. */
-    bool is_loading() const { return this->bss_load_start.has_value(); }
+    bool is_loading() const
+    {
+        return this->bss_load.tp_status == lnav::progress_status_t::working;
+    }
 
     /** @return True if the current load should not draw attention yet. */
     bool is_loading_quiet() const
     {
-        return this->is_loading() && this->bss_loading_quiet;
+        return this->bss_load.is_quiet(std::chrono::steady_clock::now());
     }
 
     /**
@@ -145,19 +130,23 @@ public:
     /** @return How long the current load has been going, if there is one. */
     std::optional<std::chrono::steady_clock::duration> get_load_elapsed() const
     {
-        if (!this->bss_load_start) {
+        if (!this->is_loading()) {
             return std::nullopt;
         }
-        return std::chrono::steady_clock::now() - this->bss_load_start.value();
+        return std::chrono::steady_clock::now()
+            - this->bss_load.tp_status_change_time;
     }
 
     /**
      * @return How far along the loading is, if the loading field is showing
      * a percentage.
      */
-    std::optional<uint8_t> get_load_percent() const
+    std::optional<lnav::portion_t> get_load_portion() const
     {
-        return this->bss_load_percent;
+        if (!this->is_loading()) {
+            return std::nullopt;
+        }
+        return this->bss_load.portion();
     }
 
     /** @return True if the view is paused and not loading new data. */
@@ -177,20 +166,11 @@ private:
     static constexpr size_t HIT_COUNT_FADE_TICKS = 300;
 
     int bss_hit_spinner{0};
-    /** How far along the loading is, in [0, 100), when it is known. */
-    std::optional<uint8_t> bss_load_percent;
-    /** The frame of the animation shown while working. */
-    size_t bss_working_step{0};
-    bool bss_loading_quiet{false};
     bool bss_paused{false};
-    /** When the current load started, if something is loading. */
-    std::optional<std::chrono::steady_clock::time_point> bss_load_start;
+    /** What lnav::foreground_progress said at the last update_activity(). */
+    lnav::task_progress bss_load;
     /** When files were last seen loading. */
     std::optional<std::chrono::steady_clock::time_point> bss_last_file_load;
-    /** What the current load is doing, like "Loading". */
-    const char* bss_load_term{"Loading"};
-    /** True if the current load is done and only finishing up. */
-    bool bss_load_working{false};
     /** True if the loading field shows progress instead of the bullet. */
     bool bss_progress_shown{false};
     /**

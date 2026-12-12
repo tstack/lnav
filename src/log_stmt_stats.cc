@@ -3669,17 +3669,17 @@ step(std::chrono::steady_clock::time_point deadline)
     // progress and CTRL+] can stop it.
     if (!work.empty() && !sm.sm_caching_interrupted) {
         auto cache_progress = [](file_off_t off, file_off_t total) {
+            auto& fp = lnav::foreground_progress::instance();
+            if (total > 0 && off < total) {
+                fp.update("stmt-cache", "Caching", off, total);
+            } else {
+                fp.update("stmt-cache", "Caching", 1, 1);
+            }
             if (lnav_data.ld_window == nullptr) {
                 return lnav::progress_result_t::ok;
             }
             if (!lnav_data.ld_looping) {
                 return lnav::progress_result_t::interrupt;
-            }
-            if (total > 0 && off < total) {
-                lnav_data.ld_bottom_source.update_loading(
-                    off, total, "Caching");
-            } else {
-                lnav_data.ld_bottom_source.update_loading(1, 1, "Caching");
             }
             lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
             return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
@@ -3693,8 +3693,8 @@ step(std::chrono::steady_clock::time_point deadline)
                 log_info("caching interrupted, mapping without the cache");
                 sm.sm_caching_interrupted = true;
             }
+            lnav::foreground_progress::instance().finish();
             if (lnav_data.ld_window != nullptr) {
-                lnav_data.ld_bottom_source.update_loading(0, 0);
                 lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
             }
         }

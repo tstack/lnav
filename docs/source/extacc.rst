@@ -128,6 +128,29 @@ The following routes are available:
   Without the header, a script can do anything.  A header that names an
   unknown effect, or that lnav can't read, fails the request.
 
+  lnav runs one script at a time, and a script keeps running even after
+  its client stops waiting for it, so a slow script delays every request
+  after it.  To limit how long a script may take, send an
+  :code:`X-Lnav-Timeout-Ms` header with the number of milliseconds.  The
+  time counts from when lnav received the request, including any time it
+  waited for other scripts to finish.  A script that runs longer is
+  stopped and the request fails with a :code:`script-timed-out` error and
+  a 504.  The error's reason says how long the script waited and how long
+  it ran.
+
+  To be able to stop a script at any time, like when its results are no
+  longer needed, send an :code:`X-Lnav-Request-Id` header with an ID of 16
+  to 128 printable ASCII characters, like a UUID, and use
+  :code:`POST /api/cancel` (below).  A cancelled script fails with a
+  :code:`script-cancelled` error and a 409.  A request whose ID is the same
+  as one that is still waiting or running fails with a 400.
+
+  SQL is stopped while it runs, within a few milliseconds; other commands
+  are stopped before the next one starts.  A single SQL function that takes
+  a long time on its own is stopped when it returns.  As with any failed
+  request, the commands before the one that was stopped have already run,
+  and the output of a stopped script is not returned.
+
   When the request fails, the response is a JSON object with the
   :code:`type`, :code:`msg`, :code:`reason`, and :code:`help` for the error.
   The :code:`type` is a name that says what kind of error it was, like
@@ -143,6 +166,25 @@ The following routes are available:
   :code:`script-failed`, with a 422.  The commands before the one that failed
   have already run.  A header that lnav doesn't read, or that is given more
   than once, fails the request with a 400 before anything is run.
+
+* | :code:`POST /api/cancel`
+  | :code:`Content-Type: application/json`
+
+  Stop a script that was sent to :code:`/api/exec` with an
+  :code:`X-Lnav-Request-Id` header.  The body is an object with the
+  :code:`request_id`, e.g. :code:`{"request_id": "5d0c…"}`.  The response is
+  an object with the :code:`state` the request was in:
+
+  * :code:`running` - The script was running and is being stopped.
+  * :code:`queued` - The script was waiting for another one to finish, and
+    will not run.
+  * :code:`unknown` - lnav has no request with that ID: it finished
+    already, or it hasn't arrived yet.  Since the two requests travel
+    separately, a request with that ID that arrives in the next ten seconds
+    is cancelled without running.
+
+  The cancel request is answered right away; the :code:`/api/exec` request
+  returns its error once the script has stopped.
 
 * | :code:`POST /api/poll`
   | :code:`Content-Type: application/json`
@@ -186,6 +228,30 @@ The following routes are available:
       have a :code:`from_row` equal to the previous row count.  A rebuild
       or filter change starts earlier, possibly at zero.
   * :code:`open_requests` - Files for an editor client to open; see below.
+  * :code:`loading` - What the progress in the bottom status bar shows: lnav
+    loading or indexing files, running SQL, caching, or writing.  It contains:
+
+    * :code:`active` - Whether lnav is busy with one of those now.
+    * :code:`step` - What it's doing, as the status bar says it:
+      :code:`Loading`, :code:`Caching`, or :code:`Writing`.  Empty when it's
+      not busy.
+    * :code:`completed` and :code:`total` - How far it has got, which the
+      status bar shows as a percentage.  :code:`completed` equals
+      :code:`total` when there's no way to tell.  For SQL, it's how far the
+      query has got through the LOG view's lines, which says little about a
+      query that doesn't read them in order.
+    * :code:`request_id` - The :code:`X-Lnav-Request-Id` of the
+      :code:`/api/exec` script that lnav was running, so a client can show the
+      progress of its own scripts.  A script sent without one is given an ID
+      that starts with :code:`lnav-`, which is too short to be a client's.
+      Empty if no script was running.
+    * :code:`seq` - Changes when any of the others does.  The
+      :code:`loading_seq` in :code:`next_input` is the one from the previous
+      response, and the poll returns once it changes.
+
+    Starting and finishing are reported at once, and the progress in between a
+    few times a second.  SQL from a script is only reported once it has run
+    for a moment, as the status bar does.
 
   An editor, like an IDE plugin, can ask to open the files that lnav would
   otherwise pass to an :ref:`external editor<config_external_editor>`
@@ -232,8 +298,9 @@ The following routes are available:
   than once also fails with a 400, since lnav would use only one of the
   values; list all of the effects in a single :code:`X-Lnav-Allow-Effects`
   header instead.  The headers lnav reads are
-  :code:`X-Lnav-Var-<name>`, :code:`X-Lnav-Db-View`, and
-  :code:`X-Lnav-Allow-Effects`, matched without regard to case.
+  :code:`X-Lnav-Var-<name>`, :code:`X-Lnav-Db-View`,
+  :code:`X-Lnav-Allow-Effects`, :code:`X-Lnav-Request-Id`, and
+  :code:`X-Lnav-Timeout-Ms`, matched without regard to case.
 
 Apps
 ----

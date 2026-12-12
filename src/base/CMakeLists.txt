@@ -86,6 +86,7 @@ add_library(
         parallel_for.hh
         paths.hh
         piper.file.hh
+        portion.hh
         progress.hh
         relative_time.hh
         result.h

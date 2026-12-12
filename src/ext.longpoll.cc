@@ -27,10 +27,12 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <list>
 #include <map>
+#include <utility>
 
 #include "ext.longpoll.hh"
 
@@ -82,10 +84,68 @@ struct open_request {
     bool or_delivered{false};
 };
 
+/**
+ * What the poll's "loading" reports, a copy of lnav::foreground_progress
+ * that is refreshed at most every LOADING_PUBLISH_INTERVAL while only the
+ * progress changes.
+ */
+struct loading_state {
+    bool ls_active{false};
+    std::string ls_step;
+    uint64_t ls_completed{0};
+    uint64_t ls_total{0};
+    std::string ls_request_id;
+    uint64_t ls_seq{0};
+    std::chrono::steady_clock::time_point ls_published;
+};
+
+/**
+ * How often progress, as opposed to starting or finishing, is sent to the
+ * pollers: each change wakes them all, and each of them polls again.
+ */
+constexpr auto LOADING_PUBLISH_INTERVAL = std::chrono::milliseconds(250);
+
 struct pollers {
     std::list<PollInput> p_pollers;
     lnav::ext::view_states p_latest_state;
     std::condition_variable p_condvar;
+
+    loading_state p_loading;
+
+    /**
+     * Copy lnav::foreground_progress into p_loading.  Starting, finishing,
+     * or starting something else is copied at once, the progress in between
+     * only every LOADING_PUBLISH_INTERVAL, since each change makes every
+     * client poll again.
+     */
+    void refresh_loading()
+    {
+        const auto tp = lnav::foreground_progress::instance().get();
+        const auto active = tp.tp_status == lnav::progress_status_t::working;
+        const auto now = std::chrono::steady_clock::now();
+        auto& ls = this->p_loading;
+        const auto& step = active ? tp.tp_step : std::string();
+        const auto& request_id = active ? tp.tp_request_id : std::string();
+        const auto changed = ls.ls_active != active || ls.ls_step != step
+            || ls.ls_request_id != request_id;
+
+        if (!changed) {
+            if (!active
+                || (ls.ls_completed == tp.tp_completed
+                    && ls.ls_total == tp.tp_total)
+                || now - ls.ls_published < LOADING_PUBLISH_INTERVAL)
+            {
+                return;
+            }
+        }
+        ls.ls_active = active;
+        ls.ls_step = step;
+        ls.ls_completed = active ? tp.tp_completed : 0;
+        ls.ls_total = active ? tp.tp_total : 0;
+        ls.ls_request_id = request_id;
+        ls.ls_seq += 1;
+        ls.ls_published = now;
+    }
 
     std::map<std::string, editor_client> p_editors;
     std::map<std::string, poller_client> p_clients;
@@ -119,6 +179,7 @@ longpoll(const PollInput& pi)
         0,
     };
     auto log_index = LogIndexState{};
+    auto loading = LoadingState{};
     auto timeout = 10000ms;
 
     {
@@ -131,6 +192,9 @@ longpoll(const PollInput& pi)
                 break;
             }
         }
+    }
+    if (lnav::foreground_progress::instance().is_working()) {
+        timeout = 333ms;
     }
 
     ::rust::Vec<OpenRequest> open_requests;
@@ -181,6 +245,7 @@ longpoll(const PollInput& pi)
                 return req.or_client == client_id && req.or_id <= last_event_id;
             });
         }
+        p->refresh_loading();
         auto views_are_same = pi.view_states.log == p->p_latest_state.vs_log
             && pi.view_states.log_selection
                 == p->p_latest_state.vs_log_selection
@@ -188,7 +253,8 @@ longpoll(const PollInput& pi)
             && pi.view_states.fields == p->p_latest_state.vs_fields
             && pi.view_states.marks == p->p_latest_state.vs_marks
             && pi.view_states.notes == p->p_latest_state.vs_notes
-            && pi.log_index_seq == p->p_latest_state.vs_log_index_seq;
+            && pi.log_index_seq == p->p_latest_state.vs_log_index_seq
+            && pi.loading_seq == p->p_loading.ls_seq;
         auto tasks_are_same = true;
 
         {
@@ -260,6 +326,16 @@ longpoll(const PollInput& pi)
             ::rust::String::lossy(p->p_latest_state.vs_marks),
             ::rust::String::lossy(p->p_latest_state.vs_notes),
         };
+
+        p->refresh_loading();
+        const auto& ls = p->p_loading;
+        pi_retval.loading_seq = ls.ls_seq;
+        loading.active = ls.ls_active;
+        loading.step = ::rust::String::lossy(ls.ls_step);
+        loading.completed = ls.ls_completed;
+        loading.total = ls.ls_total;
+        loading.request_id = ::rust::String::lossy(ls.ls_request_id);
+        loading.seq = ls.ls_seq;
 
         const auto& latest = p->p_latest_state;
         pi_retval.log_index_seq = latest.vs_log_index_seq;
@@ -337,6 +413,7 @@ longpoll(const PollInput& pi)
         std::move(bt_out),
         std::move(log_index),
         std::move(open_requests),
+        std::move(loading),
     };
 }
 
@@ -529,6 +606,17 @@ forget_clients()
 {
 #ifdef HAVE_RUST_DEPS
     lnav_rs_ext::POLLERS.writeAccess<std::unique_lock>()->p_clients.clear();
+#endif
+}
+
+void
+watch_foreground_progress()
+{
+#ifdef HAVE_RUST_DEPS
+    lnav::foreground_progress::instance().fp_on_change = [] {
+        auto p = lnav_rs_ext::POLLERS.writeAccess<std::unique_lock>();
+        p->p_condvar.notify_all();
+    };
 #endif
 }
 

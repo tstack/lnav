@@ -42,6 +42,7 @@
 #include "base/itertools.hh"
 #include "base/itertools.similar.hh"
 #include "base/paths.hh"
+#include "base/progress.hh"
 #include "base/string_util.hh"
 #include "base/time_util.hh"
 #include "bound_tags.hh"
@@ -74,35 +75,23 @@ exec_context INIT_EXEC_CONTEXT;
 static sig_atomic_t sql_counter = 0;
 
 /**
- * How much of the progress display a running query gets.  The display draws
- * attention to itself, which is right for a query the user is waiting on,
- * but the queries that an external-access client sends while polling show up
- * unbidden and are usually over in a moment.  For those, the display is
- * built up in stages so that short queries do not make the screen flash and
- * longer ones still explain why lnav is not responding.
+ * How long an external query runs before its progress is reported, in UI
+ * timer ticks.  The queries that an external-access client sends while
+ * polling show up unbidden and are usually over in a moment, so short ones
+ * should not make the screen flash.  Once it is reported, the progress is
+ * quiet for lnav::task_progress::QUIET_PERIOD before the views are
+ * disabled, so longer ones still explain why lnav is not responding.
  */
-enum class sql_progress_stage_t {
-    /** Nothing is shown yet. */
-    hidden,
-    /** Only the loading field, in the regular status bar style. */
-    quiet,
-    /** The views are disabled and the loading field is animated. */
-    full,
-};
-
-/** How many UI timer ticks an external query runs before each stage. */
-static constexpr size_t SQL_PROGRESS_QUIET_TICKS = 2;
-static constexpr size_t SQL_PROGRESS_FULL_TICKS = 10;
-static sig_atomic_t sql_progress_quiet_at = 0;
-static sig_atomic_t sql_progress_full_at = 0;
+static constexpr size_t SQL_PROGRESS_HIDDEN_TICKS = 2;
+static sig_atomic_t sql_progress_shown_at = 0;
 static bool sql_progress_started = false;
 
 /**
- * @return The stage to draw the progress display in, or nullopt if it does
- * not need to be drawn right now.  The stages are timed with UI timer ticks
- * instead of with a clock since this is called every few SQLite instructions.
+ * @return True if the progress should be reported right now.  The delay is
+ * timed with UI timer ticks instead of with a clock since this is called
+ * every few SQLite instructions.
  */
-static std::optional<sql_progress_stage_t>
+static bool
 sql_progress_due()
 {
     auto& timer = ui_periodic_timer::singleton();
@@ -114,42 +103,29 @@ sql_progress_due()
         if (lnav_data.ld_exec_context
                 .get_provenance<exec_context::external_access>())
         {
-            timer.start_fade(sql_progress_quiet_at, SQL_PROGRESS_QUIET_TICKS);
-            timer.start_fade(sql_progress_full_at, SQL_PROGRESS_FULL_TICKS);
+            timer.start_fade(sql_progress_shown_at, SQL_PROGRESS_HIDDEN_TICKS);
         } else {
-            sql_progress_quiet_at = 0;
-            sql_progress_full_at = 0;
+            sql_progress_shown_at = 0;
         }
     }
 
-    auto stage = sql_progress_stage_t::hidden;
-    if (timer.fade_diff(sql_progress_full_at) == 0) {
-        stage = sql_progress_stage_t::full;
-    } else if (timer.fade_diff(sql_progress_quiet_at) == 0) {
-        stage = sql_progress_stage_t::quiet;
-    }
-
-    // sql_counter is only advanced once something is drawn, which is what
+    // sql_counter is only advanced once something is reported, which is what
     // sql_progress_finished() checks to see if there is anything to undo.
-    if (stage == sql_progress_stage_t::hidden
-        || !timer.time_to_update(sql_counter))
-    {
-        return std::nullopt;
-    }
-
-    return stage;
+    return timer.fade_diff(sql_progress_shown_at) == 0
+        && timer.time_to_update(sql_counter);
 }
 
 /**
- * Get the UI ready for a progress update in the given stage.
- *
- * @return True if the loading field should be drawn in the quiet style.
+ * Get the UI ready for a progress update, disabling the views once the
+ * progress is no longer quiet.
  */
-static bool
-prepare_sql_progress(sql_progress_stage_t stage)
+static void
+prepare_sql_progress()
 {
-    if (stage != sql_progress_stage_t::full) {
-        return true;
+    if (lnav::foreground_progress::instance().get().is_quiet(
+            std::chrono::steady_clock::now()))
+    {
+        return;
     }
 
     auto* breadcrumb_view = injector::get<breadcrumb_curses*>();
@@ -157,38 +133,38 @@ prepare_sql_progress(sql_progress_stage_t stage)
     lnav_data.ld_status[LNS_TOP].set_enabled(false);
     lnav_data.ld_view_stack.top() | [](auto* tc) { tc->set_enabled(false); };
     lnav::prompt::get().p_editor.clear_alt_value();
-    return false;
 }
 
 int
 sql_progress(const log_cursor_summary& lc)
 {
+    if (lnav_data.ld_window != nullptr && !lnav_data.ld_looping) {
+        return 1;
+    }
+
+    if (!sql_progress_due()) {
+        return 0;
+    }
+
+    ssize_t total = lnav_data.ld_log_source.text_line_count();
+    off_t off = lc.lcs_curr_line;
+
+    if (off >= 0 && off <= total) {
+        lnav::foreground_progress::instance().update(
+            "sql", "Loading", off, total);
+    }
     if (lnav_data.ld_window == nullptr) {
         return 0;
     }
 
-    if (!lnav_data.ld_looping) {
+    prepare_sql_progress();
+    lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
+    // The refresh also checks for CTRL+], so a query can be cancelled while
+    // the progress is quiet, before the hint is shown.
+    auto refresh_res
+        = lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
+    if (refresh_res == lnav::progress_result_t::interrupt) {
         return 1;
-    }
-
-    auto stage = sql_progress_due();
-    if (stage) {
-        auto quiet = prepare_sql_progress(stage.value());
-        ssize_t total = lnav_data.ld_log_source.text_line_count();
-        off_t off = lc.lcs_curr_line;
-
-        if (off >= 0 && off <= total) {
-            lnav_data.ld_bottom_source.update_loading(
-                off, total, "Loading", quiet);
-            lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
-        }
-        // The refresh also checks for CTRL+], so a query can be cancelled
-        // in the quiet stage, before the hint is shown.
-        auto refresh_res
-            = lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
-        if (refresh_res == lnav::progress_result_t::interrupt) {
-            return 1;
-        }
     }
 
     return 0;
@@ -205,15 +181,14 @@ sql_cache_progress(file_off_t off, file_off_t total)
         return lnav::progress_result_t::interrupt;
     }
 
-    auto stage = sql_progress_due();
-    if (stage) {
-        auto quiet = prepare_sql_progress(stage.value());
+    if (sql_progress_due()) {
+        auto& fp = lnav::foreground_progress::instance();
         if (total > 0 && off < total) {
-            lnav_data.ld_bottom_source.update_loading(
-                off, total, "Caching", quiet);
+            fp.update("sql", "Caching", off, total);
         } else {
-            lnav_data.ld_bottom_source.update_loading(1, 1, "Loading", quiet);
+            fp.update("sql", "Loading", 1, 1);
         }
+        prepare_sql_progress();
         lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
         return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
     }
@@ -231,6 +206,7 @@ sql_progress_finished()
 
     sql_counter = 0;
 
+    lnav::foreground_progress::instance().finish();
     if (lnav_data.ld_window == nullptr) {
         return;
     }
@@ -239,7 +215,6 @@ sql_progress_finished()
     breadcrumb_view->set_enabled(true);
     lnav_data.ld_status[LNS_TOP].set_enabled(true);
     lnav_data.ld_view_stack.top() | [](auto* tc) { tc->set_enabled(true); };
-    lnav_data.ld_bottom_source.update_loading(0, 0);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
     lnav_data.ld_views[LNV_DB].redo_search();

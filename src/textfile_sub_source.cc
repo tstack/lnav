@@ -1036,7 +1036,7 @@ textfile_sub_source::prescan_files(textfile_sub_source::scan_callback& callback,
                 // the total as two separate stores, so the pair seen here can
                 // be a fresh offset next to a stale total; the sum is clamped
                 // because running past the denominator would trip the
-                // require() in update_loading().
+                // require() in foreground_progress::update().
                 const auto file_total
                     = prog.ip_total.load(std::memory_order_relaxed);
                 const auto file_off
@@ -1078,8 +1078,7 @@ textfile_sub_source::prescan_files(textfile_sub_source::scan_callback& callback,
     if (ticked) {
         // parallel_for_each stops ticking the moment the last worker
         // finishes, so the bar is left showing whatever the final tick gave
-        // it -- and both of update_loading()'s non-empty branches turn the
-        // cylon on.  The serial observer clears the field when a file is
+        // it -- and any progress that is not finished turns the cylon on.  The serial observer clears the field when a file is
         // done; this is the equivalent for a pass.
         callback.scan_progress(0, 0, {});
     }

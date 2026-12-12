@@ -87,7 +87,9 @@ drive_tailer_CPPFLAGS = \
     -I$(srcdir)/../fmtlib \
 	-I$(top_srcdir)/src/third-party/date/include \
 	-I$(top_srcdir)/src/third-party/notcurses/include \
-    -I$(top_srcdir)/src/third-party/scnlib/include
+    -I$(top_srcdir)/src/third-party/scnlib/include \
+	-I$(top_srcdir)/src/third-party/type_safe/include \
+	-I$(top_srcdir)/src/third-party/debug_assert
 
 drive_tailer_SOURCES = \
     drive_tailer.cc

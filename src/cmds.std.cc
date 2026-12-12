@@ -47,6 +47,7 @@
 #include "base/itertools.hh"
 #include "base/lnav.tz.hh"
 #include "base/paths.hh"
+#include "base/progress.hh"
 #include "base/relative_time.hh"
 #include "base/string_util.hh"
 #include "bound_tags.hh"
@@ -2355,7 +2356,7 @@ com_summarize(exec_context& ec,
             }
         }
 
-        lnav_data.ld_bottom_source.update_loading(0, 0);
+        lnav::foreground_progress::instance().finish();
         lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     }
 
@@ -3240,7 +3241,7 @@ sql_prompt(std::vector<std::string>& args)
         "See " ANSI_BOLD("https://docs.lnav.org/en/latest/"
                          "sqlext.html") " for more details");
     rl_set_help();
-    lnav_data.ld_bottom_source.update_loading(0, 0);
+    lnav::foreground_progress::instance().finish();
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
 
     if (tc == &log_view) {
@@ -3269,7 +3270,7 @@ user_prompt(std::vector<std::string>& args)
     prompt.focus_for(
         *tc, prompt.p_editor, lnav::prompt::context_t::cmd, '\0', args);
 
-    lnav_data.ld_bottom_source.update_loading(0, 0);
+    lnav::foreground_progress::instance().finish();
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
 }
 

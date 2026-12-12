@@ -100,7 +100,7 @@ Some long-running tasks can be run in the background without blocking the UI.
 For example, the in-memory SQLite DB can be backed up to a file, which can
 take some time if the DB is large.  The progress of these tasks will be
 displayed between the main view and the status bars at the bottom.  While
-running, an hourglass will be shown with the current status of the progress.
+running, a pulsing bullet will be shown with the current status of the progress.
 If the task finishes with some messages, they will be displayed in the same
 area for a short time before being hidden.
 

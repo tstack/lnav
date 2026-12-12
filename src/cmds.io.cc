@@ -39,6 +39,7 @@
 #include "base/itertools.enumerate.hh"
 #include "base/itertools.hh"
 #include "base/paths.hh"
+#include "base/progress.hh"
 #include "bound_tags.hh"
 #include "CLI/CLI.hpp"
 #include "curl_looper.hh"
@@ -118,7 +119,7 @@ write_progress(size_t row, size_t total)
     if (!ui_timer.time_to_update(write_counter)) {
         return lnav::progress_result_t::ok;
     }
-    lnav_data.ld_bottom_source.update_loading(row, total, "Writing");
+    lnav::foreground_progress::instance().update("write", "Writing", row, total);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
 }
@@ -1269,7 +1270,7 @@ com_save_to(exec_context& ec,
     }
     outfile = nullptr;
 
-    lnav_data.ld_bottom_source.update_loading(0, 0);
+    lnav::foreground_progress::instance().finish();
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
 

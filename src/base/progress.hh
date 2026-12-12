@@ -33,13 +33,16 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "distributed_slice.hh"
 #include "func_util.hh"
 #include "lnav.console.hh"
+#include "portion.hh"
 #include "safe/safe.h"
 
 namespace lnav {
@@ -135,10 +138,36 @@ struct task_progress {
     std::chrono::steady_clock::time_point tp_status_change_time;
     size_t tp_version{0};
     std::string tp_step;
-    size_t tp_completed{0};
-    size_t tp_total{0};
+    uint64_t tp_completed{0};
+    uint64_t tp_total{0};
     std::vector<console::user_message> tp_messages;
     task_origin_t tp_origin{task_origin_t::requested};
+    /**
+     * The X-Lnav-Request-Id of the external-access script that was running
+     * when this started, or one lnav assigned if the script was sent without
+     * one.  Empty if it did not come from external access.
+     */
+    std::string tp_request_id;
+
+    /**
+     * How long work done for an external-access script goes on before it is
+     * shown in a way that draws attention to itself.  The scripts that
+     * clients send while polling show up unbidden and are usually over in a
+     * moment, so they should not make the screen flash.
+     */
+    static constexpr std::chrono::milliseconds QUIET_PERIOD{800};
+
+    /**
+     * @return True if this is work for an external-access script that has
+     *   not gone on for QUIET_PERIOD yet.
+     */
+    bool is_quiet(std::chrono::steady_clock::time_point now) const;
+
+    /**
+     * @return How much of this is done, if there is a way to tell and it is
+     *   not done yet, so it is always less than 100_pct.
+     */
+    std::optional<portion_t> portion() const;
 };
 
 using progress_reporter_t = task_progress (*)();
@@ -168,6 +197,74 @@ private:
     progress_tracker();
 
     bool requested_tasks_working();
+};
+
+/**
+ * The progress of what the main thread is doing while the user waits, like
+ * loading files, running SQL, caching, or writing.  The status bars and the
+ * external-access server read it.  It is not one of progress_tracker's tasks,
+ * so progress_tracker::wait_for_completion() does not wait for it, which
+ * would never return, since that is called on the main thread in the middle
+ * of this work.  Updated on the main thread and read from any thread.
+ */
+class foreground_progress {
+public:
+    /** The tp_id of the indexing of files. */
+    static constexpr auto FILES_ID = "files";
+
+    static foreground_progress& instance();
+
+    /**
+     * Record how far the current work is, starting a run if nothing was
+     * going on.  A completed equal to the total means there is no way to
+     * tell.  A total of zero is the same as finish().
+     *
+     * @param id What is being worked on, like FILES_ID or "sql".
+     * @param step What the status bar says it is doing, like "Loading".
+     */
+    void update(const char* id,
+                const char* step,
+                uint64_t completed,
+                uint64_t total);
+
+    /** Record that the current work is done. */
+    void finish();
+
+    /** @return True if something is going on. */
+    bool is_working() const;
+
+    /** @return The current state, which is idle if nothing is going on. */
+    task_progress get() const;
+
+    /**
+     * Called on the main thread when a run starts, finishes, or changes what
+     * it is doing.  The progress in between is not reported through this.
+     */
+    std::function<void()> fp_on_change;
+
+    /**
+     * Marks the external-access script with the given request ID as the one
+     * running, for as long as it lives, so the work done in the meantime is
+     * tagged with it.  Main thread only.
+     */
+    class request_scope {
+    public:
+        explicit request_scope(std::string request_id);
+        ~request_scope();
+
+        request_scope(const request_scope&) = delete;
+        request_scope& operator=(const request_scope&) = delete;
+
+    private:
+        std::string rs_prev;
+    };
+
+private:
+    foreground_progress() = default;
+
+    safe::Safe<task_progress> fp_state;
+    /** The request_scope that is active, main thread only. */
+    std::string fp_request_id;
 };
 
 }  // namespace lnav

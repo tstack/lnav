@@ -85,6 +85,12 @@ ExecResult execute_external_command(::rust::String,
                                     ::rust::String hdrs,
                                     ::rust::Vec<VarPair> vars);
 
+/**
+ * Cancels the external-access request with the given X-Lnav-Request-Id, and
+ * says what it was doing: "running", "queued", or "unknown".
+ */
+::rust::String cancel_external_command(::rust::String id);
+
 void get_static_file(::rust::Str path, ::rust::Vec<::std::uint8_t>& dst);
 
 PollResult longpoll(const PollInput& vs);

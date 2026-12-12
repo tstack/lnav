@@ -27,6 +27,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
+
 #include "progress_source.hh"
 
 #include "base/humanize.time.hh"
@@ -34,7 +36,6 @@
 
 using namespace lnav::roles::literals;
 using namespace std::chrono_literals;
-using namespace md4cpp::literals;
 
 bool
 progress_source::poll()
@@ -106,11 +107,10 @@ progress_source::poll()
                             .append(" \u2014 ")
                             .append(tp.tp_step);
 
-            auto pct = (tp.tp_completed * 10) / tp.tp_total;
+            // A bullet that pulses through shades of the warning color, the
+            // same as the one in the status bars.
             auto al = attr_line_t(" ").append(
-                tp.tp_status == lnav::progress_status_t::working
-                    ? ":hourglass_flowing_sand:"_emoji
-                    : ":hourglass:"_emoji);
+                "\u2022", VC_ROLE.value(ui_pulse_role(role_t::VCR_WARNING)));
             auto duration = now - tp.tp_status_change_time;
             if (duration > 1s) {
                 auto hduration
@@ -121,14 +121,16 @@ progress_source::poll()
             }
             al.append(" [");
             auto left_pos = al.column_width();
-            if (tp.tp_completed > 0) {
-                if (pct > 0 && tp.tp_completed < tp.tp_total) {
-                    pct -= 1;
-                }
-                for (auto lpc = 0; lpc < pct; lpc++) {
+            // A full bar for each tenth.  Work that is not done yet ends in a
+            // half bar, which takes the place of the last full one.
+            const auto pct = tp.portion();
+            if (tp.tp_completed > 0 && (pct || tp.tp_total > 0)) {
+                const auto tenths = pct ? pct->get_value() / 10 : 10;
+                const auto full = pct ? std::max(tenths, 1) - 1 : tenths;
+                for (auto lpc = 0; lpc < full; lpc++) {
                     al.append("\u2501"_ok);
                 }
-                if (tp.tp_completed < tp.tp_total) {
+                if (pct) {
                     al.append("\u257e"_ok);
                 }
             }
@@ -142,7 +144,10 @@ progress_source::poll()
     auto updated = false;
     if (new_lines.size() == this->ps_lines.size()) {
         for (size_t lpc = 0; lpc < new_lines.size(); lpc++) {
-            if (new_lines[lpc].al_string != this->ps_lines[lpc].al_string) {
+            // The pulse of the bullet only changes the attributes.
+            if (new_lines[lpc].al_string != this->ps_lines[lpc].al_string
+                || new_lines[lpc].al_attrs != this->ps_lines[lpc].al_attrs)
+            {
                 updated = true;
                 break;
             }

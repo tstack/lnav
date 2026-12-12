@@ -28,9 +28,12 @@
  */
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +47,7 @@
 #include "base/itertools.similar.hh"
 #include "base/lnav.console.hh"
 #include "base/lnav.ryml.hh"
+#include "base/progress.hh"
 #include "base/result.h"
 #include "bound_tags.hh"
 #include "CLI/App.hpp"
@@ -57,6 +61,7 @@
 #include "lnav.hh"
 #include "lnav.indexing.hh"
 #include "lnav.prompt.hh"
+#include "log_vtab_impl.hh"
 #include "md4c/md4c-html.h"
 #include "md4cpp.hh"
 #include "pcrepp/pcre2pp.hh"
@@ -871,6 +876,25 @@ struct external_request_headers {
     std::optional<std::string> erh_db_view;
     /** A comma- or space-separated list of the effects the script may have. */
     std::optional<std::string> erh_allow_effects;
+    /** The client's name for the request, for POST /api/cancel. */
+    std::optional<std::string> erh_request_id;
+    /**
+     * The milliseconds the script may take, counted from when lnav received
+     * it.  The server has checked that it is a positive integer.
+     */
+    std::optional<std::string> erh_timeout_ms;
+
+    std::optional<std::chrono::milliseconds> timeout() const
+    {
+        if (!this->erh_timeout_ms) {
+            return std::nullopt;
+        }
+        auto ms = strtoll(this->erh_timeout_ms->c_str(), nullptr, 10);
+        if (ms <= 0) {
+            return std::nullopt;
+        }
+        return std::chrono::milliseconds{ms};
+    }
 
     static const typed_json_path_container<external_request_headers> handlers;
 
@@ -916,7 +940,105 @@ const typed_json_path_container<external_request_headers>
             .for_field(&external_request_headers::erh_db_view),
         yajlpp::property_handler("x-lnav-allow-effects")
             .for_field(&external_request_headers::erh_allow_effects),
+        yajlpp::property_handler("x-lnav-request-id")
+            .for_field(&external_request_headers::erh_request_id),
+        yajlpp::property_handler("x-lnav-timeout-ms")
+            .for_field(&external_request_headers::erh_timeout_ms),
 };
+
+/**
+ * An external-access request that is queued for the main thread or running
+ * there.  The server's other threads can cancel it.
+ */
+struct ext_request {
+    std::atomic<bool> er_cancelled{false};
+    std::atomic<bool> er_started{false};
+};
+
+/**
+ * The requests with an X-Lnav-Request-Id that are queued or running, so
+ * POST /api/cancel can find them, and the IDs that were cancelled before
+ * their request arrived, which a client can't rule out since the two
+ * requests travel separately.
+ */
+class ext_request_registry {
+public:
+    static constexpr auto EARLY_CANCEL_TTL = std::chrono::seconds(10);
+    static constexpr size_t MAX_EARLY_CANCELS = 256;
+
+    enum class add_result_t {
+        added,
+        in_use,
+        cancelled,
+    };
+
+    add_result_t add(const std::string& id,
+                     const std::shared_ptr<ext_request>& req)
+    {
+        std::lock_guard<std::mutex> lg(this->err_lock);
+
+        this->prune_early_cancels();
+        if (this->err_early_cancels.erase(id) > 0) {
+            return add_result_t::cancelled;
+        }
+        if (!this->err_requests.emplace(id, req).second) {
+            return add_result_t::in_use;
+        }
+        return add_result_t::added;
+    }
+
+    void remove(const std::string& id)
+    {
+        std::lock_guard<std::mutex> lg(this->err_lock);
+
+        this->err_requests.erase(id);
+    }
+
+    /** "running", "queued", or "unknown" for an ID with no request yet. */
+    const char* cancel(const std::string& id)
+    {
+        std::lock_guard<std::mutex> lg(this->err_lock);
+
+        auto iter = this->err_requests.find(id);
+        if (iter != this->err_requests.end()) {
+            iter->second->er_cancelled.store(true);
+            return iter->second->er_started.load() ? "running" : "queued";
+        }
+        this->prune_early_cancels();
+        if (this->err_early_cancels.size() < MAX_EARLY_CANCELS) {
+            this->err_early_cancels[id] = std::chrono::steady_clock::now();
+        }
+        return "unknown";
+    }
+
+private:
+    void prune_early_cancels()
+    {
+        auto now = std::chrono::steady_clock::now();
+        for (auto iter = this->err_early_cancels.begin();
+             iter != this->err_early_cancels.end();)
+        {
+            if (now - iter->second >= EARLY_CANCEL_TTL) {
+                iter = this->err_early_cancels.erase(iter);
+            } else {
+                ++iter;
+            }
+        }
+    }
+
+    std::mutex err_lock;
+    std::map<std::string, std::shared_ptr<ext_request>> err_requests;
+    std::map<std::string, std::chrono::steady_clock::time_point>
+        err_early_cancels;
+};
+
+ext_request_registry&
+ext_requests()
+{
+    static auto* retval = new ext_request_registry();
+
+    return *retval;
+}
 
 }  // namespace
 
@@ -932,6 +1054,18 @@ const DIST_SLICE(error_types) lnav::error_type_t ERR_SCRIPT_FAILED(
     "A script sent to the external-access server failed, like with an "
     "unknown command or an SQL error, and the error has no more specific "
     "type");
+
+const DIST_SLICE(error_types) lnav::error_type_t ERR_SCRIPT_TIMED_OUT(
+    "script-timed-out",
+    504,
+    "A script sent to the external-access server did not finish within the "
+    "X-Lnav-Timeout-Ms of its request, so lnav stopped it");
+
+const DIST_SLICE(error_types) lnav::error_type_t ERR_SCRIPT_CANCELLED(
+    "script-cancelled",
+    409,
+    "A script sent to the external-access server was cancelled with "
+    "POST /api/cancel before it finished");
 
 static void
 set_request_error(ExecResult& res,
@@ -984,11 +1118,133 @@ execute_external_command(::rust::String rs_src,
     }
     auto allowed_effects = effects_res.unwrap();
 
+    // The time limit counts from here, so time spent waiting for the main
+    // thread to finish other scripts counts too, as it does for the client.
+    auto received = std::chrono::steady_clock::now();
+    auto timeout = req_hdrs.timeout();
+    auto deadline = timeout ? std::make_optional(received + timeout.value())
+                            : std::nullopt;
+    auto req = std::make_shared<ext_request>();
+    auto request_id = req_hdrs.erh_request_id.value_or("");
+    auto id_note = request_id.empty()
+        ? std::string()
+        : fmt::format(FMT_STRING(" (X-Lnav-Request-Id: {})"), request_id);
+    auto ms_since = [](std::chrono::steady_clock::time_point from) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - from)
+            .count();
+    };
+    if (!request_id.empty()) {
+        switch (ext_requests().add(request_id, req)) {
+            case ext_request_registry::add_result_t::added:
+                break;
+            case ext_request_registry::add_result_t::in_use:
+                set_request_error(
+                    *retval,
+                    ERR_BAD_REQUEST_HEADER,
+                    fmt::format(FMT_STRING("X-Lnav-Request-Id is already in "
+                                           "use: {}"),
+                                request_id),
+                    "another request with this ID is queued or running, so "
+                    "a cancel could not tell them apart",
+                    "give every request its own ID, like a UUID");
+                return *retval;
+            case ext_request_registry::add_result_t::cancelled:
+                log_info("external request%s was cancelled before it arrived",
+                         id_note.c_str());
+                set_request_error(*retval,
+                                  ERR_SCRIPT_CANCELLED,
+                                  "the script was cancelled",
+                                  "the cancel request came before the script "
+                                  "did, so nothing was run",
+                                  "");
+                return *retval;
+        }
+    }
+    auto unregister = lnav::finally([&request_id] {
+        if (!request_id.empty()) {
+            ext_requests().remove(request_id);
+        }
+    });
+    // The work done while the script runs is tagged with an ID so that it
+    // can be told apart from the user's.  A script sent without one gets
+    // an ID that is too short to be a client's, so the two never clash.
+    // It cannot be cancelled with it, so it is not registered.
+    static std::atomic<uint64_t> NEXT_SCOPE_ID{1};
+    auto scope_id = request_id.empty()
+        ? fmt::format(FMT_STRING("lnav-{}"), NEXT_SCOPE_ID++)
+        : request_id;
+
     log_debug("sending remote command to main looper");
     isc::to<main_looper&, services::main_t>().send_and_wait(
-        [src, script, hdrs, vars, shared_db, allowed_effects, &retval](
-            auto& mlooper) {
+        [src,
+         script,
+         hdrs,
+         vars,
+         shared_db,
+         allowed_effects,
+         &retval,
+         req,
+         received,
+         timeout,
+         deadline,
+         scope_id,
+         &id_note,
+         &ms_since](auto& mlooper) {
             log_debug("executing remote command from: %s", src.c_str());
+            req->er_started.store(true);
+            // What lnav reports to pollers while the script runs (the bottom
+            // status bar's progress) names the request.
+            auto rsg = lnav::foreground_progress::request_scope{scope_id};
+            auto waited_ms = ms_since(received);
+            auto started = std::chrono::steady_clock::now();
+            auto ssg = sql_stop_guard{&req->er_cancelled, deadline};
+            // Reports a script that was cancelled or ran out of time.  Its
+            // output, if any, isn't returned: SQL that was stopped can end
+            // early without an error.
+            auto set_stopped = [&](bool ran) {
+                auto how = ran
+                    ? fmt::format(FMT_STRING("it waited {} ms for other "
+                                             "scripts and ran for {} ms"),
+                                  waited_ms,
+                                  ms_since(started))
+                    : fmt::format(FMT_STRING("it waited {} ms for other "
+                                             "scripts and did not start"),
+                                  waited_ms);
+                auto already_ran = ran
+                    ? std::string("the commands before the one that was "
+                                  "stopped have already run")
+                    : std::string("nothing was run");
+                if (req->er_cancelled.load()) {
+                    log_info("external request%s cancelled: %s",
+                             id_note.c_str(),
+                             how.c_str());
+                    set_request_error(*retval,
+                                      ERR_SCRIPT_CANCELLED,
+                                      "the script was cancelled",
+                                      how,
+                                      already_ran);
+                } else {
+                    log_info("external request%s timed out: %s",
+                             id_note.c_str(),
+                             how.c_str());
+                    set_request_error(
+                        *retval,
+                        ERR_SCRIPT_TIMED_OUT,
+                        fmt::format(
+                            FMT_STRING("the script did not finish within its "
+                                       "{} ms time limit"),
+                            timeout.value_or(std::chrono::milliseconds::zero())
+                                .count()),
+                        how,
+                        already_ran
+                            + "; raise X-Lnav-Timeout-Ms or ask for less");
+                }
+            };
+            if (log_vtab_stop_requested()) {
+                set_stopped(false);
+                return;
+            }
             db_label_source ext_db_source;
             auto& ec = lnav_data.ld_exec_context;
             // The error's type says what kind of failure it was; one that
@@ -1043,15 +1299,28 @@ execute_external_command(::rust::String rs_src,
             }
             auto script_frag = string_fragment::from_str(script);
             for (const auto& line : script_frag.split_lines()) {
+                // Commands other than SQL don't check for a stop, so check
+                // between them.
+                if (log_vtab_stop_requested()) {
+                    set_stopped(true);
+                    ec.ec_local_vars.pop();
+                    return;
+                }
                 auto res = me.push_back(line);
                 if (res.isErr()) {
-                    set_error(res.unwrapErr());
+                    if (log_vtab_stop_requested()) {
+                        set_stopped(true);
+                    } else {
+                        set_error(res.unwrapErr());
+                    }
                     ec.ec_local_vars.pop();
                     return;
                 }
             }
             auto res = me.final();
-            if (res.isErr()) {
+            if (log_vtab_stop_requested()) {
+                set_stopped(true);
+            } else if (res.isErr()) {
                 set_error(res.unwrapErr());
             } else {
                 fseek(ec_out.first, 0, SEEK_SET);
@@ -1063,6 +1332,16 @@ execute_external_command(::rust::String rs_src,
         });
 
     return *retval;
+}
+
+::rust::String
+cancel_external_command(::rust::String rs_id)
+{
+    auto id = (std::string) rs_id;
+    const auto* state = ext_requests().cancel(id);
+
+    log_info("cancel of external request %s: %s", id.c_str(), state);
+    return ::rust::String(state);
 }
 
 }  // namespace lnav_rs_ext

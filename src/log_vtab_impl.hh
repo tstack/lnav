@@ -30,6 +30,8 @@
 #ifndef vtab_impl_hh
 #define vtab_impl_hh
 
+#include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <memory>
@@ -596,9 +598,56 @@ struct _log_vtab_data {
     sql_cache_progress_callback_t lvd_cache_progress;
     source_location lvd_location;
     attr_line_t lvd_content;
+    /**
+     * Set while an external-access request runs: its client can cancel it
+     * from another thread, so SQL stops when this is true.
+     */
+    const std::atomic<bool>* lvd_cancelled{nullptr};
+    /** Set while an external-access request with a time limit runs. */
+    std::optional<std::chrono::steady_clock::time_point> lvd_deadline;
+    /** Counts the progress handler's calls, to read the clock less often. */
+    uint32_t lvd_deadline_calls{0};
 };
 
 extern thread_local _log_vtab_data log_vtab_data;
+
+/**
+ * True when the external-access request running SQL was cancelled or ran
+ * past its time limit.  With check_clock false, the clock is only read on
+ * every 16th call, for callers that run very often, like SQLite's progress
+ * handler.
+ */
+bool log_vtab_stop_requested(bool check_clock = true);
+
+/**
+ * Stops SQL run on this thread when a request is cancelled or its deadline
+ * passes, for as long as it lives.
+ */
+class sql_stop_guard {
+public:
+    sql_stop_guard(
+        const std::atomic<bool>* cancelled,
+        std::optional<std::chrono::steady_clock::time_point> deadline)
+        : ssg_prev_cancelled(log_vtab_data.lvd_cancelled),
+          ssg_prev_deadline(log_vtab_data.lvd_deadline)
+    {
+        log_vtab_data.lvd_cancelled = cancelled;
+        log_vtab_data.lvd_deadline = deadline;
+    }
+
+    ~sql_stop_guard()
+    {
+        log_vtab_data.lvd_cancelled = this->ssg_prev_cancelled;
+        log_vtab_data.lvd_deadline = this->ssg_prev_deadline;
+    }
+
+    sql_stop_guard(const sql_stop_guard&) = delete;
+    sql_stop_guard& operator=(const sql_stop_guard&) = delete;
+
+private:
+    const std::atomic<bool>* ssg_prev_cancelled;
+    std::optional<std::chrono::steady_clock::time_point> ssg_prev_deadline;
+};
 
 /**
  * Record the LOG view row that a virtual table other than a log table is
