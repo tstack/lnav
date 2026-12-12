@@ -9,6 +9,17 @@ run_cap_test ${lnav_test} badfilename
 
 run_cap_test ${lnav_test} -n -c 'foo'
 
+# A pipe reader can stop before headless mode finishes writing.
+awk 'BEGIN { for (i = 0; i < 12000; i++) printf "row-%05d %0100d\n", i, i }' > early-close.log
+if ! (set -o pipefail; NO_COLOR=1 "${lnav_test}" -n early-close.log | head -n 1 > early-close.out); then
+    echo "lnav failed after its pipe reader exited" >&2
+    exit 1
+fi
+if ! head -n 1 early-close.log | cmp -s - early-close.out; then
+    echo "lnav did not write the first line before its pipe reader exited" >&2
+    exit 1
+fi
+
 run_cap_test ${lnav_test} -d /tmp/lnav.err -n <<EOF
 Hello, World!
 Goodbye, World!
