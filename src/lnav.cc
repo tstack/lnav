@@ -884,7 +884,8 @@ handle_key_for_mode(notcurses* nc, const ncinput& ch, const char* keyseq)
             // A message in the compact status bar lasts until the next
             // key.  A message that this key produces is newer, so it is
             // still shown.
-            injector::get<compact_status_source&>().dismiss_message(prompt.p_editor);
+            injector::get<compact_status_source&>().dismiss_message(
+                prompt.p_editor);
 
             switch (lnav_data.ld_mode) {
                 case ln_mode_t::PAGING:
@@ -1598,35 +1599,35 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
         const auto fl = fcntl(STDOUT_FILENO, F_GETFL, 0);
         fcntl(STDOUT_FILENO, F_SETFL, fl & ~O_NONBLOCK);
     };
-    ec.ec_ui_callbacks.uc_post_stdout_write = [&sc, &mouse_i, &ui_cb_mouse](
-                                                  bool line_open) {
-        const auto fl = fcntl(STDOUT_FILENO, F_GETFL, 0);
-        fcntl(STDOUT_FILENO, F_SETFL, fl | O_NONBLOCK);
+    ec.ec_ui_callbacks.uc_post_stdout_write
+        = [&sc, &mouse_i, &ui_cb_mouse](bool line_open) {
+              const auto fl = fcntl(STDOUT_FILENO, F_GETFL, 0);
+              fcntl(STDOUT_FILENO, F_SETFL, fl | O_NONBLOCK);
 
-        auto nci = ncinput{};
-        do {
-            notcurses_get_blocking(sc.get_notcurses(), &nci);
-            ncinput_free_paste_content(&nci);
-        } while (nci.evtype == NCTYPE_RELEASE || ncinput_lock_p(&nci)
-                 || ncinput_modifier_p(&nci));
-        if (line_open) {
-            // Written after the key press so that it does not scroll the
-            // output while it is being shown.
-            fputc('\n', stdout);
-            fflush(stdout);
-        }
-        notcurses_enter_alternate_screen(sc.get_notcurses());
-        notcurses_focus_events_enable(sc.get_notcurses());
+              auto nci = ncinput{};
+              do {
+                  notcurses_get_blocking(sc.get_notcurses(), &nci);
+                  ncinput_free_paste_content(&nci);
+              } while (nci.evtype == NCTYPE_RELEASE || ncinput_lock_p(&nci)
+                       || ncinput_modifier_p(&nci));
+              if (line_open) {
+                  // Written after the key press so that it does not scroll the
+                  // output while it is being shown.
+                  fputc('\n', stdout);
+                  fflush(stdout);
+              }
+              notcurses_enter_alternate_screen(sc.get_notcurses());
+              notcurses_focus_events_enable(sc.get_notcurses());
 
-        if (ui_cb_mouse) {
-            mouse_i.set_enabled(sc.get_notcurses(), true);
-        }
-        notcurses_refresh(sc.get_notcurses(), nullptr, nullptr);
-        // XXX doing this refresh twice since it doesn't seem to be
-        // enough to do it once...
-        notcurses_render(sc.get_notcurses());
-        notcurses_refresh(sc.get_notcurses(), nullptr, nullptr);
-    };
+              if (ui_cb_mouse) {
+                  mouse_i.set_enabled(sc.get_notcurses(), true);
+              }
+              notcurses_refresh(sc.get_notcurses(), nullptr, nullptr);
+              // XXX doing this refresh twice since it doesn't seem to be
+              // enough to do it once...
+              notcurses_render(sc.get_notcurses());
+              notcurses_refresh(sc.get_notcurses(), nullptr, nullptr);
+          };
     ec.ec_ui_callbacks.uc_redraw
         = [&sc]() { notcurses_refresh(sc.get_notcurses(), nullptr, nullptr); };
 
@@ -2199,12 +2200,11 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                     ago = humanize::time::point::from_tv(
                               {(time_t) session_data.sd_save_time, 0})
                               .as_time_ago();
-                    auto restored_msg
-                        = attr_line_t("restored session from ")
-                              .append(lnav::roles::number(ago))
-                              .append("; press ")
-                              .append("CTRL-R"_hotkey)
-                              .append(" to reset session");
+                    auto restored_msg = attr_line_t("restored session from ")
+                                            .append(lnav::roles::number(ago))
+                                            .append("; press ")
+                                            .append("CTRL-R"_hotkey)
+                                            .append(" to reset session");
                     // Someone who forgot that they turned on the compact
                     // UI needs to be told how to get the full one back.
                     // The view states are only applied later, so this
@@ -2519,8 +2519,8 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                 const auto frame_time
                     = injector::get<compact_status_source&>().next_frame_time();
                 if (frame_time) {
-                    next_status_update_time = std::min(
-                        next_status_update_time, frame_time.value());
+                    next_status_update_time
+                        = std::min(next_status_update_time, frame_time.value());
                 }
             }
         }
@@ -4229,6 +4229,9 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
     lnav_data.ld_progress_view.set_sub_source(&lnav_data.ld_progress_source);
     lnav_data.ld_progress_view.set_show_scrollbar(true);
     lnav_data.ld_progress_view.set_height(2_vl);
+
+    lnav_data.ld_user_message_view.set_default_role(
+        role_t::VCR_INACTIVE_STATUS);
     lnav_data.ld_user_message_view.set_sub_source(
         &lnav_data.ld_user_message_source);
 
