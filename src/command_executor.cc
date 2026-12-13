@@ -242,10 +242,13 @@ execute_command(exec_context& ec, const std::string& cmdline)
         lnav::commands::command_map_t::iterator iter;
 
         if ((iter = lnav_commands.find(args[0])) == lnav_commands.end()) {
-            auto cmd_names
-                = lnav_commands | lnav::itertools::map([](const auto& pair) {
-                      return pair.first.to_string();
-                  });
+            // Commands that only work in a script aren't suggested.
+            auto cmd_names = std::vector<std::string>{};
+            for (const auto& [name, cmd] : lnav_commands) {
+                if (!cmd->c_help.ht_script_only) {
+                    cmd_names.emplace_back(name.to_string());
+                }
+            }
             auto similar = cmd_names | lnav::itertools::similar_to(args[0], 10)
                 | lnav::itertools::sorted();
             auto um = lnav::console::user_message::error(
@@ -933,6 +936,9 @@ execute_file_contents(exec_context& ec, const std::filesystem::path& path)
     size_t line_max_size;
     ssize_t line_size;
     multiline_executor me(ec, path.string());
+    // What the script reports with :progress is shown inside the progress of
+    // the script that ran it, until it ends.
+    auto pss = lnav::foreground_progress::script_scope{path.string()};
 
     ec.ec_local_vars.top()["0"] = path.string();
     ec.ec_path_stack.emplace_back(path.parent_path());

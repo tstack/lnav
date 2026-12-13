@@ -1,0 +1,9 @@
+[1m[31m✘[0m [1m[31merror[0m: the number of steps done, 3, is more than the number of steps, 2
+[36m --> [0m[1mcommand-option[0m:1
+[36m | [0m[37m[40m:[0m[1m[36m[40mprogress[0m[37m[40m 3 2 more done than there are  [0m
+[36m =[0m [36mhelp[0m: [4m:[0m[1;4mprogress[0m[4m [0m[4mcompleted[0m[4m [0m[4mtotal[0m[4m [0m[4mstep[0m
+         ══════════════════════════════════════════════════════════════════════
+           Report how far the running script has got.  It is shown with what
+           the scripts it runs report, and the progress of the queries it runs,
+           inside it, and goes away when the script ends.  Clients of external
+           access see it in the poll's loading.  Only a script can run it.

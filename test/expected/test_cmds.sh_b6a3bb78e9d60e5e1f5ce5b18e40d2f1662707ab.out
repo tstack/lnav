@@ -751,11 +751,12 @@ For support questions, email:
 [4mParameter[0m
   [4mmsg[0m   The message to display
 [4mSee Also[0m
-  [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, 
+  [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m
 [4mExample[0m
 #1 To display 'Press t to switch to the text view' on the bottom right:
    [37m[40m:[0m[1m[36m[40malt-msg[0m[37m[40m Press t to switch to the text view       [0m
@@ -810,11 +811,12 @@ For support questions, email:
 [4mParameter[0m
   [4mdir[0m   The new current directory
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, 
+  [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m
 
 [4m:[0m[1;4mclear-adjusted-log-time[0m
 ══════════════════════════════════════════════════════════════════════
@@ -915,6 +917,17 @@ For support questions, email:
   Clear the partition the focused line is a part of
 [4mSee Also[0m
   [1m:annotate[0m, [1m:comment[0m, [1m:partition-name[0m, [1m:tag[0m
+
+[4m:[0m[1;4mclear-progress[0m
+══════════════════════════════════════════════════════════════════════
+  Take back what the running script reported with :progress, before
+  it ends.  Only a script can run it.
+[4mSee Also[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
+  [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 
 [4m:[0m[1;4mclear-timeline-metric[0m[4m [0m[4mlabel[0m
 ══════════════════════════════════════════════════════════════════════
@@ -1185,10 +1198,10 @@ For support questions, email:
   [4m-n[0m    Do not print a line-feed at the end of the output
   [4mmsg[0m   The message to display
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:eval[0m, 
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:eval[0m, 
   [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
-  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
   [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
   [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
   [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
@@ -1253,11 +1266,12 @@ For support questions, email:
   [4mcommand[0m   The command or query to perform substitution
             on.
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, 
+  [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m
 [4mExample[0m
 #1 To substitute the table name from a variable:
    [37m[40m:[0m[1m[36m[40meval[0m[37m[40m ;SELECT * FROM [0m[1m[37m[40m${[0m[37m[40mtable[0m[1m[37m[40m}[0m[37m[40m                     [0m
@@ -1271,12 +1285,13 @@ For support questions, email:
 [4mParameter[0m
   [4mpath[0m   The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, 
-  [1m:write-debug-log-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
-  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
-  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, 
+  [1m:eval[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
+  [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
+  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 
 [4m:[0m[1;4mexternal-access[0m[4m [[0m[4m--name[0m[4m] [[0m[4mport[0m[4m] [[0m[4mapi-key[0m[4m][0m
 ══════════════════════════════════════════════════════════════════════
@@ -1290,11 +1305,11 @@ For support questions, email:
   [4mapi-key[0m   The API key.  Defaults to a random key that is
             written to the discovery file.
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 [4mExample[0m
 #1 To give this instance a name for clients to look up:
    [37m[40m:[0m[1m[36m[40mexternal-access[0m[37m[40m --name=tectonic                  [0m
@@ -1308,11 +1323,11 @@ For support questions, email:
 [4mParameter[0m
   [4mapp[0m   The app to launch
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, 
-  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, 
+  [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 
 [4m:[0m[1;4mfilter-context[0m[4m [0m[4mcount[0m[4m [[0m[4mafter[0m[4m][0m
 ══════════════════════════════════════════════════════════════════════
@@ -1858,6 +1873,29 @@ For support questions, email:
   [1m:next-section[0m, [1m:prev-location[0m, [1m:prev-mark[0m, [1m:relative-goto[0m, 
   [1m:toggle-breakpoint[0m
 
+[4m:[0m[1;4mprogress[0m[4m [0m[4mcompleted[0m[4m [0m[4mtotal[0m[4m [0m[4mstep[0m
+══════════════════════════════════════════════════════════════════════
+  Report how far the running script has got.  It is shown with what
+  the scripts it runs report, and the progress of the queries it runs,
+  inside it, and goes away when the script ends.  Clients of external
+  access see it in the poll's loading.  Only a script can run it.
+[4mParameters[0m
+  [4mcompleted[0m   The number of steps that are done
+  [4mtotal[0m       The number of steps, or zero if there is
+              no way to tell
+  [4mstep[0m        What the script is doing
+[4mSee Also[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
+[4mExample[0m
+#1 To report the second of four steps:
+   [37m[40m:[0m[1m[36m[40mprogress[0m[37m[40m 1 4 Counting messages by thread         [0m
+   
+
+
 [4m:[0m[1;4mprompt[0m[4m [0m[4mtype[0m[4m [[0m[4m--alt[0m[4m] [[0m[4mprompt[0m[4m] [[0m[4minitial-value[0m[4m][0m
 ══════════════════════════════════════════════════════════════════════
   Open the given prompt
@@ -1870,11 +1908,11 @@ For support questions, email:
   [4minitial-value[0m   The initial value to fill in for
                   the prompt
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 [4mExamples[0m
 #1 To open the command prompt with 'filter-in' already filled in:
    [37m[40m:[0m[1m[36m[40mprompt[0m[37m[40m command : 'filter-in '                    [0m
@@ -1889,21 +1927,21 @@ For support questions, email:
 ══════════════════════════════════════════════════════════════════════
   Quit lnav
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 
 [4m:[0m[1;4mrebuild[0m
 ══════════════════════════════════════════════════════════════════════
   Forcefully rebuild file indexes
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
+  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
+  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m
 
 [4m:[0m[1;4mredirect-to[0m[4m [[0m[4mpath[0m[4m][0m
 ══════════════════════════════════════════════════════════════════════
@@ -1913,12 +1951,13 @@ For support questions, email:
   [4mpath[0m   The path to the file to write.  If not specified,
          the current redirect will be cleared
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, 
-  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
-  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:sh[0m, [1m:write-csv-to[0m, 
-  [1m:write-debug-log-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
-  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
-  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, 
+  [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, 
+  [1m:open[0m, [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write the output of lnav commands to the file {TMPDIR}script-output.txt:
    [37m[40m:[0m[1m[36m[40mredirect-to[0m[37m[40m {TMPDIR}script-output.txt               [0m
@@ -2042,11 +2081,12 @@ For support questions, email:
                   output
   [4mcmdline[0m         The command-line to execute.
 [4mSee Also[0m
-  [1m:alt-msg[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, 
-  [1m:external-access-login[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, 
-  [1m:write-csv-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m
+  [1m:alt-msg[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
+  [1m:external-access[0m, [1m:external-access-login[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, 
+  [1m:rebuild[0m, [1m:redirect-to[0m, [1m:write-csv-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m
 
 [4m:[0m[1;4mshow-fields[0m[4m [0m[4mfield-name[0m[4m1[0m[4m [[0m[4m...[0m[4m [0m[4mfield-name[0m[4mN[0m[4m][0m
 ══════════════════════════════════════════════════════════════════════
@@ -2303,13 +2343,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the row contents
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-debug-log-to[0m, [1m:write-html-to[0m, [1m:write-json-cols-to[0m, 
-  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
-  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write SQL results as CSV to {TMPDIR}table.csv:
    [37m[40m:[0m[1m[36m[40mwrite-csv-to[0m[37m[40m {TMPDIR}table.csv                      [0m
@@ -2339,12 +2380,13 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the lines
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, 
-  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
-  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-json-cols-to[0m, 
-  [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
-  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, 
+  [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, 
+  [1m:open[0m, [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write the top view to {TMPDIR}view.html:
    [37m[40m:[0m[1m[36m[40mwrite-html-to[0m[37m[40m {TMPDIR}view.html                     [0m
@@ -2363,13 +2405,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the JSON values
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, [1m:write-json-to[0m, 
-  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
-  [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, 
+  [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
+  [1mecholn()[0m
 [4mExample[0m
 #1 To write SQL results as JSON to {TMPDIR}table.json:
    [37m[40m:[0m[1m[36m[40mwrite-json-cols-to[0m[37m[40m {TMPDIR}table.json               [0m
@@ -2383,14 +2426,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the JSON values
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, 
-  [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
-  [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-jsonlines-to[0m, 
+  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write SQL results as JSON to {TMPDIR}table.json:
    [37m[40m:[0m[1m[36m[40mwrite-json-to[0m[37m[40m {TMPDIR}table.json                    [0m
@@ -2407,13 +2450,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the JSON values
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, 
-  [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-raw-to[0m, 
+  [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
+  [1mecholn()[0m
 [4mExample[0m
 #1 To write SQL results as JSON Lines to {TMPDIR}table.json:
    [37m[40m:[0m[1m[36m[40mwrite-jsonlines-to[0m[37m[40m {TMPDIR}table.json               [0m
@@ -2431,14 +2475,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the lines
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
-  [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
-  [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
+  [1m:write-jsonlines-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write the marked lines in the log view to {TMPDIR}table.txt:
    [37m[40m:[0m[1m[36m[40mwrite-raw-to[0m[37m[40m {TMPDIR}table.txt                      [0m
@@ -2453,14 +2497,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the lines
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
-  [1m:write-raw-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
-  [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
+  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write only the displayed text to {TMPDIR}table.txt:
    [37m[40m:[0m[1m[36m[40mwrite-screen-to[0m[37m[40m {TMPDIR}table.txt                   [0m
@@ -2474,14 +2518,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the table contents
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
-  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-to[0m, [1m:write-view-to[0m, [1m:xopen[0m, 
-  [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
+  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-to[0m, 
+  [1m:write-view-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write SQL results as text to {TMPDIR}table.txt:
    [37m[40m:[0m[1m[36m[40mwrite-table-to[0m[37m[40m {TMPDIR}table.txt                    [0m
@@ -2495,10 +2539,10 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the lines
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:echo[0m, [1m:eval[0m, 
-  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
-  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, [1m:echo[0m, 
+  [1m:eval[0m, [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, 
+  [1m:open[0m, [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
   [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
   [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-view-to[0m, 
   [1m:xopen[0m, [1mecholn()[0m
@@ -2516,14 +2560,14 @@ For support questions, email:
   [4m--anonymize[0m   Anonymize the lines
   [4mpath[0m          The path to the file to write
 [4mSee Also[0m
-  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:create-logline-table[0m, 
-  [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, [1m:export-session-to[0m, 
-  [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, [1m:pipe-line-to[0m, 
-  [1m:pipe-to[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, 
-  [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, [1m:write-html-to[0m, 
-  [1m:write-json-cols-to[0m, [1m:write-json-to[0m, [1m:write-jsonlines-to[0m, 
-  [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, [1m:write-to[0m, [1m:xopen[0m, 
-  [1mecholn()[0m
+  [1m.dump[0m, [1m.read[0m, [1m.save[0m, [1m:alt-msg[0m, [1m:append-to[0m, [1m:cd[0m, [1m:clear-progress[0m, 
+  [1m:create-logline-table[0m, [1m:create-search-table[0m, [1m:echo[0m, [1m:eval[0m, 
+  [1m:export-session-to[0m, [1m:external-access[0m, [1m:external-access-login[0m, [1m:open[0m, 
+  [1m:pipe-line-to[0m, [1m:pipe-to[0m, [1m:progress[0m, [1m:prompt[0m, [1m:quit[0m, [1m:rebuild[0m, 
+  [1m:redirect-to[0m, [1m:sh[0m, [1m:summarize[0m, [1m:write-csv-to[0m, [1m:write-debug-log-to[0m, 
+  [1m:write-html-to[0m, [1m:write-json-cols-to[0m, [1m:write-json-to[0m, 
+  [1m:write-jsonlines-to[0m, [1m:write-raw-to[0m, [1m:write-screen-to[0m, [1m:write-table-to[0m, 
+  [1m:write-to[0m, [1m:xopen[0m, [1mecholn()[0m
 [4mExample[0m
 #1 To write the top view to {TMPDIR}table.txt:
    [37m[40m:[0m[1m[36m[40mwrite-view-to[0m[37m[40m {TMPDIR}table.txt                     [0m

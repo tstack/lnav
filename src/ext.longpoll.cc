@@ -32,7 +32,9 @@
 #include <condition_variable>
 #include <list>
 #include <map>
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "ext.longpoll.hh"
 
@@ -90,14 +92,38 @@ struct open_request {
  * progress changes.
  */
 struct loading_state {
+    /** One of the steps: a script's, or lnav's own work. */
+    struct level {
+        std::string l_step;
+        uint64_t l_completed{0};
+        uint64_t l_total{0};
+        std::string l_source;
+        /** For lnav's own work, what it is, like "sql"; empty for a script. */
+        std::string l_id;
+
+        bool operator==(const level& other) const = default;
+    };
+
     bool ls_active{false};
-    std::string ls_step;
-    uint64_t ls_completed{0};
-    uint64_t ls_total{0};
+    /**
+     * What lnav is busy with, outermost first: the steps that the running
+     * scripts reported with :progress, then lnav's own work.
+     */
+    std::vector<level> ls_levels;
+    /** How much of the whole is done, if there's a way to tell. */
+    std::optional<lnav::portion_t> ls_portion;
     std::string ls_request_id;
+    /** The script_progress_state version the levels came from. */
+    size_t ls_scripts_version{0};
     uint64_t ls_seq{0};
     std::chrono::steady_clock::time_point ls_published;
 };
+
+/**
+ * What LoadingState::portion is when there's no way to tell; the same as
+ * NO_PORTION in lnav-rs-ext's lib.rs, since a bridge can't share a constant.
+ */
+constexpr uint8_t NO_PORTION = 255;
 
 /**
  * How often progress, as opposed to starting or finishing, is sent to the
@@ -120,29 +146,67 @@ struct pollers {
      */
     void refresh_loading()
     {
-        const auto tp = lnav::foreground_progress::instance().get();
-        const auto active = tp.tp_status == lnav::progress_status_t::working;
+        auto& fp = lnav::foreground_progress::instance();
+        const auto tp = fp.get();
+        const auto sps = fp.get_scripts();
+        const auto working = tp.tp_status == lnav::progress_status_t::working;
         const auto now = std::chrono::steady_clock::now();
         auto& ls = this->p_loading;
-        const auto& step = active ? tp.tp_step : std::string();
-        const auto& request_id = active ? tp.tp_request_id : std::string();
-        const auto changed = ls.ls_active != active || ls.ls_step != step
-            || ls.ls_request_id != request_id;
 
+        auto levels = std::vector<loading_state::level>{};
+        for (const auto& sp : sps.sps_steps) {
+            levels.emplace_back(loading_state::level{
+                sp.sp_step,
+                sp.sp_completed,
+                sp.sp_total,
+                sp.sp_source,
+                std::string(),
+            });
+        }
+        if (working) {
+            levels.emplace_back(loading_state::level{
+                tp.tp_step,
+                tp.tp_completed,
+                tp.tp_total,
+                std::string(),
+                tp.tp_id,
+            });
+        }
+        const auto active = !levels.empty();
+        std::optional<lnav::portion_t> portion;
+        std::string request_id;
+        if (!sps.sps_steps.empty()) {
+            portion = sps.sps_portion;
+            request_id = sps.sps_request_id;
+        } else if (working) {
+            portion = tp.portion();
+            request_id = tp.tp_request_id;
+        }
+
+        // Starting, finishing, or doing something else is sent at once, the
+        // counts in between only every so often.
+        auto changed = ls.ls_active != active
+            || ls.ls_request_id != request_id
+            || ls.ls_scripts_version != sps.sps_version
+            || ls.ls_levels.size() != levels.size();
+        for (size_t lpc = 0; !changed && lpc < levels.size(); lpc++) {
+            changed = ls.ls_levels[lpc].l_step != levels[lpc].l_step
+                || ls.ls_levels[lpc].l_source != levels[lpc].l_source
+                || ls.ls_levels[lpc].l_id != levels[lpc].l_id;
+        }
         if (!changed) {
             if (!active
-                || (ls.ls_completed == tp.tp_completed
-                    && ls.ls_total == tp.tp_total)
+                || (ls.ls_levels == levels && ls.ls_portion == portion)
                 || now - ls.ls_published < LOADING_PUBLISH_INTERVAL)
             {
                 return;
             }
         }
         ls.ls_active = active;
-        ls.ls_step = step;
-        ls.ls_completed = active ? tp.tp_completed : 0;
-        ls.ls_total = active ? tp.tp_total : 0;
-        ls.ls_request_id = request_id;
+        ls.ls_levels = std::move(levels);
+        ls.ls_portion = portion;
+        ls.ls_request_id = std::move(request_id);
+        ls.ls_scripts_version = sps.sps_version;
         ls.ls_seq += 1;
         ls.ls_published = now;
     }
@@ -193,7 +257,11 @@ longpoll(const PollInput& pi)
             }
         }
     }
-    if (lnav::foreground_progress::instance().is_working()) {
+    if (lnav::foreground_progress::instance().is_working()
+        || !lnav::foreground_progress::instance()
+                .get_scripts()
+                .sps_steps.empty())
+    {
         timeout = 333ms;
     }
 
@@ -331,9 +399,27 @@ longpoll(const PollInput& pi)
         const auto& ls = p->p_loading;
         pi_retval.loading_seq = ls.ls_seq;
         loading.active = ls.ls_active;
-        loading.step = ::rust::String::lossy(ls.ls_step);
-        loading.completed = ls.ls_completed;
-        loading.total = ls.ls_total;
+        for (size_t lpc = 0; lpc < ls.ls_levels.size(); lpc++) {
+            const auto& lvl = ls.ls_levels[lpc];
+            if (lpc == 0) {
+                loading.step = ::rust::String::lossy(lvl.l_step);
+                loading.completed = lvl.l_completed;
+                loading.total = lvl.l_total;
+                loading.source = ::rust::String::lossy(lvl.l_source);
+                loading.id = ::rust::String::lossy(lvl.l_id);
+            } else {
+                loading.subtasks.emplace_back(LoadingSubtask{
+                    ::rust::String::lossy(lvl.l_step),
+                    lvl.l_completed,
+                    lvl.l_total,
+                    ::rust::String::lossy(lvl.l_source),
+                    ::rust::String::lossy(lvl.l_id),
+                });
+            }
+        }
+        loading.portion = ls.ls_portion
+            ? ls.ls_portion->get_value()
+            : NO_PORTION;
         loading.request_id = ::rust::String::lossy(ls.ls_request_id);
         loading.seq = ls.ls_seq;
 

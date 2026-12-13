@@ -369,7 +369,15 @@ rl_cmd_change(textinput_curses& rc, bool is_req)
     if (iter == lnav_commands.end()
         || (args.size() == 1 && !endswith(line, " ") && !endswith(line, "\n")))
     {
-        auto poss_str = lnav_commands | lnav::itertools::first()
+        // Commands that only work in a script aren't suggested.
+        auto suggested = std::vector<
+            lnav::commands::command_map_t::key_type>{};
+        for (const auto& [name, cmd] : lnav_commands) {
+            if (!cmd->c_help.ht_script_only) {
+                suggested.emplace_back(name);
+            }
+        }
+        auto poss_str = suggested
             | lnav::itertools::similar_to(args.empty() ? "" : args[0], 10);
         auto poss_width = poss_str
             | lnav::itertools::map(&string_fragment::length)

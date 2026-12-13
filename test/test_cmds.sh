@@ -1392,3 +1392,30 @@ run_cap_test ${lnav_test} -n \
 run_cap_test ${lnav_test} -n \
     -c ":focus-next-search" \
     ${test_dir}/logfile_glog.0
+
+# Only a script can report its progress.
+run_cap_test ${lnav_test} -n \
+    -c ":progress 1 2 typed" \
+    ${test_dir}/logfile_access_log.0
+
+run_cap_test ${lnav_test} -n \
+    -c ":progress 3 2 more done than there are" \
+    ${test_dir}/logfile_access_log.0
+
+run_cap_test ${lnav_test} -n \
+    -c ":progress 1 2" \
+    ${test_dir}/logfile_access_log.0
+
+run_cap_test ${lnav_test} -n \
+    -c ":progress" \
+    ${test_dir}/logfile_access_log.0
+
+# Only a script can clear its progress.
+run_cap_test ${lnav_test} -n \
+    -c ":clear-progress" \
+    ${test_dir}/logfile_access_log.0
+
+# An unknown command doesn't suggest one only a script can run.
+run_cap_test ${lnav_test} -n \
+    -c ":clear-progres" \
+    ${test_dir}/logfile_access_log.0

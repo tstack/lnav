@@ -65,6 +65,7 @@
 #include "md4c/md4c-html.h"
 #include "md4cpp.hh"
 #include "pcrepp/pcre2pp.hh"
+#include "scn/scan.h"
 #include "service_tags.hh"
 #include "session.export.hh"
 #include "shlex.hh"
@@ -222,6 +223,90 @@ com_echo(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
     }
 
     return Ok(retval);
+}
+
+static Result<std::string, lnav::console::user_message>
+com_progress(exec_context& ec,
+             std::string cmdline,
+             std::vector<std::string>& args)
+{
+    static const intern_string_t SRC = intern_string::lookup("progress");
+
+    auto& fp = lnav::foreground_progress::instance();
+    auto remaining = trim(remaining_args(cmdline, args));
+    shlex lexer(remaining);
+    auto split_args_res = lexer.split(ec.create_resolver());
+    if (split_args_res.isErr()) {
+        auto split_err = split_args_res.unwrapErr();
+        auto um
+            = lnav::console::user_message::error("unable to parse progress")
+                  .with_reason(split_err.se_error.te_msg)
+                  .with_snippet(lnav::console::snippet::from(
+                      SRC, lexer.to_attr_line(split_err.se_error)))
+                  .move();
+
+        return Err(um);
+    }
+    auto split_args = split_args_res.unwrap()
+        | lnav::itertools::map([](const auto& elem) { return elem.se_value; });
+
+    if (split_args.size() < 3) {
+        return ec.make_error(
+            "expecting the number of steps done, the number of steps, and "
+            "what the script is doing");
+    }
+
+    auto completed_res = scn::scan_value<uint64_t>(split_args[0]);
+    if (!completed_res || !completed_res->range().empty()) {
+        return ec.make_error("expecting a non-negative integer, got: {}",
+                             split_args[0]);
+    }
+    auto total_res = scn::scan_value<uint64_t>(split_args[1]);
+    if (!total_res || !total_res->range().empty()) {
+        return ec.make_error("expecting a non-negative integer, got: {}",
+                             split_args[1]);
+    }
+    auto completed = completed_res->value();
+    auto total = total_res->value();
+    if (completed > total) {
+        return ec.make_error(
+            "the number of steps done, {}, is more than the number of "
+            "steps, {}",
+            completed,
+            total);
+    }
+
+    std::string step;
+    for (size_t lpc = 2; lpc < split_args.size(); lpc++) {
+        if (lpc > 2) {
+            step.push_back(' ');
+        }
+        step.append(split_args[lpc]);
+    }
+
+    if (ec.ec_dry_run) {
+        return Ok(std::string());
+    }
+    if (!fp.report_script(std::move(step), completed, total)) {
+        return ec.make_error("only a script can report its progress");
+    }
+
+    return Ok(std::string());
+}
+
+static Result<std::string, lnav::console::user_message>
+com_clear_progress(exec_context& ec,
+                   std::string cmdline,
+                   std::vector<std::string>& args)
+{
+    if (ec.ec_dry_run) {
+        return Ok(std::string());
+    }
+    if (!lnav::foreground_progress::instance().clear_script()) {
+        return ec.make_error("only a script can clear its progress");
+    }
+
+    return Ok(std::string());
 }
 
 static Result<std::string, lnav::console::user_message>
@@ -1196,6 +1281,9 @@ execute_external_command(::rust::String rs_src,
             // What lnav reports to pollers while the script runs (the bottom
             // status bar's progress) names the request.
             auto rsg = lnav::foreground_progress::request_scope{scope_id};
+            // The script itself is the outermost step it reports with
+            // :progress.
+            auto pss = lnav::foreground_progress::script_scope{""};
             auto waited_ms = ms_since(received);
             auto started = std::chrono::steady_clock::now();
             auto ssg = sql_stop_guard{&req->er_cancelled, deadline};
@@ -1607,6 +1695,42 @@ static lnav::commands::command_t SCRIPTING_COMMANDS[] = {
             .with_parameter(help_text("msg", "The message to display"))
             .with_tags({"io", "scripting"})
             .with_example({"To output 'Hello, World!'", "Hello, World!"}),
+    },
+    {
+        "progress",
+        com_progress,
+
+        help_text(":progress")
+            .with_effect(help_effect_t::read)
+            .with_summary(
+                "Report how far the running script has got.  It is shown with "
+                "what the scripts it runs report, and the progress of the "
+                "queries it runs, inside it, and goes away when the script "
+                "ends.  Clients of external access see it in the poll's "
+                "loading.  Only a script can run it.")
+            .with_script_only()
+            .with_parameter(
+                help_text("completed", "The number of steps that are done"))
+            .with_parameter(help_text(
+                "total", "The number of steps, or zero if there is no way to tell"))
+            .with_parameter(
+                help_text("step", "What the script is doing")
+                    .with_format(help_parameter_format_t::HPF_TEXT))
+            .with_tags({"scripting"})
+            .with_example({"To report the second of four steps",
+                           "1 4 Counting messages by thread"}),
+    },
+    {
+        "clear-progress",
+        com_clear_progress,
+
+        help_text(":clear-progress")
+            .with_effect(help_effect_t::read)
+            .with_summary(
+                "Take back what the running script reported with :progress, "
+                "before it ends.  Only a script can run it.")
+            .with_script_only()
+            .with_tags({"scripting"}),
     },
     {
         "alt-msg",

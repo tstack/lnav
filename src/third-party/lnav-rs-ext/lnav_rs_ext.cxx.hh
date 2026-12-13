@@ -979,6 +979,7 @@ namespace lnav_rs_ext {
   struct OpenRequest;
   struct LogIndexChange;
   struct LogIndexState;
+  struct LoadingSubtask;
   struct LoadingState;
   struct PollResult;
   struct ExecError;
@@ -1276,20 +1277,58 @@ struct LogIndexState final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LogIndexState
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+// Something that runs inside the `loading` task, or inside the subtask
+// before it: a script that reported its progress with `:progress`, or
+// lnav's own work.
+struct LoadingSubtask final {
+  // What it's doing.
+  ::rust::String step;
+  // How far it has got, out of `total`.  Equal to `total` when there's
+  // no way to tell.
+  ::std::uint64_t completed CXX_DEFAULT_VALUE(0);
+  ::std::uint64_t total CXX_DEFAULT_VALUE(0);
+  // The script's file, for a script; empty otherwise.
+  ::rust::String source;
+  // For lnav's own work, what it is, which says what `completed` and
+  // `total` count: "sql" (the LOG view's lines while "Loading", bytes
+  // while "Caching"), "files" (bytes), "write" (rows).  Empty, and left
+  // out, for a script.
+  ::rust::String id;
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
-// What the bottom status bar's progress shows: lnav loading or indexing
-// files, running SQL, caching, or writing.
+// What lnav is busy with: a script that reported its progress with
+// `:progress`, or else what the bottom status bar's progress shows, lnav
+// loading or indexing files, running SQL, caching, or writing.
 struct LoadingState final {
   // lnav is busy with one of those now.
   bool active CXX_DEFAULT_VALUE(false);
-  // What it's doing, as the bottom status bar says it: "Loading",
-  // "Caching", "Writing".  Empty when it isn't busy.
+  // What it's doing: the script's step, or as the bottom status bar
+  // says it, "Loading", "Caching", "Writing".  Empty when it isn't busy.
   ::rust::String step;
-  // How far it has got, out of `total`; the percentage the bottom status
-  // bar shows.  Equal to `total` when there's no way to tell.
+  // How far it has got, out of `total`; for lnav's own work, the
+  // percentage the bottom status bar shows.  Equal to `total` when
+  // there's no way to tell.
   ::std::uint64_t completed CXX_DEFAULT_VALUE(0);
   ::std::uint64_t total CXX_DEFAULT_VALUE(0);
+  // The script's file, for a script run from one; empty otherwise.
+  ::rust::String source;
+  // For lnav's own work, what it is, as in `LoadingSubtask`.
+  ::rust::String id;
+  // What runs inside it, outermost first: each runs inside the one
+  // before it.
+  ::rust::Vec<::lnav_rs_ext::LoadingSubtask> subtasks;
+  // How much of the whole is done, as a portion from 0 to 99, counting
+  // the subtasks.  It's less than 100 while lnav is busy, and doesn't go
+  // back while a script's step is the same.  `NO_PORTION`, and left out,
+  // when there's no way to tell.
+  ::std::uint8_t portion CXX_DEFAULT_VALUE(0);
   // The `X-Lnav-Request-Id` of the external-access script lnav was
   // running when it got this far, or empty.
   ::rust::String request_id;

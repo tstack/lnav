@@ -202,6 +202,14 @@ Features:
   shows (loading files, running SQL, caching, writing), along
   with the `X-Lnav-Request-Id` of the script it's for, so a
   client can show how far along its own scripts are.
+* Added the `:progress` command for a script to report how far
+  it has got, like `:progress 1 4 Counting messages`.  What a
+  script reports is shown with the progress of the scripts it
+  runs, and of lnav's own work, inside it, and goes away when
+  the script ends, or when it runs `:clear-progress`.  The
+  `/api/poll` response's `loading` object then has the
+  outermost script's step, the steps inside it in `subtasks`,
+  and in `portion` how much of the whole is done.
 * A script sent to the external-access server's `/api/exec`
   can be limited to the effects listed in an
   `X-Lnav-Allow-Effects` header (e.g. `read, output, view`):

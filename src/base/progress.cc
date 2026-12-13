@@ -29,6 +29,8 @@
 
 #include "progress.hh"
 
+#include <algorithm>
+
 #include "lnav_log.hh"
 
 using namespace std::chrono_literals;
@@ -167,6 +169,9 @@ foreground_progress::update(const char* id,
     if (changed && this->fp_on_change) {
         this->fp_on_change();
     }
+    if (!this->fp_frames.empty()) {
+        this->refresh_scripts(false);
+    }
 }
 
 void
@@ -189,6 +194,9 @@ foreground_progress::finish()
     if (this->fp_on_change) {
         this->fp_on_change();
     }
+    if (!this->fp_frames.empty()) {
+        this->refresh_scripts(false);
+    }
 }
 
 bool
@@ -202,6 +210,136 @@ task_progress
 foreground_progress::get() const
 {
     return *this->fp_state.readAccess();
+}
+
+script_progress_state
+foreground_progress::get_scripts() const
+{
+    return *this->fp_scripts.readAccess();
+}
+
+bool
+foreground_progress::report_script(std::string step,
+                                   uint64_t completed,
+                                   uint64_t total)
+{
+    if (this->fp_frames.empty()) {
+        return false;
+    }
+
+    auto& frame = this->fp_frames.back();
+    auto& sp = frame.sf_progress;
+    if (frame.sf_reported && sp.sp_step == step && sp.sp_completed == completed
+        && sp.sp_total == total)
+    {
+        return true;
+    }
+    // A new step starts with nothing inside it done.
+    frame.sf_inner_max = 0.0;
+    frame.sf_reported = true;
+    sp.sp_step = std::move(step);
+    sp.sp_completed = completed;
+    sp.sp_total = total;
+    this->refresh_scripts(true);
+
+    return true;
+}
+
+bool
+foreground_progress::clear_script()
+{
+    if (this->fp_frames.empty()) {
+        return false;
+    }
+    if (!this->fp_frames.back().sf_reported) {
+        return true;
+    }
+
+    auto& frame = this->fp_frames.back();
+    frame.sf_reported = false;
+    frame.sf_inner_max = 0.0;
+    frame.sf_progress.sp_step.clear();
+    frame.sf_progress.sp_completed = 0;
+    frame.sf_progress.sp_total = 0;
+    this->refresh_scripts(true);
+
+    return true;
+}
+
+void
+foreground_progress::refresh_scripts(bool steps_changed)
+{
+    const auto tp = this->get();
+    // How much of the innermost reported step is done, from what runs inside
+    // it: lnav's own work, if it can tell.
+    auto inner = 0.0;
+    auto has_portion = false;
+    if (tp.tp_status == progress_status_t::working && tp.tp_total > 0
+        && tp.tp_completed < tp.tp_total)
+    {
+        inner = static_cast<double>(tp.tp_completed)
+            / static_cast<double>(tp.tp_total);
+        has_portion = true;
+    }
+
+    auto steps = std::vector<script_progress>{};
+    for (auto iter = this->fp_frames.rbegin(); iter != this->fp_frames.rend();
+         ++iter)
+    {
+        if (!iter->sf_reported) {
+            continue;
+        }
+        const auto& sp = iter->sf_progress;
+        if (sp.sp_total > 0) {
+            iter->sf_inner_max = std::max(iter->sf_inner_max, inner);
+            inner = std::min(
+                1.0,
+                (static_cast<double>(sp.sp_completed) + iter->sf_inner_max)
+                    / static_cast<double>(sp.sp_total));
+            has_portion = true;
+        }
+        steps.emplace_back(sp);
+    }
+    std::reverse(steps.begin(), steps.end());
+
+    {
+        auto st = this->fp_scripts.writeAccess();
+
+        st->sps_steps = std::move(steps);
+        st->sps_request_id
+            = st->sps_steps.empty() ? std::string() : this->fp_request_id;
+        // Rounded down, and less than all of it while it's going on.
+        st->sps_portion = has_portion
+            ? std::make_optional(portion_t{static_cast<uint8_t>(
+                  std::min(99.0, inner * 100.0))})
+            : std::nullopt;
+        if (steps_changed) {
+            st->sps_version += 1;
+        }
+    }
+    // A script's steps are published at once, unlike lnav's own work: only a
+    // script that wants its progress seen reports any, and how a client shows
+    // a step that is soon over is up to it.
+    if (steps_changed && this->fp_on_change) {
+        this->fp_on_change();
+    }
+}
+
+foreground_progress::script_scope::script_scope(std::string source)
+{
+    auto& fp = instance();
+
+    fp.fp_frames.emplace_back();
+    fp.fp_frames.back().sf_progress.sp_source = std::move(source);
+}
+
+foreground_progress::script_scope::~script_scope()
+{
+    auto& fp = instance();
+
+    const auto reported = fp.fp_frames.back().sf_reported;
+    fp.fp_frames.pop_back();
+    fp.refresh_scripts(reported);
 }
 
 foreground_progress::request_scope::request_scope(std::string request_id)

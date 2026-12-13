@@ -228,18 +228,41 @@ The following routes are available:
       have a :code:`from_row` equal to the previous row count.  A rebuild
       or filter change starts earlier, possibly at zero.
   * :code:`open_requests` - Files for an editor client to open; see below.
-  * :code:`loading` - What the progress in the bottom status bar shows: lnav
-    loading or indexing files, running SQL, caching, or writing.  It contains:
+  * :code:`loading` - What lnav is busy with: a script that reported its
+    progress with the :ref:`:progress<progress>` command, or else what the
+    progress in the bottom status bar shows, lnav loading or indexing files,
+    running SQL, caching, or writing.  It contains:
 
     * :code:`active` - Whether lnav is busy with one of those now.
-    * :code:`step` - What it's doing, as the status bar says it:
-      :code:`Loading`, :code:`Caching`, or :code:`Writing`.  Empty when it's
-      not busy.
-    * :code:`completed` and :code:`total` - How far it has got, which the
-      status bar shows as a percentage.  :code:`completed` equals
-      :code:`total` when there's no way to tell.  For SQL, it's how far the
-      query has got through the LOG view's lines, which says little about a
-      query that doesn't read them in order.
+    * :code:`step` - What it's doing: the step the outermost script reported,
+      or as the status bar says it, :code:`Loading`, :code:`Caching`, or
+      :code:`Writing`.  Empty when it's not busy.
+    * :code:`completed` and :code:`total` - How far it has got.  For lnav's
+      own work, the status bar shows it as a percentage.  :code:`completed`
+      equals :code:`total` when there's no way to tell.  For SQL, it's how
+      far the query has got through the LOG view's lines, which says little
+      about a query that doesn't read them in order, and it starts over for
+      each query and for each time a query reads the log.
+    * :code:`source` - The file of the script, for a script run from one.
+      Left out otherwise.
+    * :code:`id` - For lnav's own work, what it is, which says what
+      :code:`completed` and :code:`total` count: :code:`sql` (the LOG view's
+      lines while :code:`Loading`, bytes while :code:`Caching`),
+      :code:`files` (bytes), or :code:`write` (rows).  Left out for a
+      script.
+    * :code:`subtasks` - What runs inside it, outermost first, each inside
+      the one before: the steps that the scripts it runs reported, and then
+      lnav's own work.  Each has a :code:`step`, :code:`completed`,
+      :code:`total`, :code:`source`, and :code:`id`, as above.  A script that doesn't
+      report its progress, or that took it back with
+      :ref:`:clear-progress<clear_progress>`, has none, so what runs inside
+      it is shown inside the nearest script that does.  Left out when
+      nothing runs inside it.
+    * :code:`portion` - How much of the whole is done, from 0 to 99: it's
+      less than 100 while lnav is busy, since it's done when :code:`active`
+      is false.  Each step's share is filled in by what runs inside it, and
+      it doesn't go back while a script's step is the same, even when a
+      query inside it starts over.  Left out when there's no way to tell.
     * :code:`request_id` - The :code:`X-Lnav-Request-Id` of the
       :code:`/api/exec` script that lnav was running, so a client can show the
       progress of its own scripts.  A script sent without one is given an ID
@@ -249,9 +272,34 @@ The following routes are available:
       :code:`loading_seq` in :code:`next_input` is the one from the previous
       response, and the poll returns once it changes.
 
-    Starting and finishing are reported at once, and the progress in between a
-    few times a second.  SQL from a script is only reported once it has run
-    for a moment, as the status bar does.
+    Starting, finishing, and a script reporting a step are reported at once,
+    and the progress in between a few times a second.  lnav's own work, like
+    the SQL a script runs, is only reported once it has run for a moment, as
+    the status bar does, so that every quick query doesn't wake the pollers.
+    A script's steps are reported at once, since a script only reports them
+    to be seen; a client that would rather not show a step that is soon over
+    can wait before showing it.
+
+    For example, while an :code:`/api/exec` script that reported
+    :code:`:progress 1 2 Counting messages` runs a script file that reported
+    :code:`:progress 0 3 Grouping`, and that file's query is halfway through
+    the log:
+
+    .. code-block:: json
+
+       {
+         "active": true,
+         "step": "Counting messages",
+         "completed": 1,
+         "total": 2,
+         "subtasks": [
+           {"step": "Grouping", "completed": 0, "total": 3, "source": "/home/user/group.lnav"},
+           {"step": "Loading", "completed": 5000, "total": 10000, "id": "sql"}
+         ],
+         "portion": 58,
+         "request_id": "7f3c…",
+         "seq": 42
+       }
 
   An editor, like an IDE plugin, can ask to open the files that lnav would
   otherwise pass to an :ref:`external editor<config_external_editor>`

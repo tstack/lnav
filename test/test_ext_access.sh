@@ -13,6 +13,10 @@ printf ':echo from an installed script\n' \
     > ${HOME}/.lnav/formats/installed/ext_access_echo.lnav
 printf ':filter-out GET\n' \
     > ${HOME}/.lnav/formats/installed/ext_access_installed_hide.lnav
+# Reports its progress, then runs a query that only stops at the timeout.
+printf '%s\n' ':progress 0 2 inner step' \
+    ';WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c' \
+    > ${HOME}/.lnav/formats/installed/ext_access_progress_child.lnav
 
 # Starts lnav in the background and sets lnav_pid and url, or exits.  Each
 # instance must be stopped within five seconds: lnav aborts when a test runs it
@@ -290,6 +294,47 @@ poll_loading >> ext_access_stop.out
 wait ${progress_pid}
 cat ext_access_stop_progress.out >> ext_access_stop.out
 poll_loading >> ext_access_stop.out
+# A fresh lnav, which must be stopped within five seconds too.
+stop_lnav
+start_lnav
+echo "--- the poll reports the steps that nested scripts report" >> ext_access_stop.out
+exec_stop $':progress 1 2 outer step\n|ext_access_progress_child\n' \
+    -H "X-Lnav-Request-Id: test-progress-002" \
+    -H "X-Lnav-Timeout-Ms: 900" > ext_access_stop_progress.out &
+progress_pid=$!
+# The steps are reported at once, unlike lnav's own work.
+sleep 0.4
+# The steps and the portion, without lnav's own work, which depends on timing,
+# and with only the child script's file name.
+poll_steps() {
+    curl -s \
+        -H "${api_key_header}" \
+        -H "Content-Type: application/json" \
+        --data-binary 'null' \
+        "${url}/api/poll" \
+        | sed -E -e 's/.*"loading":(.*)\}$/\1/' \
+            -e 's/,\{"step":"Loading"[^}]*\}//' \
+            -e 's|"source":"[^"]*/([^"/]*)"|"source":"\1"|' \
+            -e 's/,"seq":[0-9]+//'
+    echo
+}
+poll_steps >> ext_access_stop.out
+wait ${progress_pid}
+cat ext_access_stop_progress.out >> ext_access_stop.out
+poll_steps >> ext_access_stop.out
+echo "--- a cleared step is not reported" >> ext_access_stop.out
+exec_stop "$(printf ':progress 0 1 cleared step\n:clear-progress\n%s' "${slow_sql}")" \
+    -H "X-Lnav-Request-Id: test-progress-004" \
+    -H "X-Lnav-Timeout-Ms: 900" > ext_access_stop_progress.out &
+progress_pid=$!
+sleep 0.4
+poll_steps | grep -c "cleared step" >> ext_access_stop.out
+wait ${progress_pid}
+cat ext_access_stop_progress.out >> ext_access_stop.out
+echo "--- a script's steps are gone once it ends" >> ext_access_stop.out
+exec_stop $':progress 0 1 quick step\n;SELECT 1 AS n\n:write-csv-to -\n' \
+    -H "X-Lnav-Request-Id: test-progress-003" >> ext_access_stop.out
+poll_steps >> ext_access_stop.out
 echo "--- a bad request_id" >> ext_access_stop.out
 curl -s -w ' %{http_code}\n' \
     -H "${api_key_header}" \
@@ -493,6 +538,18 @@ script-timed-out 504
 active=true step=Loading request=test-progress-001
 script-timed-out 504
 active=false step= request=
+--- the poll reports the steps that nested scripts report
+{"active":true,"step":"outer step","completed":1,"total":2,"subtasks":[{"step":"inner step","completed":0,"total":2,"source":"ext_access_progress_child.lnav"}],"portion":50,"request_id":"test-progress-002"}
+script-timed-out 504
+{"active":false,"step":"","completed":0,"total":0,"request_id":""}
+--- a cleared step is not reported
+0
+script-timed-out 504
+--- a script's steps are gone once it ends
+n
+1
+ 200
+{"active":false,"step":"","completed":0,"total":0,"request_id":""}
 --- a bad request_id
 {"help":"use 16 to 128 printable ASCII characters, like a UUID","msg":"invalid request_id: ","reason":"the ID is shorter than 16 characters"} 400
 --- lnav still runs scripts

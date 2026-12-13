@@ -170,6 +170,43 @@ struct task_progress {
     std::optional<portion_t> portion() const;
 };
 
+/**
+ * A step that a script reported with the :progress command, which is shown
+ * with the steps of the scripts it runs, and of lnav's own work, inside it.
+ */
+struct script_progress {
+    /** The script's file, or empty for an /api/exec script. */
+    std::string sp_source;
+    /** What the script says it is doing. */
+    std::string sp_step;
+    /** How many of its steps are done; both are zero without a count. */
+    uint64_t sp_completed{0};
+    uint64_t sp_total{0};
+};
+
+/**
+ * The scripts that reported their progress, outermost first, and how much of
+ * the whole is done.
+ */
+struct script_progress_state {
+    std::vector<script_progress> sps_steps;
+    /**
+     * The X-Lnav-Request-Id of the external-access script that the steps are
+     * for, or empty.
+     */
+    std::string sps_request_id;
+    /**
+     * How much of the outermost step is done, counting the steps inside it
+     * and lnav's own work inside those, and always less than 100_pct, as
+     * task_progress::portion() is.  It does not go back while a step is
+     * unchanged, even when what runs inside it starts over, like a query
+     * that reads the log more than once.
+     */
+    std::optional<portion_t> sps_portion;
+    /** Changes when a step is added, removed, or relabeled. */
+    size_t sps_version{0};
+};
+
 using progress_reporter_t = task_progress (*)();
 
 struct progress_tracker {
@@ -237,6 +274,45 @@ public:
     task_progress get() const;
 
     /**
+     * @return The steps that the running scripts reported and how far the
+     *   whole is.  Without any steps, use the portion of get() instead.
+     */
+    script_progress_state get_scripts() const;
+
+    /**
+     * Record what the innermost running script is doing, replacing what it
+     * said before.  Main thread only.
+     *
+     * @param step What it is doing.
+     * @param completed How many of its steps are done, at most the total.
+     * @param total How many steps it has, or zero for no count.
+     * @return False if no script is running.
+     */
+    bool report_script(std::string step, uint64_t completed, uint64_t total);
+
+    /**
+     * Forget what the innermost running script reported.  Main thread only.
+     *
+     * @return False if no script is running.
+     */
+    bool clear_script();
+
+    /**
+     * Marks a script as running for as long as it lives, so the progress it
+     * reports is shown inside that of the script that runs it, and goes away
+     * when it ends.  Main thread only.
+     */
+    class script_scope {
+    public:
+        /** @param source The script's file, or empty for /api/exec. */
+        explicit script_scope(std::string source);
+        ~script_scope();
+
+        script_scope(const script_scope&) = delete;
+        script_scope& operator=(const script_scope&) = delete;
+    };
+
+    /**
      * Called on the main thread when a run starts, finishes, or changes what
      * it is doing.  The progress in between is not reported through this.
      */
@@ -262,9 +338,31 @@ public:
 private:
     foreground_progress() = default;
 
+    /** A running script, and how much of its current step was seen done. */
+    struct script_frame {
+        script_progress sf_progress;
+        bool sf_reported{false};
+        /**
+         * The most of the current step seen done, from 0 to 1, by what runs
+         * inside it, so that starting over in there doesn't go back.  Kept
+         * exact, since rounding each step to a portion would add up: 1% of
+         * the first of three steps would be nothing.
+         */
+        double sf_inner_max{0.0};
+    };
+
+    /**
+     * Recompute fp_scripts from fp_frames and the current state, and notify
+     * if a step was added, removed, or relabeled.  Main thread only.
+     */
+    void refresh_scripts(bool steps_changed);
+
     safe::Safe<task_progress> fp_state;
     /** The request_scope that is active, main thread only. */
     std::string fp_request_id;
+    /** The running scripts, outermost first, main thread only. */
+    std::vector<script_frame> fp_frames;
+    safe::Safe<script_progress_state> fp_scripts;
 };
 
 }  // namespace lnav

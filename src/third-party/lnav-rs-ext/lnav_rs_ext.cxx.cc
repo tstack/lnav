@@ -1092,6 +1092,7 @@ namespace lnav_rs_ext {
   struct OpenRequest;
   struct LogIndexChange;
   struct LogIndexState;
+  struct LoadingSubtask;
   struct LoadingState;
   struct PollResult;
   struct ExecError;
@@ -1389,20 +1390,58 @@ struct LogIndexState final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LogIndexState
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+// Something that runs inside the `loading` task, or inside the subtask
+// before it: a script that reported its progress with `:progress`, or
+// lnav's own work.
+struct LoadingSubtask final {
+  // What it's doing.
+  ::rust::String step;
+  // How far it has got, out of `total`.  Equal to `total` when there's
+  // no way to tell.
+  ::std::uint64_t completed CXX_DEFAULT_VALUE(0);
+  ::std::uint64_t total CXX_DEFAULT_VALUE(0);
+  // The script's file, for a script; empty otherwise.
+  ::rust::String source;
+  // For lnav's own work, what it is, which says what `completed` and
+  // `total` count: "sql" (the LOG view's lines while "Loading", bytes
+  // while "Caching"), "files" (bytes), "write" (rows).  Empty, and left
+  // out, for a script.
+  ::rust::String id;
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingState
-// What the bottom status bar's progress shows: lnav loading or indexing
-// files, running SQL, caching, or writing.
+// What lnav is busy with: a script that reported its progress with
+// `:progress`, or else what the bottom status bar's progress shows, lnav
+// loading or indexing files, running SQL, caching, or writing.
 struct LoadingState final {
   // lnav is busy with one of those now.
   bool active CXX_DEFAULT_VALUE(false);
-  // What it's doing, as the bottom status bar says it: "Loading",
-  // "Caching", "Writing".  Empty when it isn't busy.
+  // What it's doing: the script's step, or as the bottom status bar
+  // says it, "Loading", "Caching", "Writing".  Empty when it isn't busy.
   ::rust::String step;
-  // How far it has got, out of `total`; the percentage the bottom status
-  // bar shows.  Equal to `total` when there's no way to tell.
+  // How far it has got, out of `total`; for lnav's own work, the
+  // percentage the bottom status bar shows.  Equal to `total` when
+  // there's no way to tell.
   ::std::uint64_t completed CXX_DEFAULT_VALUE(0);
   ::std::uint64_t total CXX_DEFAULT_VALUE(0);
+  // The script's file, for a script run from one; empty otherwise.
+  ::rust::String source;
+  // For lnav's own work, what it is, as in `LoadingSubtask`.
+  ::rust::String id;
+  // What runs inside it, outermost first: each runs inside the one
+  // before it.
+  ::rust::Vec<::lnav_rs_ext::LoadingSubtask> subtasks;
+  // How much of the whole is done, as a portion from 0 to 99, counting
+  // the subtasks.  It's less than 100 while lnav is busy, and doesn't go
+  // back while a script's step is the same.  `NO_PORTION`, and left out,
+  // when there's no way to tell.
+  ::std::uint8_t portion CXX_DEFAULT_VALUE(0);
   // The `X-Lnav-Request-Id` of the external-access script lnav was
   // running when it got this far, or empty.
   ::rust::String request_id;
@@ -1950,6 +1989,16 @@ void cxxbridge1$rust_vec$lnav_rs_ext$LogIndexChange$reserve_total(::rust::Vec<::
 void cxxbridge1$rust_vec$lnav_rs_ext$LogIndexChange$set_len(::rust::Vec<::lnav_rs_ext::LogIndexChange> *ptr, ::std::size_t len) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$LogIndexChange$truncate(::rust::Vec<::lnav_rs_ext::LogIndexChange> *ptr, ::std::size_t len) noexcept;
 
+void cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$new(::rust::Vec<::lnav_rs_ext::LoadingSubtask> const *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$drop(::rust::Vec<::lnav_rs_ext::LoadingSubtask> *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$len(::rust::Vec<::lnav_rs_ext::LoadingSubtask> const *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$capacity(::rust::Vec<::lnav_rs_ext::LoadingSubtask> const *ptr) noexcept;
+::lnav_rs_ext::LoadingSubtask const *cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$data_const(::rust::Vec<::lnav_rs_ext::LoadingSubtask> const *ptr) noexcept;
+::lnav_rs_ext::LoadingSubtask *cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$data_mut(::rust::Vec<::lnav_rs_ext::LoadingSubtask> *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$reserve_total(::rust::Vec<::lnav_rs_ext::LoadingSubtask> *ptr, ::std::size_t new_cap) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$set_len(::rust::Vec<::lnav_rs_ext::LoadingSubtask> *ptr, ::std::size_t len) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$truncate(::rust::Vec<::lnav_rs_ext::LoadingSubtask> *ptr, ::std::size_t len) noexcept;
+
 void cxxbridge1$rust_vec$lnav_rs_ext$ExtProgress$new(::rust::Vec<::lnav_rs_ext::ExtProgress> const *ptr) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$ExtProgress$drop(::rust::Vec<::lnav_rs_ext::ExtProgress> *ptr) noexcept;
 ::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$ExtProgress$len(::rust::Vec<::lnav_rs_ext::ExtProgress> const *ptr) noexcept;
@@ -2198,6 +2247,42 @@ void Vec<::lnav_rs_ext::LogIndexChange>::set_len(::std::size_t len) noexcept {
 template <>
 void Vec<::lnav_rs_ext::LogIndexChange>::truncate(::std::size_t len) {
   return cxxbridge1$rust_vec$lnav_rs_ext$LogIndexChange$truncate(this, len);
+}
+template <>
+Vec<::lnav_rs_ext::LoadingSubtask>::Vec() noexcept {
+  cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$new(this);
+}
+template <>
+void Vec<::lnav_rs_ext::LoadingSubtask>::drop() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$drop(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::LoadingSubtask>::size() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$len(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::LoadingSubtask>::capacity() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$capacity(this);
+}
+template <>
+::lnav_rs_ext::LoadingSubtask const *Vec<::lnav_rs_ext::LoadingSubtask>::data() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$data_const(this);
+}
+template <>
+::lnav_rs_ext::LoadingSubtask *Vec<::lnav_rs_ext::LoadingSubtask>::data() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$data_mut(this);
+}
+template <>
+void Vec<::lnav_rs_ext::LoadingSubtask>::reserve_total(::std::size_t new_cap) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$reserve_total(this, new_cap);
+}
+template <>
+void Vec<::lnav_rs_ext::LoadingSubtask>::set_len(::std::size_t len) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$set_len(this, len);
+}
+template <>
+void Vec<::lnav_rs_ext::LoadingSubtask>::truncate(::std::size_t len) {
+  return cxxbridge1$rust_vec$lnav_rs_ext$LoadingSubtask$truncate(this, len);
 }
 template <>
 Vec<::lnav_rs_ext::ExtProgress>::Vec() noexcept {

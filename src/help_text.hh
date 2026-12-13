@@ -180,6 +180,11 @@ struct help_text {
     std::vector<const char*> ht_prql_path;
     const char* ht_default_value{nullptr};
     help_effect_t ht_effect{help_effect_t::unknown};
+    /**
+     * A command that only works in a script, which the prompt doesn't
+     * suggest, since typed there it can only fail.  The help still lists it.
+     */
+    bool ht_script_only{false};
     void* ht_impl{nullptr};
 
     help_text() = default;
@@ -276,6 +281,12 @@ struct help_text {
     help_text& with_effect(help_effect_t effect) noexcept
     {
         this->ht_effect = effect;
+        return *this;
+    }
+
+    help_text& with_script_only() noexcept
+    {
+        this->ht_script_only = true;
         return *this;
     }
 
