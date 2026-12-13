@@ -1526,7 +1526,11 @@ template <typename F> class file_base {
       FMT_THROW(system_error(errno, FMT_STRING("ungetc failed")));
   }
 
-  void flush() { fflush(this->file_); }
+  // lnav: local patch, from upstream fmtlib/fmt#4797.
+  void flush() {
+    if (fflush(this->file_) != 0)
+      FMT_THROW(system_error(errno, FMT_STRING("fflush failed")));
+  }
 };
 
 // A FILE wrapper for glibc.
@@ -1572,7 +1576,11 @@ template <typename F> class glibc_file : public file_base<F> {
     return memchr(end, '\n', static_cast<size_t>(size));
   }
 
-  void flush() { fflush_unlocked(this->file_); }
+  // lnav: local patch, from upstream fmtlib/fmt#4797.
+  void flush() {
+    if (fflush_unlocked(this->file_) != 0)
+      FMT_THROW(system_error(errno, FMT_STRING("fflush failed")));
+  }
 };
 
 // A FILE wrapper for Apple's libc.
@@ -1688,11 +1696,13 @@ class file_print_buffer<F, enable_if_t<has_flockfile<F>::value>>
   static void grow(buffer<char>& base, size_t) {
     auto& self = static_cast<file_print_buffer&>(base);
     self.file_.advance_write_buffer(self.size());
+    // lnav: local patch, not yet upstream.  Clear before flushing so that,
+    // if flush() throws, the destructor does not advance the FILE again.
+    self.clear();
     if (self.file_.get_write_buffer().size == 0) self.file_.flush();
     auto buf = self.file_.get_write_buffer();
     FMT_ASSERT(buf.size > 0, "");
     self.set(buf.data, buf.size);
-    self.clear();
   }
 
  public:

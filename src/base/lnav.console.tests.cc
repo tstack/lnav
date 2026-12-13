@@ -27,10 +27,19 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <csignal>
+#include <string>
+#include <system_error>
+
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+
 #include "lnav.console.hh"
 
 #include "config.h"
 #include "doctest/doctest.h"
+#include "fmt/format.h"
 
 using namespace lnav::console::detail;
 
@@ -105,4 +114,38 @@ TEST_CASE("lnav::console::detail::to_byte_range past the end")
     CHECK(byte_lr.lr_end == (int) str.size());
 
     CHECK(to_byte_range(std::string{}, lr).lr_start == 0);
+}
+
+// Covers local patches to the vendored fmt (src/fmtlib/fmt/format-inl.h).
+// If this fails after an fmt upgrade, the patches were lost.
+TEST_CASE("fmt::print to a closed pipe")
+{
+    auto* old_handler = signal(SIGPIPE, SIG_IGN);
+    int fds[2];
+    REQUIRE(pipe(fds) == 0);
+    close(fds[0]);
+    auto* file = fdopen(fds[1], "w");
+    REQUIRE(file != nullptr);
+
+    // Writes must exceed the FILE's buffer so that a flush happens while
+    // formatting.  Without the patches, fmt asserts here.
+    const auto line = std::string(100, 'x');
+    auto threw = false;
+    try {
+        for (auto lpc = 0; lpc < 100000; lpc++) {
+            fmt::print(file, "{}\n", line);
+        }
+    } catch (const std::system_error& e) {
+        threw = true;
+        CHECK(e.code().value() == EPIPE);
+    }
+    CHECK(threw);
+    CHECK(ferror(file));
+
+    // A failed flush must leave the FILE consistent, so another print
+    // fails cleanly instead of writing past the end of the FILE's buffer.
+    CHECK_THROWS_AS(fmt::print(file, "{}\n", line), std::system_error);
+
+    fclose(file);
+    signal(SIGPIPE, old_handler);
 }
