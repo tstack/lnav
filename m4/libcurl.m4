@@ -136,7 +136,13 @@ AC_DEFUN([LIBCURL_CHECK_CONFIG],
                     LIBCURL=`/mingw64/bin/pkg-config --static --libs libcurl`
                     ;;
                  *)
-                    LIBCURL=`$_libcurl_config --static-libs`
+                    dnl curl-config fails here when curl's build system
+                    dnl says static libs are disabled, even if libcurl.a
+                    dnl was installed.  Fall back to pkg-config.
+                    if ! LIBCURL=`$_libcurl_config --static-libs 2>/dev/null`; then
+                       LIBCURL=`pkg-config --static --libs libcurl 2>/dev/null` || \
+                          LIBCURL=`$_libcurl_config --libs`
+                    fi
                     ;;
                  esac
               else

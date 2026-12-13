@@ -238,6 +238,7 @@ jobs:
             gcc
             git
             make
+            pkgconf
             zip
             msys/libarchive-devel
             msys/libbz2-devel
