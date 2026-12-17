@@ -1328,56 +1328,6 @@
                     },
                     "additionalProperties": false
                 },
-                "stack-frames": {
-                    "description": "Patterns for the frames in stack traces, so that the source locations in them can be opened",
-                    "title": "/log/stack-frames",
-                    "type": "object",
-                    "patternProperties": {
-                        "^([\\w\\-\\.]+)$": {
-                            "description": "The definition of a stack frame pattern",
-                            "title": "/log/stack-frames/<name>",
-                            "type": "object",
-                            "properties": {
-                                "enabled": {
-                                    "title": "/log/stack-frames/<name>/enabled",
-                                    "description": "Indicates whether this pattern is used to find stack frames (defaults to 'true')",
-                                    "type": "boolean"
-                                },
-                                "pattern": {
-                                    "title": "/log/stack-frames/<name>/pattern",
-                                    "description": "A regular expression that matches a frame in a stack trace.  The 'file' and 'line' captures are required, and 'col' is optional.  A 'pkg' capture, like a Java package, is turned into the directories that 'file' is in.  A 'func' capture is the function the frame is in, as the trace names it, which log_stack_frames.functions lists.",
-                                    "type": "string"
-                                },
-                                "languages": {
-                                    "title": "/log/stack-frames/<name>/languages",
-                                    "description": "The source languages whose frames this pattern matches, as Language Server Protocol identifiers.  When log2src has found log statements under the source paths, the stack frame counts only use the patterns for their languages and the patterns without any.",
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string",
-                                        "enum": [
-                                            "c",
-                                            "cpp",
-                                            "csharp",
-                                            "fsharp",
-                                            "go",
-                                            "java",
-                                            "javascript",
-                                            "kotlin",
-                                            "php",
-                                            "python",
-                                            "ruby",
-                                            "rust",
-                                            "typescript",
-                                            "vb"
-                                        ]
-                                    }
-                                }
-                            },
-                            "additionalProperties": false
-                        }
-                    },
-                    "additionalProperties": false
-                },
                 "demux": {
                     "description": "Demultiplexer definitions",
                     "title": "/log/demux",

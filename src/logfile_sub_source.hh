@@ -65,51 +65,6 @@ int sqlite3_finalize(sqlite3_stmt* pStmt);
 
 class logfile_sub_source;
 
-namespace logfile_sub_source_ns {
-
-/** A frame that one of the /log/stack-frames patterns found in some text. */
-struct stack_frame_match {
-    string_fragment sfm_file;
-    string_fragment sfm_line;
-    std::optional<string_fragment> sfm_col;
-    std::optional<string_fragment> sfm_pkg;
-    /** The function the frame is in, as the trace names it. */
-    std::optional<string_fragment> sfm_func;
-
-    /** The frame's file, with the "pkg" capture before it as directories. */
-    std::string path() const;
-
-    /** Appends path() to [out]. */
-    void append_path(std::string& out) const;
-};
-
-/** Text longer than this isn't looked at for stack frames. */
-constexpr size_t MAX_STACK_FRAME_SCAN_LENGTH = 8 * 1024;
-
-enum class source_language_t : uint8_t;
-
-/**
- * Bumped each time the config is reloaded, which can change the
- * /log/stack-frames patterns.
- */
-size_t stack_frames_generation();
-
-/**
- * Calls [func] with each frame that the /log/stack-frames patterns find in
- * one line of text, [sf]: those of the first pattern that finds any.  Only
- * the patterns used for [languages] are tried, see
- * stack_frame_def::is_used_for().  [options] go to the matches:
- * PCRE2_NO_UTF_CHECK when [sf] is known to be valid UTF-8.  Safe to call
- * from several threads, but not while the config is being reloaded.
- */
-void for_each_stack_frame(
-    lnav::enums::bitset<source_language_t> languages,
-    string_fragment sf,
-    uint32_t options,
-    const std::function<void(const stack_frame_match&)>& func);
-
-}  // namespace logfile_sub_source_ns
-
 struct breakpoint_info {
     enum class source_type : int {
         src_location,
@@ -1353,9 +1308,6 @@ private:
     std::vector<std::pair<int, int>> lss_token_shifts;
     shared_buffer lss_share_manager;
     logfile::iterator lss_token_line;
-    // whether lss_token_al's text was read from bytes that are valid UTF-8,
-    // so pattern matches on it can skip PCRE2's own check of the subject.
-    bool lss_token_valid_utf{false};
     std::array<std::pair<int, size_t>, LINE_SIZE_CACHE_SIZE>
         lss_line_size_cache;
     bool lss_marked_only{false};

@@ -1816,79 +1816,6 @@ static const struct json_path_container log_source_watch_handlers = {
         .with_children(log_source_watch_expr_handlers),
 };
 
-/**
- * The Language Server Protocol's language identifiers, except Kotlin, which
- * the spec doesn't list; "kotlin" is what its language server uses.
- */
-static constexpr json_path_handler_base::enum_value_t _source_language_values[]
-    = {
-        {"c"_frag, logfile_sub_source_ns::source_language_t::C},
-        {"cpp"_frag, logfile_sub_source_ns::source_language_t::Cpp},
-        {"csharp"_frag, logfile_sub_source_ns::source_language_t::CSharp},
-        {"fsharp"_frag, logfile_sub_source_ns::source_language_t::FSharp},
-        {"go"_frag, logfile_sub_source_ns::source_language_t::Go},
-        {"java"_frag, logfile_sub_source_ns::source_language_t::Java},
-        {"javascript"_frag,
-         logfile_sub_source_ns::source_language_t::JavaScript},
-        {"kotlin"_frag, logfile_sub_source_ns::source_language_t::Kotlin},
-        {"php"_frag, logfile_sub_source_ns::source_language_t::Php},
-        {"python"_frag, logfile_sub_source_ns::source_language_t::Python},
-        {"ruby"_frag, logfile_sub_source_ns::source_language_t::Ruby},
-        {"rust"_frag, logfile_sub_source_ns::source_language_t::Rust},
-        {"typescript"_frag,
-         logfile_sub_source_ns::source_language_t::TypeScript},
-        {"vb"_frag, logfile_sub_source_ns::source_language_t::VisualBasic},
-
-        json_path_handler_base::ENUM_TERMINATOR,
-};
-
-std::optional<logfile_sub_source_ns::source_language_t>
-logfile_sub_source_ns::source_language_from_lsp_id(string_fragment id)
-{
-    for (const auto* ev = _source_language_values; !ev->first.empty(); ++ev) {
-        if (ev->first == id) {
-            return static_cast<source_language_t>(ev->second);
-        }
-    }
-    return std::nullopt;
-}
-
-static const typed_json_path_container<logfile_sub_source_ns::stack_frame_def>
-    stack_frame_def_handlers = {
-        yajlpp::property_handler("enabled")
-            .with_description("Indicates whether this pattern is used to find "
-                              "stack frames (defaults to 'true')")
-            .for_field(&logfile_sub_source_ns::stack_frame_def::sfd_enabled),
-        yajlpp::property_handler("pattern")
-            .with_synopsis("<regex>")
-            .with_description(
-                "A regular expression that matches a frame in a stack trace.  "
-                "The 'file' and 'line' captures are required, and 'col' is "
-                "optional.  A 'pkg' capture, like a Java package, is "
-                "turned into the directories that 'file' is in.  A 'func' "
-                "capture is the function the frame is in, as the trace names "
-                "it, which log_stack_frames.functions lists.")
-            .for_field(&logfile_sub_source_ns::stack_frame_def::sfd_pattern),
-        yajlpp::property_handler("languages#")
-            .with_synopsis("<language>")
-            .with_description(
-                "The source languages whose frames this pattern matches, as "
-                "Language Server Protocol identifiers.  When log2src has "
-                "found log statements under the source "
-                "paths, the stack frame counts only use the patterns for "
-                "their languages and the patterns without any.")
-            .with_enum_values(_source_language_values)
-            .for_field(&logfile_sub_source_ns::stack_frame_def::sfd_languages),
-};
-
-static const json_path_container stack_frames_handlers = {
-    yajlpp::pattern_property_handler("(?<name>[\\w\\-\\.]+)")
-        .with_description("The definition of a stack frame pattern")
-        .with_children(stack_frame_def_handlers)
-        .for_field(&_lnav_config::lc_log_source,
-                   &logfile_sub_source_ns::config::c_stack_frames),
-};
-
 static const struct json_path_container annotation_handlers = {
     yajlpp::property_handler("description")
         .with_synopsis("<text>")
@@ -1945,11 +1872,6 @@ static const struct json_path_container log_source_handlers = {
         .with_description("Log message watch expressions")
         .with_children(log_source_watch_handlers),
     yajlpp::property_handler("annotations").with_children(annotations_handlers),
-    yajlpp::property_handler("stack-frames")
-        .with_description(
-            "Patterns for the frames in stack traces, so that the source "
-            "locations in them can be opened")
-        .with_children(stack_frames_handlers),
     yajlpp::property_handler("demux")
         .with_description("Demultiplexer definitions")
         .with_children(demux_defs_handlers),

@@ -485,7 +485,7 @@ run_cap_test ${lnav_test} -n \
     stack-frame-local.log
 
 # In a JSON log, a trace in a field is shown on detail lines, like
-# "  exc: <frame>", and the patterns are matched against the value.
+# "  exc: <frame>", and the scanner starts at the value.
 run_cap_test ${lnav_test} -n \
     -c ";SELECT line, content FROM lnav_view_lines('log', 0, 10, 'html') WHERE content LIKE '%underline%'" \
     -c ":write-raw-to -" \
@@ -506,13 +506,8 @@ run_cap_test ${lnav_test} -nN \
 run_cap_test ${lnav_test} -nN \
     -c "|lnav-stack-frame-handler left 'nope/Missing.java' 10"
 
-# A stack frame pattern needs the 'file' and 'line' captures.
-run_cap_test ${lnav_test} -W -n \
-    -I ${test_dir}/bad-config-stack-frame \
-    ${test_dir}/logfile_stack_frames.0
-
 # log_stack_frames counts, for each location in a stack trace, the messages
-# whose trace has it.  With no source paths, every pattern is used; frames
+# whose trace has it.  With no source paths, all formats are recognized; frames
 # without a line, like "Unknown Source" and "Native Method", aren't counted.
 run_cap_test ${lnav_test} -n \
     -c ";SELECT path, line, hits, src_path FROM log_stack_frames ORDER BY path, line" \
@@ -549,17 +544,12 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     stack-frame-src.log
 
-# Once log2src has found log statements, only the patterns for their
-# languages are used: with Java source, only the Java frames are counted.
+# Once log2src has found log statements, only frames for the source
+# languages are counted. This source tree contains just Java.
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT path, line, hits FROM log_stack_frames ORDER BY path, line" \
     -c ":write-csv-to -" \
-    ${test_dir}/logfile_stack_frames.0
-
-# A stack frame pattern's languages have to be known ones.
-run_cap_test ${lnav_test} -W -n \
-    -I ${test_dir}/bad-config-stack-frame-lang \
     ${test_dir}/logfile_stack_frames.0
 
 # A JSON message with bytes that aren't UTF-8, and one with a lone low

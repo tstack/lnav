@@ -538,6 +538,7 @@ add_library(
         statement_filter.cc
         logfile.cc
         logfile_sub_source.cc
+        stack_trace_re.cc
         logline_window.cc
         md2attr_line.cc
         metric_cache.cc

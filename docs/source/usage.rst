@@ -508,11 +508,16 @@ Stack Traces
 The source locations in the frames of stack traces, like
 :code:`at com.example.Server.run(Server.java:42)` or
 :code:`File "/app/main.py", line 26`, are underlined in the LOG view.
-Clicking one opens the source file at that line in your editor.  Relative
-paths, like those in Java and Rust traces, are looked for in the
-directories added with :ref:`:add-source-path<add_source_path>`.  See
-:ref:`config_stack_frames` for the supported languages and how to add
-others.
+Clicking one opens the source file at that line in your editor.  *lnav*
+recognizes Java and Kotlin, Python, Rust, Go, Node.js, .NET, Ruby, PHP,
+and C/C++ sanitizer and gdb traces.
+
+The :ref:`source_find_file()<source_find_file>` SQL function resolves
+the path.  Java package names become directories, so :code:`com.example`
+becomes :code:`com/example`.  If the absolute path does not exist or the
+path is relative, *lnav* searches the directories added with
+:ref:`:add-source-path<add_source_path>`, trying the whole path first
+and then progressively shorter suffixes.
 
 Breakpoints
 ^^^^^^^^^^^

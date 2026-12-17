@@ -71,10 +71,10 @@
 #include "log_format.hh"
 #include "log_format_ext.hh"
 #include "logfile.hh"
-#include "logfile_sub_source.cfg.hh"
 #include "logfile_sub_source.hh"
 #include "robin_hood/robin_hood.h"
 #include "sql_help.hh"
+#include "stack_trace.hh"
 #include "vtab_module.hh"
 #include "vtab_module_json.hh"
 #include "yajlpp/json_schema_builder.hh"
@@ -974,18 +974,8 @@ struct stmt_map {
      */
     std::vector<frame_rows> sm_frame_rows;
     static constexpr size_t FRAME_ROWS_KEPT = 16;
-    /**
-     * The enabled /log/stack-frames patterns the frames were found with; when
-     * they change, every message's frames are found again.
-     */
-    std::optional<std::string> sm_frame_patterns;
-    /** The stack_frames_generation() that sm_frame_patterns is from. */
-    std::optional<size_t> sm_frame_generation;
-    /**
-     * The source languages log2src found statements in, as of the source
-     * scan the statements are from.
-     */
-    lnav::enums::bitset<logfile_sub_source_ns::source_language_t> sm_languages;
+    /** Trace formats for the languages log2src found in the source tree. */
+    lnav::stack_trace::format_set sm_frame_formats;
     /**
      * The file under the source roots that each frame path is, for
      * log_stack_frames.src_path, empty when there's none.  Looked up once per
@@ -1406,8 +1396,8 @@ struct stmt_map {
      * Puts the ids of the stack frames in the message read into [ms] in
      * ms.ms_frames, each once, if it's a multi-line message.  A JSON
      * message's frames are in its values (a trace in one string, with
-     * newlines), which are only text once decoded; other messages are looked
-     * at line by line.
+     * newlines), which are only text once decoded; other messages are scanned
+     * as read.
      */
     void find_frames(logfile* lf,
                      logfile::iterator ll,
@@ -1419,60 +1409,42 @@ struct stmt_map {
             return;
         }
 
-        auto mlr = lf->message_byte_length(ll);
-        // A message cut to the buffer size may end in a partial character.
-        uint32_t options = mlr.mlr_metadata.m_valid_utf
-                && mlr.mlr_length <= line_buffer::MAX_LINE_BUFFER_SIZE
-            ? PCRE2_NO_UTF_CHECK
-            : 0;
         auto on_frame
-            = [this, &ms](const logfile_sub_source_ns::stack_frame_match& sfm) {
+            = [this, &ms](const lnav::stack_trace::frame_view& frame) {
                   int64_t line = 0;
                   auto [ptr, ec] = std::from_chars(
-                      sfm.sfm_line.begin(), sfm.sfm_line.end(), line);
-                  if (ec != std::errc{} || ptr != sfm.sfm_line.end()) {
+                      frame.fv_line.begin(), frame.fv_line.end(), line);
+                  if (ec != std::errc{} || ptr != frame.fv_line.end()) {
                       return;
                   }
                   auto& path = ms.ms_frame_path;
                   path.clear();
-                  sfm.append_path(path);
+                  frame.append_path(path);
                   ms.ms_frames.emplace_back(this->intern_frame_cached(
                       ms.ms_frame_cache,
                       stack_frame{
                           string_key::from(string_fragment::from_str(path)),
                           line,
-                          sfm.sfm_func ? string_key::from(sfm.sfm_func.value())
-                                       : string_key::invalid(),
+                          frame.fv_function
+                              ? string_key::from(frame.fv_function.value())
+                              : string_key::invalid(),
                       }));
               };
-        auto scan_lines = [this, &options, &on_frame](string_fragment text) {
-            while (!text.empty()) {
-                auto nl = static_cast<const char*>(
-                    memchr(text.data(), '\n', text.length()));
-                auto len = nl == nullptr
-                    ? text.length()
-                    : static_cast<size_t>(nl - text.data());
-                logfile_sub_source_ns::for_each_stack_frame(
-                    this->sm_languages,
-                    string_fragment::from_bytes(text.data(), len),
-                    options,
-                    on_frame);
-                if (nl == nullptr) {
-                    break;
-                }
-                text = string_fragment::from_bytes(nl + 1,
-                                                   text.length() - len - 1);
-            }
-        };
 
         if (format->lf_file_type == log_format::file_type_t::JSON) {
             for (const auto& lv : ms.ms_values.lvv_values) {
                 if (lv.lv_meta.lvm_kind == value_kind_t::VALUE_TEXT) {
-                    scan_lines(lv.text_value_fragment());
+                    lnav::stack_trace::for_each_frame(
+                        this->sm_frame_formats,
+                        lv.text_value_fragment(),
+                        on_frame);
                 }
             }
         } else {
-            scan_lines(ms.ms_line.to_string_fragment());
+            lnav::stack_trace::for_each_frame(
+                this->sm_frame_formats,
+                ms.ms_line.to_string_fragment(),
+                on_frame);
         }
 
         std::sort(ms.ms_frames.begin(), ms.ms_frames.end());
@@ -2256,11 +2228,10 @@ struct log_stack_frames_vtab
     static constexpr const char* NAME = "log_stack_frames";
     static constexpr const char* CREATE_STMT = R"(
 -- The locations in the stack traces of multi-line messages in the LOG view,
--- after filters, as the /log/stack-frames patterns find them, with the number
--- of messages that have each one.  Frames whose paths are the same file under
--- the source paths are one location, however their traces write the path.  When log2src has found log statements
--- under the source paths (see :add-source-path), only the patterns for their
--- languages are used (/log/stack-frames/<name>/languages).  Querying this
+-- after filters, with the number of messages that have each one.  Frames
+-- that resolve to the same source file and line count as one location.
+-- When log2src finds log statements under the source paths (see
+-- :add-source-path), only traces for those languages are counted.  Querying this
 -- table starts the background task that log_stmt_stats does; until it
 -- finishes, the counts cover only the messages looked at so far.
 -- Tags: source
@@ -4060,8 +4031,6 @@ step(std::chrono::steady_clock::time_point deadline)
         sm.sm_levels_only = true;
     }
 
-    auto languages_changed = false;
-
 #ifdef HAVE_RUST_DEPS
     // While log2src is scanning the source, the statements are in flux, so
     // wait.  Once it's done, everything is matched again; until a line is, it
@@ -4072,19 +4041,28 @@ step(std::chrono::steady_clock::time_point deadline)
     }
     const auto stmts_version = lnav_rs_ext::statements_version();
     if (sm.sm_scan_version != stmts_version) {
-        sm.sm_languages = {};
+        lnav::stack_trace::format_set formats;
         for (const auto& lang : lnav_rs_ext::source_languages()) {
-            auto sl = logfile_sub_source_ns::source_language_from_lsp_id(
+            auto format = lnav::stack_trace::format_for_language(
                 string_fragment::from_bytes(lang.data(), lang.size()));
-            if (sl) {
-                sm.sm_languages.set(sl.value());
+            if (format) {
+                formats.set(format.value());
             } else {
                 log_warning("unknown log2src language: %.*s",
                             (int) lang.size(),
                             lang.data());
             }
         }
-        languages_changed = true;
+        if (formats.bs_data != sm.sm_frame_formats.bs_data) {
+            sm.sm_frame_formats = formats;
+            for (const auto& ld : lss) {
+                if (auto* lf = ld->get_file_ptr()) {
+                    lf->get_stmt_ids().reset_frames();
+                }
+            }
+            sm.sm_frame_changes += 1;
+            sm.sm_frame_resets += 1;
+        }
         if (sm.sm_scan_version) {
             log_info("statements changed, checking the log messages again");
             // The files whose lines were all mapped with the last version.
@@ -4129,49 +4107,6 @@ step(std::chrono::steady_clock::time_point deadline)
         sm.sm_scan_version = stmts_version;
     }
 #endif
-
-    // A config reload or a source scan can change the patterns used to find
-    // the frames.  A reload can also leave them as they were, so the frames
-    // are only found again if the patterns themselves differ.
-    const auto frame_generation
-        = logfile_sub_source_ns::stack_frames_generation();
-    if (languages_changed || sm.sm_frame_generation != frame_generation) {
-        static const auto& cfg
-            = injector::get<const logfile_sub_source_ns::config&>();
-
-        sm.sm_frame_generation = frame_generation;
-        std::string patterns;
-        std::string names;
-        for (const auto& [name, sfd] : cfg.c_stack_frames) {
-            if (!sfd.is_used_for(sm.sm_languages)) {
-                continue;
-            }
-            patterns.append(name).push_back('\n');
-            patterns.append(sfd.sfd_pattern.pp_value->get_pattern())
-                .push_back('\n');
-            if (!names.empty()) {
-                names.append(", ");
-            }
-            names.append(name);
-        }
-        if (sm.sm_frame_patterns != patterns) {
-            log_info("finding stack frames with: %s", names.c_str());
-            if (sm.sm_frame_patterns) {
-                log_info(
-                    "stack frame patterns changed, finding the frames "
-                    "again");
-                for (const auto& ld : lss) {
-                    auto* lf = ld->get_file_ptr();
-                    if (lf != nullptr) {
-                        lf->get_stmt_ids().reset_frames();
-                    }
-                }
-                sm.sm_frame_changes += 1;
-                sm.sm_frame_resets += 1;
-            }
-            sm.sm_frame_patterns = std::move(patterns);
-        }
-    }
 
     stmt_map::sync_files(lss);
 
@@ -4306,10 +4241,8 @@ step(std::chrono::steady_clock::time_point deadline)
                 unfinished[index] = 1;
                 return;
             }
-            // The statements and the frames each go on from where they
-            // got to: after a source re-scan only the statements are
-            // matched again, after a change to the frame patterns only
-            // the frames.
+            // A source scan invalidates statements. Frames only need
+            // rescanning if the set of trace formats changed.
             while (true) {
                 auto line = std::min(si.si_verified, si.si_frames_verified);
                 if (line >= si.si_ids.size()) {

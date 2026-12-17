@@ -66,6 +66,7 @@
 #include "shlex.hh"
 #include "sqlite-extension-func.hh"
 #include "sqlitepp.hh"
+#include "stack_trace.hh"
 #include "terminfo/terminfo.h"
 #include "unique_path.hh"
 #include "view_curses.hh"
@@ -1613,4 +1614,201 @@ TEST_CASE("lnav::wildcards::glob_to_pcre agrees with sqlite3_strglob()")
                   == (sqlite3_strglob(pat.c_str(), subj.c_str()) == 0));
         }
     }
+}
+
+TEST_CASE("stack frames retain offsets and respect line boundaries")
+{
+    using namespace lnav::stack_trace;
+
+    // The last location ends at the fragment boundary, before the final 9.
+    const auto input
+        = "  exc: \tat app//com.example.Bar$1.run(Bar.java:42)\r\n"
+          "  File \"broken\npath.py\", line 1\n"
+          "    at run (file:///app/index.ts:7:8)\n"
+          "  File \"a.py\", line 29"_frag;
+    const auto body = input.sub_range(7, input.length() - 1);
+    std::vector<frame_view> frames;
+    auto collect = [&](const auto& frame) { frames.push_back(frame); };
+    for_each_frame({}, body, collect);
+    REQUIRE(frames.size() == 3);
+    CHECK(frames[0].path() == "com/example/Bar.java");
+    REQUIRE(frames[0].fv_function.has_value());
+    CHECK(frames[0].fv_function->to_string() == "Bar$1.run");
+    CHECK(input.sub_range(frames[0].fv_file.sf_begin, frames[0].fv_line.sf_end)
+              .to_string()
+          == "Bar.java:42");
+    CHECK(frames[1].path() == "/app/index.ts");
+    REQUIRE(frames[1].fv_column.has_value());
+    CHECK(frames[1].fv_column->to_string() == "8");
+    CHECK(frames[2].fv_line.to_string() == "2");
+    CHECK_FALSE(frames[2].fv_function.has_value());
+    CHECK_FALSE(frames[2].fv_column.has_value());
+
+    frames.clear();
+    for_each_frame({format_t::node}, body, collect);
+    REQUIRE(frames.size() == 1);
+    CHECK(frames[0].path() == "/app/index.ts");
+}
+
+TEST_CASE("stack frames in long and malformed messages")
+{
+    using namespace lnav::stack_trace;
+
+    auto input = std::string(9000, 'x');
+    input.push_back('\0');
+    input += "\xff error in /app/test.php on line 32\n"
+             "ignored.rb:5:index\n"
+             "thread 'main' panicked at 'oops', src/main.rs:16:33\n"
+             "  at com.foo.Foo.bar(Foo.java:";
+    std::vector<frame_view> frames;
+    for_each_frame({}, string_fragment::from_str(input), [&](auto frame) {
+        frames.push_back(frame);
+    });
+    REQUIRE(frames.size() == 2);
+    CHECK(frames[0].path() == "/app/test.php");
+    CHECK(frames[0].fv_line.to_string() == "32");
+    CHECK(frames[1].path() == "src/main.rs");
+    REQUIRE(frames[1].fv_column.has_value());
+    CHECK(frames[1].fv_column->to_string() == "33");
+}
+
+TEST_CASE("inline frames and partial matches in one message")
+{
+    using namespace lnav::stack_trace;
+
+    const auto input
+        = "    at com.foo.Bar.run(Unknown Source)\r\n"
+          "2024-03-01T10:00:02.000Z ERROR worker: "
+          "thread 'main' panicked at src/lib.rs:12:34:\n"
+          "trace: from /lib/main.rb:56:in 'call'\n"
+          "PHP Fatal error: bad input in /web/index.php on line 78\n"
+          "trace: #2 /web/app.php(90): handle()\n"
+          "\tat com.foo.Bar.run(Bar.java:\n"
+          "123)\n"
+          "\tat com.foo.Bar.run(Bar.java:42)"_frag;
+    std::vector<std::string> locations;
+    auto collect = [&](const frame_view& frame) {
+        locations.push_back(frame.path() + ":" + frame.fv_line.to_string());
+    };
+    for_each_frame({}, input, collect);
+    const std::vector<std::string> expected = {
+        "src/lib.rs:12",
+        "/lib/main.rb:56",
+        "/web/index.php:78",
+        "/web/app.php:90",
+        "com/foo/Bar.java:42",
+    };
+    CHECK(locations == expected);
+
+    locations.clear();
+    for_each_frame({format_t::php}, input, collect);
+    REQUIRE(locations.size() == 2);
+    CHECK(locations[0] == "/web/index.php:78");
+    CHECK(locations[1] == "/web/app.php:90");
+}
+
+TEST_CASE("rejected stack frames skip to the next LF or NUL")
+{
+    using namespace lnav::stack_trace;
+
+    // Exercise every byte position in a word and the short final read.
+    for (size_t len = 0; len < 24; ++len) {
+        CAPTURE(len);
+        std::string text = "not a frame";
+        text.append(len, 'x');
+        text.push_back('\0');
+        text += "\tat a.Foo.run(Foo.java:12)\n";
+        text += "\tat a.Foo.run(Unknown Source)";
+        text.append(len, 'x');
+        text += "\n\tat b.Bar.run(Bar.java:34)\n";
+        text += "File \"unterminated";
+        text.append(len, 'x');
+        std::vector<std::string> paths;
+        for_each_frame(
+            {format_t::java, format_t::python},
+            string_fragment::from_str(text),
+            [&](const auto& frame) { paths.push_back(frame.path()); });
+        REQUIRE(paths.size() == 2);
+        CHECK(paths[0] == "a/Foo.java");
+        CHECK(paths[1] == "b/Bar.java");
+    }
+}
+
+TEST_CASE("inline frames after arbitrary message text")
+{
+    using namespace lnav::stack_trace;
+
+    static const std::pair<const char*, const char*> cases[] = {
+        {"thread 'main' (12345) panicked at src/main.rs:2:5:",
+         "src/main.rs:2"},
+        {"thread 'tests::my_test' panicked at src/lib.rs:10:9:",
+         "src/lib.rs:10"},
+        {"thread 'main' panicked at 'can't open file', src/main.rs:2:5",
+         "src/main.rs:2"},
+        {"PHP Fatal error:  Uncaught Error: Call to undefined function foo() "
+         "in /var/www/index.php:3",
+         "/var/www/index.php:3"},
+        {"PHP Warning:  include(/x/foo.php): Failed to open stream: No such "
+         "file or directory in /var/www/index.php on line 3",
+         "/var/www/index.php:3"},
+        {"PHP Warning:  Undefined array key \"a/b\" in /var/www/index.php on "
+         "line 3",
+         "/var/www/index.php:3"},
+        {"E, [2024-03-01T10:00:00.123456 #1234] ERROR -- : /app/foo.rb:5:in "
+         "`bar'",
+         "/app/foo.rb:5"},
+        {"NoMethodError (undefined method x): /app/foo.rb:5:in `bar'",
+         "/app/foo.rb:5"},
+        {"\t 1: from /app/foo.rb:5:in `bar'", "/app/foo.rb:5"},
+        {"\tfrom C:/app/foo.rb:5:in `bar'", "C:/app/foo.rb:5"},
+        {"C:/app/foo.rb:5:in `bar'", "C:/app/foo.rb:5"},
+        {"trace:/app/foo.rb:5:in `bar'", "/app/foo.rb:5"},
+        // Windows paths.
+        {"    at C:\\a\\b.js:1:2", "C:\\a\\b.js:1"},
+        {"    at run (C:\\a b\\c.js:1:2)", ""},
+        {"    at run (C:\\a\\b.ts:1:2)", "C:\\a\\b.ts:1"},
+        {"    at file:///C:/a/b.mjs:1:2", "C:/a/b.mjs:1"},
+        {"    at run (file:///C:/a/b.mjs:1:2)", "C:/a/b.mjs:1"},
+        {"             at C:\\a\\src\\main.rs:4:5", "C:\\a\\src\\main.rs:4"},
+        {"thread 'main' panicked at C:\\a\\main.rs:2:5:", "C:\\a\\main.rs:2"},
+        {"\tC:/go/src/app/main.go:12 +0x1d", "C:/go/src/app/main.go:12"},
+        {"    #0 0x4a4f2d in main C:\\src\\test.cc:5:3", "C:\\src\\test.cc:5"},
+        {"PHP Warning:  Undefined variable $x in C:\\web\\a.php on line 3",
+         "C:\\web\\a.php:3"},
+        {"PHP Fatal error:  Uncaught Error: foo() in C:/web/a.php:3",
+         "C:/web/a.php:3"},
+        {"#0 C:\\web\\a.php(3): foo()", "C:\\web\\a.php:3"},
+        {"error in C:", ""},
+        // A marker that isn't a location doesn't hide a later one.
+        {"#12 in /tmp: panicked at x.rb:7: in /web/a.php:8", "/web/a.php:8"},
+        // Markers cut short by the end of the text.
+        {"thread 'main' panick", ""},
+        {"thread 'main' panicked at ", ""},
+        {"error in /", ""},
+        {"error #12", ""},
+        {"error #12 ", ""},
+        {".rb:5:in `bar'", ""},
+        {"/app/foo.rb:", ""},
+        {"/app/foo.rb:5:i", ""},
+    };
+    for (const auto& pair : cases) {
+        const std::string text = pair.first;
+        const std::string expected = pair.second;
+        CAPTURE(text);
+        std::string actual;
+        for_each_frame(
+            {}, string_fragment::from_str(text), [&](const auto& frame) {
+                actual += frame.path() + ":" + frame.fv_line.to_string();
+            });
+        CHECK(actual == expected);
+    }
+
+    // A marker for a disabled format doesn't hide an enabled one.
+    std::string actual;
+    for_each_frame({format_t::php},
+                   "panicked at src/a.rs:1:2 in /web/a.php:8"_frag,
+                   [&](const auto& frame) {
+                       actual += frame.path() + ":" + frame.fv_line.to_string();
+                   });
+    CHECK(actual == "/web/a.php:8");
 }

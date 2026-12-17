@@ -70,6 +70,7 @@
 #include "sql_util.hh"
 #include "sqlitepp.client.hh"
 #include "sqlitepp.hh"
+#include "stack_trace.hh"
 #include "tlx/container/btree_set.hpp"
 #include "vtab_module.hh"
 #include "yajlpp/yajlpp.hh"
@@ -330,13 +331,6 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
 
         this->lss_token_file->read_full_message(this->lss_token_line, sbr);
         this->lss_token_al.al_string = to_string(sbr);
-        // The validity of every line in the message, which the piper path
-        // of read_full_message() does not carry on the buffer it returns.  A
-        // message cut to the buffer size may end in a partial character.
-        auto mlr
-            = this->lss_token_file->message_byte_length(this->lss_token_line);
-        this->lss_token_valid_utf = mlr.mlr_metadata.m_valid_utf
-            && mlr.mlr_length <= line_buffer::MAX_LINE_BUFFER_SIZE;
         if (sbr.get_metadata().m_has_ansi) {
             scrub_ansi_string(this->lss_token_al.al_string,
                               &this->lss_token_al.al_attrs);
@@ -349,7 +343,6 @@ logfile_sub_source::text_value_for_line(textview_curses& tc,
             = this->lss_token_file->read_line(this->lss_token_line, sub_opts)
                   .map([](auto sbr) { return to_string(sbr); })
                   .unwrapOr({});
-        this->lss_token_valid_utf = this->lss_token_line->is_valid_utf();
         if (this->lss_token_line->has_ansi()) {
             scrub_ansi_string(this->lss_token_al.al_string,
                               &this->lss_token_al.al_attrs);
@@ -5546,12 +5539,8 @@ logfile_sub_source::text_handle_mouse(
     return true;
 }
 
-namespace logfile_sub_source_ns {
-static size_t STACK_FRAMES_GENERATION = 0;
-}
-
 void
-logfile_sub_source::reload_config(error_reporter& reporter)
+logfile_sub_source::reload_config(error_reporter&)
 {
     static const auto& cfg
         = injector::get<const logfile_sub_source_ns::config&>();
@@ -5570,145 +5559,7 @@ logfile_sub_source::reload_config(error_reporter& reporter)
         case logfile_sub_source_ns::time_column_feature_t::Enabled:
             break;
     }
-
-    auto* mut_cfg = injector::get<logfile_sub_source_ns::config*>();
-    for (auto& [name, sfd] : mut_cfg->c_stack_frames) {
-        sfd.sfd_valid = false;
-        sfd.sfd_language_mask = {};
-        for (const auto lang : sfd.sfd_languages) {
-            sfd.sfd_language_mask.set(lang);
-        }
-        if (sfd.sfd_pattern.pp_path.empty()) {
-            reporter(&sfd.sfd_pattern,
-                     lnav::console::user_message::error(
-                         "stack frame patterns cannot be empty"));
-            continue;
-        }
-        if (sfd.sfd_pattern.pp_value == nullptr) {
-            continue;
-        }
-
-        const auto& pat = sfd.sfd_pattern.pp_value;
-        sfd.sfd_file_index = pat->name_index("file");
-        sfd.sfd_line_index = pat->name_index("line");
-        sfd.sfd_col_index = pat->name_index("col");
-        sfd.sfd_pkg_index = pat->name_index("pkg");
-        sfd.sfd_func_index = pat->name_index("func");
-        if (sfd.sfd_file_index < 0) {
-            reporter(&sfd.sfd_pattern,
-                     lnav::console::user_message::error(
-                         "'file' capture not found in stack frame pattern"));
-            continue;
-        }
-        if (sfd.sfd_line_index < 0) {
-            reporter(&sfd.sfd_pattern,
-                     lnav::console::user_message::error(
-                         "'line' capture not found in stack frame pattern"));
-            continue;
-        }
-        sfd.sfd_valid = true;
-    }
-    logfile_sub_source_ns::STACK_FRAMES_GENERATION += 1;
 }
-
-namespace logfile_sub_source_ns {
-
-size_t
-stack_frames_generation()
-{
-    return STACK_FRAMES_GENERATION;
-}
-
-bool
-stack_frame_def::is_used_for(
-    lnav::enums::bitset<source_language_t> languages) const
-{
-    if (!this->sfd_enabled || !this->sfd_valid) {
-        return false;
-    }
-    if (languages.empty() || this->sfd_language_mask.empty()) {
-        return true;
-    }
-    return this->sfd_language_mask.intersects(languages);
-}
-
-std::string
-stack_frame_match::path() const
-{
-    std::string retval;
-    this->append_path(retval);
-    return retval;
-}
-
-void
-stack_frame_match::append_path(std::string& out) const
-{
-    if (this->sfm_pkg) {
-        for (auto ch : this->sfm_pkg.value()) {
-            out.push_back(ch == '.' ? '/' : ch);
-        }
-    }
-    out.append(this->sfm_file.data(), this->sfm_file.length());
-}
-
-void
-for_each_stack_frame(lnav::enums::bitset<source_language_t> languages,
-                     string_fragment sf,
-                     uint32_t options,
-                     const std::function<void(const stack_frame_match&)>& func)
-{
-    if (sf.length() > MAX_STACK_FRAME_SCAN_LENGTH) {
-        return;
-    }
-    // A line is one language's frame, so once a pattern has found one, the
-    // other patterns aren't tried on it.
-    static const auto& cfg = injector::get<const config&>();
-
-    auto found = false;
-    for (const auto& [name, sfd] : cfg.c_stack_frames) {
-        if (found) {
-            break;
-        }
-        if (!sfd.is_used_for(languages)) {
-            continue;
-        }
-
-        auto res = sfd.sfd_pattern.pp_value->capture_from(sf)
-                       .with_options(options)
-                       .for_each([&sfd, &func, &found](
-                                     const lnav::pcre2pp::match_data& md) {
-                           auto file_sf = md[sfd.sfd_file_index];
-                           auto line_sf = md[sfd.sfd_line_index];
-                           if (!file_sf || !line_sf || file_sf->empty()) {
-                               return;
-                           }
-
-                           auto sfm = stack_frame_match{
-                               file_sf.value(),
-                               line_sf.value(),
-                           };
-                           if (sfd.sfd_col_index >= 0) {
-                               sfm.sfm_col = md[sfd.sfd_col_index];
-                           }
-                           if (sfd.sfd_pkg_index >= 0) {
-                               sfm.sfm_pkg = md[sfd.sfd_pkg_index];
-                           }
-                           if (sfd.sfd_func_index >= 0) {
-                               sfm.sfm_func = md[sfd.sfd_func_index];
-                           }
-                           found = true;
-                           func(sfm);
-                       });
-        if (res.isErr()) {
-            auto err = res.unwrapErr();
-            log_error("stack frame pattern %s failed: %s",
-                      name.c_str(),
-                      err.get_message().c_str());
-        }
-    }
-}
-
-}  // namespace logfile_sub_source_ns
 
 void
 logfile_sub_source::add_id_values()
@@ -5780,7 +5631,7 @@ logfile_sub_source::add_stack_frame_links()
     auto body = find_string_attr_range(al.al_attrs, &SA_BODY);
     if (!body.is_valid()) {
         // The value in a JSON log's detail line, like "  exc: <value>", so
-        // that the patterns can be anchored to the start of it.
+        // that the scanner sees the start of the original line.
         body = find_string_attr_range(al.al_attrs, &SA_EXTRA_CONTENT);
     }
     if (!body.is_valid()) {
@@ -5798,22 +5649,21 @@ logfile_sub_source::add_stack_frame_links()
         std::string fl_href;
     };
     std::vector<frame_link> links;
-    // Every pattern, unlike the stack frame counts: a frame in another
-    // language than the source's can still be opened.
-    logfile_sub_source_ns::for_each_stack_frame(
+    // Links can open frames from any language, even outside the source paths.
+    lnav::stack_trace::for_each_frame(
         {},
         body_sf,
-        this->lss_token_valid_utf ? PCRE2_NO_UTF_CHECK : 0,
-        [this, &links](const logfile_sub_source_ns::stack_frame_match& sfm) {
-            auto end = sfm.sfm_col ? sfm.sfm_col->sf_end : sfm.sfm_line.sf_end;
-            auto lr = line_range{sfm.sfm_file.sf_begin, end};
+        [this, &links](const lnav::stack_trace::frame_view& frame) {
+            auto end = frame.fv_column ? frame.fv_column->sf_end
+                                       : frame.fv_line.sf_end;
+            auto lr = line_range{frame.fv_file.sf_begin, end};
             for (const auto& link : links) {
                 if (link.fl_range.intersects(lr)) {
                     return;
                 }
             }
 
-            auto path = sfm.path();
+            auto path = frame.path();
 
             // As numbers, when a pattern's captures are digits.
             auto gen_number = [](yajlpp_map& root,
@@ -5831,23 +5681,23 @@ logfile_sub_source::add_stack_frame_links()
                 yajlpp_map root(gen);
                 root.gen("path");
                 root.gen(path);
-                gen_number(root, "line", sfm.sfm_line);
-                if (sfm.sfm_col) {
-                    gen_number(root, "col", sfm.sfm_col.value());
+                gen_number(root, "line", frame.fv_line);
+                if (frame.fv_column) {
+                    gen_number(root, "col", frame.fv_column.value());
                 }
             }
             auto href = std::string();
             if (this->is_local_source_file(path)) {
                 href = fmt::format(FMT_STRING("file://{}#L{}"),
                                    path,
-                                   sfm.sfm_line.to_string_view());
+                                   frame.fv_line.to_string_view());
             }
             links.emplace_back(frame_link{
                 lr,
                 fmt::format(FMT_STRING("|lnav-stack-frame-handler "
                                        "$mouse_button '{}' {}"),
                             shlex::escape(path),
-                            sfm.sfm_line.to_string_view()),
+                            frame.fv_line.to_string_view()),
                 gen.to_string_fragment().to_string(),
                 std::move(href),
             });

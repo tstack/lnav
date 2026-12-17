@@ -107,7 +107,7 @@ time_fmts.cc: ptimec$(BUILD_EXEEXT) time_formats.am
 
 if HAVE_RE2C
 %.cc: %.re
-	$(RE2C_V)$(RE2C_CMD) --bit-vectors -W -8 -c -o $@ $<
+	$(RE2C_V)$(RE2C_CMD) --bit-vectors -W -8 $(if $(filter stack_trace_re,$*),-Wno-nondeterministic-tags) -c -o $@ $<
 	$(REC2_V)test $@ -ef $(srcdir)/$*.cc || cp $@ $(srcdir)/$*.cc
 endif
 
@@ -360,6 +360,8 @@ noinst_HEADERS = \
 	log_search_table.hh \
 	log_search_table_fwd.hh \
 	log_stmt_vtab.hh \
+	stack_trace.hh \
+	stack_trace_re.re \
 	statement_filter.hh \
 	logfile.hh \
 	logfile.cfg.hh \
@@ -593,6 +595,7 @@ libdiag_a_SOURCES = \
 	log_level_re.cc \
 	log_search_table.cc \
 	log_stmt_vtab.cc \
+	stack_trace_re.cc \
 	statement_filter.cc \
 	logfile.cc \
 	logfile_sub_source.cc \
@@ -702,7 +705,7 @@ ptimec$(BUILD_EXEEXT): ptimec.cc
 endif
 
 if HAVE_RE2C
-RE2C_FILES = data_scanner_re.cc log_level_re.cc
+RE2C_FILES = data_scanner_re.cc log_level_re.cc stack_trace_re.cc
 endif
 
 EXTRA_DIST = \
