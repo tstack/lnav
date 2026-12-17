@@ -372,7 +372,7 @@ SQLite Changes:
   message says it was logged from (e.g. `lnav.cc:7`) in
   one with a `data-lnav-src` attribute, so a client that
   shows them another way can find or leave out that text.
-* Added the `log_msg_schema_rows(schema)` table-valued
+* Added the `log_stmt_schema_rows(schema)` table-valued
   function, which lists the LOG view rows of a statement's
   messages in order, with each row's `msg_index` among
   them, from 0.  Constraints on `log_line` and `msg_index`
@@ -381,13 +381,37 @@ SQLite Changes:
   or finding where a row falls among them, costs the same
   anywhere in the log.  It fails as busy while the
   messages are still being mapped to statements.
+* The `all_logs` columns that describe where a message came
+  from now have one meaning each.  `log_msg_format`,
+  `log_msg_schema`, and `log_msg_values` are always what lnav
+  finds in the message's text, as they were before log2src.
+  The log statement log2src found for the message is in the
+  new `log_stmt_format`, `log_stmt_schema`, `log_stmt_values`,
+  and `log_stmt_src` columns, which are NULL when there is
+  none; `log_stmt_schema` is also set from the format's source
+  file and line fields when the message has them.  The
+  `log_msg_src` and `log_msg_schema_kind` columns are gone.
+* The hidden `all_logs.log_src_schema` column gives the ID
+  used by source-location breakpoints.  It stays the same
+  when log2src finds a statement, so navigating to a
+  breakpoint and clicking its marker still work after
+  adding source paths.
+* The hidden `stmt_fingerprint` column in `all_opids`,
+  `all_thread_ids`, and `all_thread_opids` identifies the
+  distinct statements logged by an operation, a thread, or
+  a thread within an operation.  Groups that logged the same
+  statements have the same fingerprint, regardless of order
+  or repetition.  Each grouping is computed on demand from
+  the messages mapped so far, ignoring LOG view filters.
+  The new `log_stmt_fingerprints` table lists each fingerprint
+  and `schema` pair once across all three groupings.
 * Each log format's table (e.g. `syslog_log`) now has the
   statement columns from `all_logs` as hidden columns:
-  `log_msg_format`, `log_msg_schema`, `log_msg_values`,
-  `log_msg_src`, and `log_msg_schema_kind`.  So the messages of
+  `log_stmt_format`, `log_stmt_schema`, `log_stmt_values`, and
+  `log_stmt_src`.  So the messages of
   a statement logged in one format can be read along with that
-  format's own fields, e.g. `SELECT pid, log_msg_values FROM
-  syslog_log WHERE log_msg_schema = ?`.  The new `format`
+  format's own fields, e.g. `SELECT pid, log_stmt_values FROM
+  syslog_log WHERE log_stmt_schema = ?`.  The new `format`
   column of `log_stmt_stats` says which format a statement's
   messages are in (`NULL` when they are in more than one).
   These names are now reserved, so a format can't define
@@ -432,9 +456,9 @@ SQLite Changes:
   for the three most common levels and their counts by
   hour.
 * The `source_log_stmt()` table-valued function has a new
-  `schema` column with the `log_msg_schema` of the messages
+  `schema` column with the `log_stmt_schema` of the messages
   logged by each statement, so they can be found with a
-  `log_msg_schema = …` constraint.
+  `log_stmt_schema = …` constraint.
 * The `source_log_stmt()` table-valued function has a new
   `level` column with the level of the messages logged by
   each statement, as log2src determined it from the logging
@@ -471,9 +495,9 @@ SQLite Changes:
   the narrowest type that covers the values (`number` or
   `string`), and a `format` of `measure` for strings that
   are numbers with units, like `4.5ms`.  Once the messages are
-  mapped, `all_logs` reads `log_msg_src` and `log_msg_schema`
+  mapped, `all_logs` reads `log_stmt_src` and `log_stmt_schema`
   from that map instead of matching each message again, unless
-  the query also needs `log_msg_format` or `log_msg_values`.
+  the query also needs `log_stmt_format` or `log_stmt_values`.
 
 Log Format Changes:
 

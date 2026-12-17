@@ -15,7 +15,7 @@ run_cap_test ${lnav_test} -nN \
 
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/python" \
-    -c ";SELECT log_line, log_msg_src, log_msg_format, log_msg_values FROM all_logs" \
+    -c ";SELECT log_line, log_stmt_src, log_stmt_format, log_stmt_values FROM all_logs" \
     -c ":write-jsonlines-to -" \
     ${test_dir}/log2src/python/python-example.0
 
@@ -41,7 +41,7 @@ run_cap_test ${lnav_test} -nN \
 
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT log_line, log_msg_src, log_msg_format, log_msg_values FROM all_logs" \
+    -c ";SELECT log_line, log_stmt_src, log_stmt_format, log_stmt_values FROM all_logs" \
     -c ":write-jsonlines-to -" \
     ${test_dir}/log2src/java/java-example.0
 
@@ -58,15 +58,137 @@ for src in java python; do
     run_cap_test ${lnav_test} -n \
         -c ":add-source-path ${test_dir}/log2src/${src}" \
         -c ";SELECT count(*) FROM log_stmt_stats" \
-        -c ";SELECT log_line, log_msg_src, log_msg_format, log_msg_values FROM all_logs" \
+        -c ";SELECT log_line, log_stmt_src, log_stmt_format, log_stmt_values FROM all_logs" \
         -c ":write-jsonlines-to -" \
         ${test_dir}/log2src/${src}/${src}-example.0
 done
 
 
+# all_opids' stmt_fingerprint is the hash grouping all_logs by opid gives,
+# here for operations the user gave the lines.
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/python" \
+    -c ";SELECT count(*) FROM log_stmt_stats" \
+    -c ";UPDATE all_logs SET log_opid = 'op' || (log_line % 3) WHERE log_line < 12" \
+    -c ";SELECT o.opid, o.stmt_fingerprint IS a.fp AS same, o.stmt_fingerprint IS NOT NULL AS has_fp FROM all_opids o LEFT JOIN (SELECT log_opid, group_spooky_hash(DISTINCT log_stmt_schema ORDER BY log_stmt_schema) AS fp FROM all_logs WHERE log_opid IS NOT NULL AND log_stmt_schema IS NOT NULL GROUP BY log_opid) a ON a.log_opid = o.opid ORDER BY 1" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/python/python-example.0
+
+# log_stmt_fingerprints has each fingerprint's statements: the ones its
+# operations' messages were mapped to.
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/python" \
+    -c ";UPDATE all_logs SET log_opid = 'op' || (log_line % 3) WHERE log_line < 12" \
+    -c ";WITH want AS (SELECT o.stmt_fingerprint AS fp, l.log_stmt_schema AS schema FROM all_logs l JOIN all_opids o ON o.opid = l.log_opid WHERE l.log_stmt_schema IS NOT NULL GROUP BY 1, 2), have AS (SELECT fingerprint AS fp, schema FROM log_stmt_fingerprints) SELECT (SELECT count(*) FROM want) > 0 AS some, (SELECT count(*) FROM (SELECT * FROM want EXCEPT SELECT * FROM have)) AS missing, (SELECT count(*) FROM (SELECT * FROM have EXCEPT SELECT * FROM want)) AS extra" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/python/python-example.0
+
+# A self-join rewinds the inner cursor while the outer cursor retains its
+# position.  Rowids number the fingerprint/statement pairs across groups.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT count(*) AS empty FROM log_stmt_fingerprints" \
+    -c ":write-csv-to -" \
+    -c ":add-source-path ${test_dir}/log2src/python" \
+    -c ";SELECT count(*) AS no_ids FROM log_stmt_fingerprints f JOIN all_thread_opids p ON f.fingerprint = p.stmt_fingerprint WHERE p.thread_id IS NULL AND p.opid IS NULL" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE all_logs SET log_opid = 'op' || (log_line % 3)" \
+    -c ";SELECT count(DISTINCT a.fingerprint) AS groups_seen, count(*) AS pairs, min(a.rowid) AS first, max(a.rowid) AS last, sum(a.fingerprint = b.fingerprint AND a.schema = b.schema) AS same FROM log_stmt_fingerprints a CROSS JOIN log_stmt_fingerprints b WHERE a.rowid = b.rowid" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/python/python-example.0
+
+# The same statements can occur in different groupings.  Repeated messages
+# count once, and the last thread and pair have no matching statement.
+cat > fingerprint-java.log <<'LOG'
+2025-09-26 21:12:39,384 [a INFO com.example.net.Server opId=x] - constructing server on port 8080
+2025-09-26 21:12:39,385 [a INFO com.example.net.Server opId=x] - constructing server on port 8081
+2025-09-26 21:12:39,386 [a DEBUG com.example.net.Server opId=y] - handling request from 10.0.0.1
+2025-09-26 21:12:39,387 [b WARN com.example.net.Server opId=x] - client 10.0.0.1 is slow
+2025-09-26 21:12:39,388 [b ERROR com.example.net.Server] - inner worker failed
+2025-09-26 21:12:39,389 [c WARN com.example.net.Server opId=z] - unmatched
+LOG
+
+# Compare each grouping with the non-NULL schemas from all_logs.  Asking
+# for the catalog first must work even before any ID column has been read.
+FP_HASH="group_spooky_hash(DISTINCT log_stmt_schema ORDER BY log_stmt_schema)"
+run_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";CREATE TEMP TABLE catalog AS SELECT * FROM log_stmt_fingerprints" \
+    -c ";SELECT count(*) AS threads, count(stmt_fingerprint) AS mapped, sum(stmt_fingerprint IS (SELECT ${FP_HASH} FROM all_logs WHERE log_thread_id = t.thread_id AND log_stmt_schema IS NOT NULL HAVING count(*) > 0)) AS same FROM all_thread_ids t" \
+    -c ":write-csv-to -" \
+    -c ";SELECT count(*) AS pairs, count(stmt_fingerprint) AS mapped, sum(stmt_fingerprint IS (SELECT ${FP_HASH} FROM all_logs WHERE log_thread_id IS p.thread_id AND log_opid IS p.opid AND log_stmt_schema IS NOT NULL HAVING count(*) > 0)) AS same FROM all_thread_opids p" \
+    -c ":write-csv-to -" \
+    -c ";WITH want AS (
+            SELECT o.stmt_fingerprint, l.log_stmt_schema FROM all_opids o JOIN all_logs l ON o.opid = l.log_opid
+            UNION SELECT t.stmt_fingerprint, l.log_stmt_schema FROM all_thread_ids t JOIN all_logs l ON t.thread_id = l.log_thread_id
+            UNION SELECT p.stmt_fingerprint, l.log_stmt_schema FROM all_thread_opids p JOIN all_logs l ON p.thread_id IS l.log_thread_id AND p.opid IS l.log_opid
+         ), mapped AS (SELECT * FROM want WHERE log_stmt_schema IS NOT NULL)
+         SELECT count(DISTINCT fingerprint) AS sets, count(*) AS entries,
+                (SELECT count(*) FROM (SELECT * FROM mapped EXCEPT SELECT * FROM catalog)) AS missing,
+                (SELECT count(*) FROM (SELECT * FROM catalog EXCEPT SELECT * FROM mapped)) AS extra FROM catalog" \
+    -c ":write-csv-to -" \
+    fingerprint-java.log
+check_output "thread and operation fingerprints disagree with all_logs" <<EOF_EXPECTED
+threads,mapped,same
+3,2,3
+pairs,mapped,same
+5,4,5
+sets,entries,missing,extra
+7,10,0,0
+EOF_EXPECTED
+
+# Read the thread index first, then the pairs, then the catalog.  The
+# LOG view filter doesn't hide statements from any of the three indexes.
+run_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ":filter-out slow" \
+    -c ";SELECT stmt_fingerprint AS thread_fp FROM all_thread_ids WHERE thread_id = 'b'" \
+    -c ";SELECT stmt_fingerprint AS pair_fp FROM all_thread_opids WHERE thread_id = 'b' AND opid IS NULL" \
+    -c ";SELECT count(*) AS entries, sum(fingerprint = \$thread_fp) AS thread_stmts, sum(fingerprint = \$pair_fp) AS pair_stmts FROM log_stmt_fingerprints" \
+    -c ":write-csv-to -" \
+    -c ":switch-to-view log" \
+    -c ";UPDATE all_logs SET log_opid = 'x' WHERE log_body LIKE '%inner worker%'" \
+    -c ";SELECT thread_id, opid, stmt_fingerprint = \$thread_fp AS merged FROM all_thread_opids WHERE thread_id = 'b'" \
+    -c ":write-csv-to -" \
+    fingerprint-java.log
+check_output "fingerprints lost filtered rows or missed an opid edit" <<EOF_EXPECTED
+entries,thread_stmts,pair_stmts
+10,2,1
+thread_id,opid,merged
+b,x,1
+EOF_EXPECTED
+
+# A message_schema breakpoint is the schema of the message's text, so it stops
+# at a message log2src found a statement for too.
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";INSERT INTO lnav_log_breakpoints (schema_id, description, type) SELECT log_msg_schema, 'java_log:#:0', 'message_schema' FROM all_logs WHERE log_stmt_src IS NOT NULL AND log_line > 0 LIMIT 1" \
+    -c ":switch-to-view log" \
+    -c ":goto 0" \
+    -c "|lnav-moveto-breakpoint next" \
+    -c ";SELECT selection AS stopped_at, (SELECT log_stmt_src IS NOT NULL FROM all_logs WHERE log_line = selection) AS is_stmt FROM lnav_views WHERE name = 'log'" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0
+
+# A source breakpoint keeps the format's file/line hash when log2src
+# matches the same message to a statement with a different ID.
+printf '%s\n' \
+    '2024-04-23 09:17:33,457 INFO  com.example.net.Server (Server.java:init(10)) - constructing server on port 8080' \
+    '2024-04-23 09:17:33,458 DEBUG com.example.net.Server (Server.java:handle(14)) - handling request from 10.0.0.1' > breakpoint-src.log
+run_cap_test ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":breakpoint Server.java:14" \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";SELECT count(*) FROM log_stmt_stats" \
+    -c ":switch-to-view log" \
+    -c "|lnav-moveto-breakpoint next" \
+    -c "|lnav-breakpoint-handler left" \
+    -c ";SELECT log_line, log_stmt_src IS NOT NULL AS matched, log_src_schema <> log_stmt_schema AS distinct_ids, enabled FROM all_logs JOIN lnav_log_breakpoints ON schema_id = log_src_schema WHERE log_line = log_msg_line()" \
+    -c ":write-csv-to -" \
+    breakpoint-src.log
+
 # log_stmt_stats counts the same messages per statement as grouping
 # all_logs does, and follows the LOG view's filters.
-STMT_STATS_CHECK=";SELECT count(*) AS stmts, sum(s.hits = a.n) AS same_hits FROM log_stmt_stats s JOIN (SELECT log_msg_schema AS schema, count(*) AS n FROM all_logs WHERE log_msg_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"
+STMT_STATS_CHECK=";SELECT count(*) AS stmts, sum(s.hits = a.n) AS same_hits FROM log_stmt_stats s JOIN (SELECT log_stmt_schema AS schema, count(*) AS n FROM all_logs WHERE log_stmt_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c "${STMT_STATS_CHECK}" \
@@ -77,12 +199,12 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-# A format's table has all_logs' statement columns too, hidden, with the same
-# values for its messages, and log_msg_schema finds a statement's rows there
+# A format's table has all_logs' log_stmt_* columns too, hidden, with the same
+# values for its messages, and log_stmt_schema finds a statement's rows there
 # as in all_logs.  log_stmt_stats' format says which table has a statement's
 # messages; the other formats' tables have none of them.
-FORMAT_STMT_CHECK=";SELECT count(*) AS n, sum(j.log_msg_format IS a.log_msg_format AND j.log_msg_values IS a.log_msg_values AND j.log_msg_src IS a.log_msg_src AND j.log_msg_schema IS a.log_msg_schema AND j.log_msg_schema_kind IS a.log_msg_schema_kind) AS same FROM java_log j JOIN all_logs a USING (log_line)"
-FORMAT_SCHEMA_CHECK=";SELECT s.format, count(*) AS stmts, sum(s.hits = (SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema AND log_format = s.format)) AS one_format, sum((SELECT count(*) FROM java_log WHERE log_msg_schema = s.schema) = iif(s.format = 'java_log', s.hits, 0)) AS java_rows FROM log_stmt_stats s GROUP BY 1 ORDER BY 1"
+FORMAT_STMT_CHECK=";SELECT count(*) AS n, sum(j.log_stmt_format IS a.log_stmt_format AND j.log_stmt_values IS a.log_stmt_values AND j.log_stmt_src IS a.log_stmt_src AND j.log_stmt_schema IS a.log_stmt_schema) AS same FROM java_log j JOIN all_logs a USING (log_line)"
+FORMAT_SCHEMA_CHECK=";SELECT s.format, count(*) AS stmts, sum(s.hits = (SELECT count(*) FROM all_logs WHERE log_stmt_schema = s.schema AND log_format = s.format)) AS one_format, sum((SELECT count(*) FROM java_log WHERE log_stmt_schema = s.schema) = iif(s.format = 'java_log', s.hits, 0)) AS java_rows FROM log_stmt_stats s GROUP BY 1 ORDER BY 1"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ":add-source-path ${test_dir}/log2src/python" \
@@ -98,26 +220,26 @@ run_cap_test ${lnav_test} -n \
 # a message's log_time_usecs >> 22, merged (aligned to 1 << bucket_shift) so
 # there are at most 32.  java-spread.0's statements log over two hours, with
 # messages in the same millisecond, so their buckets are merged.
-STMT_TIMES_CHECK=";SELECT count(*) AS stmts, sum(s.bucket_shift > 0) AS merged, sum(s.first_time = a.lo) AS same_first, sum(s.last_time = a.hi) AS same_last, sum(json(s.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (log_time_usecs >> (22 + s.bucket_shift)) << s.bucket_shift AS k, count(*) AS n FROM all_logs WHERE log_msg_schema = s.schema GROUP BY k ORDER BY k))) AS same_buckets FROM log_stmt_stats s JOIN (SELECT log_msg_schema AS schema, min(log_time_usecs) AS lo, max(log_time_usecs) AS hi FROM all_logs WHERE log_msg_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"
+STMT_TIMES_CHECK=";SELECT count(*) AS stmts, sum(s.bucket_shift > 0) AS merged, sum(s.first_time = a.lo) AS same_first, sum(s.last_time = a.hi) AS same_last, sum(json(s.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (log_time_usecs >> (22 + s.bucket_shift)) << s.bucket_shift AS k, count(*) AS n FROM all_logs WHERE log_stmt_schema = s.schema GROUP BY k ORDER BY k))) AS same_buckets FROM log_stmt_stats s JOIN (SELECT log_stmt_schema AS schema, min(log_time_usecs) AS lo, max(log_time_usecs) AS hi FROM all_logs WHERE log_stmt_src IS NOT NULL GROUP BY 1) a ON s.schema = a.schema"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c "${STMT_TIMES_CHECK}" \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-spread.0
 
-# source_log_stmt() gives each statement's log_msg_schema, so a statement's
+# source_log_stmt() gives each statement's log_stmt_schema, so a statement's
 # messages can be found through it.
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT count(*) AS stmts, sum((SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema) = (SELECT count(*) FROM all_logs WHERE jget(log_msg_src, '/begin_line') = s.begin_line AND jget(log_msg_src, '/file') = s.path)) AS same_count, sum((SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema) > 0) AS logged FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s" \
+    -c ";SELECT count(*) AS stmts, sum((SELECT count(*) FROM all_logs WHERE log_stmt_schema = s.schema) = (SELECT count(*) FROM all_logs WHERE jget(log_stmt_src, '/begin_line') = s.begin_line AND jget(log_stmt_src, '/file') = s.path)) AS same_count, sum((SELECT count(*) FROM all_logs WHERE log_stmt_schema = s.schema) > 0) AS logged FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s" \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-# log_msg_schema_rows() lists a statement's rows, numbered, as reading them
+# log_stmt_schema_rows() lists a statement's rows, numbered, as reading them
 # from all_logs does (the unary + keeps the map out of that): all of them, a
 # range of numbers, where a row falls among them, and the last one, after a
 # filter too.  A schema no message was mapped to has no rows.
-SCHEMA_ROWS_TVF_CHECK=";SELECT count(*) AS stmts, sum((SELECT group_concat(log_line || ':' || msg_index) FROM log_msg_schema_rows(s.schema)) IS (SELECT group_concat(log_line || ':' || (rn - 1)) FROM (SELECT log_line, row_number() OVER (ORDER BY log_line) AS rn FROM all_logs WHERE +log_msg_schema = s.schema))) AS same_rows, sum((SELECT group_concat(log_line) FROM log_msg_schema_rows(s.schema) WHERE msg_index BETWEEN 1 AND 2) IS (SELECT group_concat(log_line) FROM (SELECT log_line FROM all_logs WHERE +log_msg_schema = s.schema ORDER BY log_line LIMIT 2 OFFSET 1))) AS same_page, sum((SELECT count(*) FROM (SELECT log_line AS at FROM all_logs WHERE log_line % 7 = 3) p WHERE coalesce((SELECT msg_index FROM log_msg_schema_rows(s.schema) WHERE log_line >= p.at LIMIT 1), (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema)) = (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema AND log_line < p.at)) = (SELECT count(*) FROM all_logs WHERE log_line % 7 = 3)) AS same_before, sum((SELECT msg_index + 1 FROM log_msg_schema_rows(s.schema) ORDER BY log_line DESC LIMIT 1) = (SELECT count(*) FROM all_logs WHERE +log_msg_schema = s.schema)) AS same_total, sum((SELECT count(*) FROM log_msg_schema_rows('nope')) = 0) AS unknown_empty FROM log_stmt_stats s WHERE s.hits > 0"
+SCHEMA_ROWS_TVF_CHECK=";SELECT count(*) AS stmts, sum((SELECT group_concat(log_line || ':' || msg_index) FROM log_stmt_schema_rows(s.schema)) IS (SELECT group_concat(log_line || ':' || (rn - 1)) FROM (SELECT log_line, row_number() OVER (ORDER BY log_line) AS rn FROM all_logs WHERE +log_stmt_schema = s.schema))) AS same_rows, sum((SELECT group_concat(log_line) FROM log_stmt_schema_rows(s.schema) WHERE msg_index BETWEEN 1 AND 2) IS (SELECT group_concat(log_line) FROM (SELECT log_line FROM all_logs WHERE +log_stmt_schema = s.schema ORDER BY log_line LIMIT 2 OFFSET 1))) AS same_page, sum((SELECT count(*) FROM (SELECT log_line AS at FROM all_logs WHERE log_line % 7 = 3) p WHERE coalesce((SELECT msg_index FROM log_stmt_schema_rows(s.schema) WHERE log_line >= p.at LIMIT 1), (SELECT count(*) FROM all_logs WHERE +log_stmt_schema = s.schema)) = (SELECT count(*) FROM all_logs WHERE +log_stmt_schema = s.schema AND log_line < p.at)) = (SELECT count(*) FROM all_logs WHERE log_line % 7 = 3)) AS same_before, sum((SELECT msg_index + 1 FROM log_stmt_schema_rows(s.schema) ORDER BY log_line DESC LIMIT 1) = (SELECT count(*) FROM all_logs WHERE +log_stmt_schema = s.schema)) AS same_total, sum((SELECT count(*) FROM log_stmt_schema_rows('nope')) = 0) AS unknown_empty FROM log_stmt_stats s WHERE s.hits > 0"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT count(*) FROM log_stmt_stats" \
@@ -138,13 +260,13 @@ run_test ${lnav_test} -n \
             ORDER BY schema LIMIT 2
         )
         SELECT count(*) AS matches, count(CASE WHEN rowid = log_line THEN 1 END) AS matching_rowids
-        FROM log_msg_schema_rows
+        FROM log_stmt_schema_rows
         WHERE (schema = (SELECT min(schema) FROM picked) AND msg_index = 0)
            OR (schema = (SELECT max(schema) FROM picked) AND log_line >= 0)' \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-check_output "log_msg_schema_rows row IDs must be unique across schemas" <<EOF
+check_output "log_stmt_schema_rows row IDs must be unique across schemas" <<EOF
 matches,matching_rowids
 2,2
 EOF
@@ -158,29 +280,29 @@ run_test ${lnav_test} -n \
                    (-1e100), (1e100), (-1e999), (1e999), (-0.5), (0), (0.5)
         )
         SELECT count(*) AS cases,
-               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE msg_index < b.value)
-                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +msg_index < b.value)) AS index_upper,
-               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE msg_index > b.value)
-                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +msg_index > b.value)) AS index_lower,
-               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE log_line <= b.value)
-                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +log_line <= b.value)) AS line_upper,
-               sum((SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE log_line >= b.value)
-                 = (SELECT count(*) FROM log_msg_schema_rows(s.schema) WHERE +log_line >= b.value)) AS line_lower
+               sum((SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE msg_index < b.value)
+                 = (SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE +msg_index < b.value)) AS index_upper,
+               sum((SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE msg_index > b.value)
+                 = (SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE +msg_index > b.value)) AS index_lower,
+               sum((SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE log_line <= b.value)
+                 = (SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE +log_line <= b.value)) AS line_upper,
+               sum((SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE log_line >= b.value)
+                 = (SELECT count(*) FROM log_stmt_schema_rows(s.schema) WHERE +log_line >= b.value)) AS line_lower
         FROM log_stmt_stats s CROSS JOIN bounds b WHERE s.hits > 0' \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-check_output "log_msg_schema_rows must handle large and fractional bounds" <<EOF
+check_output "log_stmt_schema_rows must handle large and fractional bounds" <<EOF
 cases,index_upper,index_lower,line_upper,line_lower
 36,36,36,36,36
 EOF
 
 # Once the statement map is running (querying log_stmt_stats starts it),
-# all_logs finds a statement's messages through it for log_msg_schema
+# all_logs finds a statement's messages through it for log_stmt_schema
 # constraints.  The rows are the same as when SQLite checks every message
 # (the unary + keeps the constraint from being pushed down), in either
 # direction and after a filter.
-SCHEMA_ROWS_CHECK=";SELECT count(*) AS stmts, sum((SELECT group_concat(log_line) FROM all_logs WHERE log_msg_schema = s.schema) IS (SELECT group_concat(log_line) FROM all_logs WHERE +log_msg_schema = s.schema)) AS same_rows, sum((SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_msg_schema = s.schema ORDER BY log_line DESC)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_msg_schema = s.schema ORDER BY log_line DESC))) AS same_desc, sum((SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema) > 0) AS logged FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s"
+SCHEMA_ROWS_CHECK=";SELECT count(*) AS stmts, sum((SELECT group_concat(log_line) FROM all_logs WHERE log_stmt_schema = s.schema) IS (SELECT group_concat(log_line) FROM all_logs WHERE +log_stmt_schema = s.schema)) AS same_rows, sum((SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_stmt_schema = s.schema ORDER BY log_line DESC)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_stmt_schema = s.schema ORDER BY log_line DESC))) AS same_desc, sum((SELECT count(*) FROM all_logs WHERE log_stmt_schema = s.schema) > 0) AS logged FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT count(*) FROM log_stmt_stats" \
@@ -192,12 +314,12 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-# A log_msg_schema IN (...) list is taken whole when the statement map can
+# A log_stmt_schema IN (...) list is taken whole when the statement map can
 # answer: each statement's rows are looked up and merged in order, so ORDER BY
 # log_line ... LIMIT stops early instead of SQLite reading every row of each
 # statement.  The rows match SQLite's own check (the unary +), in either
 # direction, with a LIMIT, and after a filter.
-SCHEMA_IN_CHECK=";SELECT (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_msg_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_msg_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line)) AS same_rows, (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_msg_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line DESC LIMIT 3)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_msg_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line DESC LIMIT 3)) AS same_last3, (SELECT count(*) FROM all_logs WHERE log_msg_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java'))) AS msgs"
+SCHEMA_IN_CHECK=";SELECT (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_stmt_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_stmt_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line)) AS same_rows, (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE log_stmt_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line DESC LIMIT 3)) IS (SELECT group_concat(r) FROM (SELECT log_line AS r FROM all_logs WHERE +log_stmt_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java')) ORDER BY log_line DESC LIMIT 3)) AS same_last3, (SELECT count(*) FROM all_logs WHERE log_stmt_schema IN (SELECT schema FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java'))) AS msgs"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT count(*) FROM log_stmt_stats" \
@@ -209,11 +331,11 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/log2src/java/java-example.0
 
-# With the statement map running, all_logs takes log_msg_src and
-# log_msg_schema from it when nothing else needs log2src (no pattern, values,
+# With the statement map running, all_logs takes log_stmt_src and
+# log_stmt_schema from it when nothing else needs log2src (no pattern, values,
 # or stack trace), and knows which messages have no statement.  Both give
-# the same answers as matching every message (log_msg_values forces that).
-SRC_MAP_CHECK=";SELECT count(*) AS msgs, sum(m.src IS f.src) AS same_src, sum(m.schema IS f.schema) AS same_schema, sum(f.src IS NULL) AS unmatched FROM (SELECT log_line, log_msg_src AS src, log_msg_schema AS schema FROM all_logs) m JOIN (SELECT log_line, log_msg_src AS src, log_msg_schema AS schema, log_msg_values AS v FROM all_logs) f USING (log_line)"
+# the same answers as matching every message (log_stmt_values forces that).
+SRC_MAP_CHECK=";SELECT count(*) AS msgs, sum(m.src IS f.src) AS same_src, sum(m.schema IS f.schema) AS same_schema, sum(f.src IS NULL) AS unmatched FROM (SELECT log_line, log_stmt_src AS src, log_stmt_schema AS schema FROM all_logs) m JOIN (SELECT log_line, log_stmt_src AS src, log_stmt_schema AS schema, log_stmt_values AS v FROM all_logs) f USING (log_line)"
 cp ${test_dir}/log2src/java/java-example.0 log2src-unmatched.0
 chmod ug+w log2src-unmatched.0
 printf '2025-09-26 21:12:40,001 [main] INFO com.example.net.Server - no statement logs this\n' \
@@ -225,12 +347,13 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     log2src-unmatched.0
 
-# log_msg_schema_kind says where log_msg_schema comes from: 'statement' for the
-# messages the statement map knows, 'message' (the text) for the unmatched one,
-# since this format has no source fields.  The statement map answers both
-# without reading the message; they're the same as when it's read
+# log_stmt_schema is the statement's, and NULL for the unmatched message,
+# since this format has no source fields; log_msg_schema is the text's for
+# every message, a statement's too, so it's never the statement's.  The
+# statement map answers log_stmt_schema, and log_msg_schema for the unmatched
+# message, without reading it; they're the same as when it's read
 # (log_format_values reads it first).
-SCHEMA_KIND_CHECK=";SELECT c.k AS kind, count(*) AS n, sum(c.k IS f.k) AS same_kind, sum((c.k = 'statement') = (f.src IS NOT NULL)) AS statement_iff_src FROM (SELECT log_line, log_msg_schema_kind AS k FROM all_logs) c JOIN (SELECT log_line, length(log_format_values) AS x, log_msg_schema_kind AS k, log_msg_src AS src FROM all_logs) f USING (log_line) GROUP BY 1 ORDER BY 1"
+SCHEMA_KIND_CHECK=";SELECT CASE WHEN f.src IS NOT NULL THEN 'statement' WHEN c.s IS NOT NULL THEN 'src_location' ELSE 'none' END AS kind, count(*) AS n, sum(c.s IS f.s) AS same_stmt, sum(c.m IS f.m) AS same_msg, count(f.m) AS msg_schemas, sum(f.s IS f.m) AS stmt_is_msg FROM (SELECT log_line, log_stmt_schema AS s, log_msg_schema AS m FROM all_logs) c JOIN (SELECT log_line, length(log_format_values) AS x, log_stmt_schema AS s, log_msg_schema AS m, log_stmt_src AS src FROM all_logs) f USING (log_line) GROUP BY 1 ORDER BY 1"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT count(*) FROM log_stmt_stats" \
@@ -238,9 +361,9 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     log2src-unmatched.0
 
-# 'src_location' for unmatched messages of a format with source fields, whose
-# kind depends on whether the message has both, so it's read even though the
-# statement map knows the messages are unmatched.
+# A format with source fields gives unmatched messages a log_stmt_schema from
+# them, when the message has both, so it's read even though the statement map
+# knows the messages are unmatched.
 run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     -c ":add-source-path ${test_dir}/log2src/java" \
@@ -251,7 +374,7 @@ run_cap_test ${lnav_test} -n \
 
 # A time range with no rows leaves nothing for the statement map's rows to
 # be taken from, in either direction.
-EMPTY_TIME_CHECK=";SELECT (SELECT count(*) FROM all_logs WHERE log_msg_schema = s.schema AND log_time > '2026-01-01') AS asc_rows, (SELECT count(*) FROM (SELECT log_line FROM all_logs WHERE log_msg_schema = s.schema AND log_time > '2026-01-01' ORDER BY log_line DESC)) AS desc_rows FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s LIMIT 1"
+EMPTY_TIME_CHECK=";SELECT (SELECT count(*) FROM all_logs WHERE log_stmt_schema = s.schema AND log_time > '2026-01-01') AS asc_rows, (SELECT count(*) FROM (SELECT log_line FROM all_logs WHERE log_stmt_schema = s.schema AND log_time > '2026-01-01' ORDER BY log_line DESC)) AS desc_rows FROM source_log_stmt('${test_dir}/log2src/java/com/example/net/Server.java') s LIMIT 1"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c ";SELECT count(*) FROM log_stmt_stats" \
@@ -264,7 +387,7 @@ head -3 ${test_dir}/log2src/java/java-example.0 > log2src-partial.0
 printf '2025-09-26 21:12:39,386 [main] ERROR com.example.net.Server - inner' \
     >> log2src-partial.0
 printf ' worker failed\n' > log2src-partial.rest
-PARTIAL_CHECK=";SELECT (SELECT sum(hits) FROM log_stmt_stats) AS stats_hits, (SELECT count(*) FROM all_logs WHERE log_msg_src IS NOT NULL) AS matched"
+PARTIAL_CHECK=";SELECT (SELECT sum(hits) FROM log_stmt_stats) AS stats_hits, (SELECT count(*) FROM all_logs WHERE log_stmt_src IS NOT NULL) AS matched"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
     -c "${PARTIAL_CHECK}" \
@@ -280,7 +403,7 @@ run_cap_test ${lnav_test} -n \
 printf '2025-09-26 21:12:39,384 [main] INFO  com.example.Job - status ok\ndetails: all good\n' \
     > log2src-grow.0
 printf 'trace: abc\n' > log2src-grow.rest
-GROW_CHECK=";SELECT (SELECT group_concat(jget(src, '/begin_line')) FROM log_stmt_stats) AS stats_line, (SELECT jget(log_msg_src, '/begin_line') FROM all_logs) AS full_line, (SELECT log_msg_schema FROM all_logs) = (SELECT log_msg_schema || substr(log_msg_src, 1, 0) FROM all_logs) AS same_schema"
+GROW_CHECK=";SELECT (SELECT group_concat(jget(src, '/begin_line')) FROM log_stmt_stats) AS stats_line, (SELECT jget(log_stmt_src, '/begin_line') FROM all_logs) AS full_line, (SELECT log_stmt_schema FROM all_logs) = (SELECT log_stmt_schema || substr(log_stmt_src, 1, 0) FROM all_logs) AS same_schema"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java-multiline" \
     -c "${GROW_CHECK}" \
@@ -310,7 +433,7 @@ for i in 1 2 3 4 5; do
 done > log2src-logline.0
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT count(log_msg_schema) FROM all_logs" \
+    -c ";SELECT count(log_stmt_schema) FROM all_logs" \
     -c ":goto 0" \
     -c ":create-logline-table matched" \
     -c ";SELECT count(*) AS n FROM matched" \
@@ -396,14 +519,6 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_stack_frames.0
 
-# log_stack_frames' times are log_time_usecs too, as log_stmt_stats': each
-# location's first and last messages' and their buckets, from its rows.
-FRAME_TIMES_CHECK=";SELECT count(*) AS frames, sum(f.first_time = (SELECT min(a.log_time_usecs) FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line)) AS same_first, sum(f.last_time = (SELECT max(a.log_time_usecs) FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line)) AS same_last, sum(json(f.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (a.log_time_usecs >> (22 + f.bucket_shift)) << f.bucket_shift AS k, count(*) AS n FROM log_stack_frame_rows(NULL, NULL, f.rowid) r JOIN all_logs a ON a.log_line = r.log_line GROUP BY k ORDER BY k))) AS same_buckets FROM log_stack_frames f"
-run_cap_test ${lnav_test} -n \
-    -c "${FRAME_TIMES_CHECK}" \
-    -c ":write-csv-to -" \
-    ${test_dir}/logfile_stack_frames.0
-
 # In a JSON log, the frames come from the decoded values.
 run_cap_test ${lnav_test} -n \
     -c ";SELECT path, line, hits FROM log_stack_frames ORDER BY path, line" \
@@ -470,26 +585,29 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     stack-frame-grow.log
 
-# log_stack_frame_rows(NULL, NULL, frame) lists the rows of the messages with a
-# frame in their stack trace, by its log_stack_frames rowid, in order.
+# log_stack_frame_rows(src_path) lists the rows of the messages with a frame in
+# the file in their stack trace, in order, with the frame's line.
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE path = 'com/foo/Rec.java' AND line = 5))" \
+    -c ":add-source-path ${test_dir}/frame-src" \
+    -c ";SELECT log_line, line FROM log_stack_frame_rows('${test_dir}/frame-src/com/foo/Rec.java') WHERE line = 5" \
     -c ":write-csv-to -" \
     stack-frame-repeat.log
 
-# A frame that isn't in the table, NULLs, or no arguments at all give no
-# rows; ORDER BY log_line DESC is SQLite's to sort.
+# A NULL file or no argument at all give no rows; ORDER BY log_line DESC is
+# SQLite's to sort.
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT (SELECT count(*) FROM log_stack_frame_rows(NULL, NULL, 999999)) AS unknown, (SELECT count(*) FROM log_stack_frame_rows(NULL, NULL, NULL)) AS null_frame, (SELECT count(*) FROM log_stack_frame_rows) AS no_frame" \
+    -c ":add-source-path ${test_dir}/frame-src" \
+    -c ";SELECT (SELECT count(*) FROM log_stack_frame_rows(NULL)) AS null_file, (SELECT count(*) FROM log_stack_frame_rows) AS no_file" \
     -c ":write-csv-to -" \
-    -c ";SELECT log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE path = 'com/foo/Rec.java' AND line = 5)) ORDER BY log_line DESC" \
+    -c ";SELECT log_line FROM log_stack_frame_rows('${test_dir}/frame-src/com/foo/Rec.java') WHERE line = 5 ORDER BY log_line DESC" \
     -c ":write-csv-to -" \
     stack-frame-repeat.log
 
 # The rows are the LOG view's, so a message a filter hides isn't listed.
 run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/frame-src" \
     -c ":filter-out again" \
-    -c ";SELECT log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE path = 'com/foo/Rec.java' AND line = 5))" \
+    -c ";SELECT log_line FROM log_stack_frame_rows('${test_dir}/frame-src/com/foo/Rec.java') WHERE line = 5" \
     -c ":write-csv-to -" \
     stack-frame-repeat.log
 
@@ -498,16 +616,18 @@ run_cap_test ${lnav_test} -n \
 printf '2024-03-01T10:00:00.000Z ERROR boom\njava.lang.X: x\n\tat com.foo.H.a(H.java:1)\n' > stack-frame-grow-rows.log
 printf '\tat com.foo.H.b(H.java:2)\n2024-03-01T10:00:01.000Z ERROR boom2\njava.lang.Y: y\n\tat com.foo.H.a(H.java:1)\n' > stack-frame-grow-rows.more
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT 'before' AS w, log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE path = 'com/foo/H.java' AND line = 1))" \
+    -c ":add-source-path ${test_dir}/frame-src" \
+    -c ";SELECT 'before' AS w, log_line FROM log_stack_frame_rows('${test_dir}/frame-src/com/foo/H.java') WHERE line = 1" \
     -c ":write-csv-to -" \
     -c ":sh cat stack-frame-grow-rows.more >> stack-frame-grow-rows.log" \
     -c ":rebuild" \
-    -c ";SELECT f.line AS frame_line, r.log_line FROM log_stack_frames f, log_stack_frame_rows(NULL, NULL, f.rowid) r WHERE f.path = 'com/foo/H.java' ORDER BY f.line, r.log_line" \
+    -c ";SELECT f.line AS frame_line, r.log_line FROM log_stack_frames f, log_stack_frame_rows(f.src_path) r WHERE f.path = 'com/foo/H.java' AND r.line = f.line ORDER BY f.line, r.log_line" \
     -c ":write-csv-to -" \
     stack-frame-grow-rows.log
 
-# The same for a log_msg_schema lookup: the grown message has another schema,
-# and it's found by that one, not the one it had before.
+# The same for a log_msg_schema lookup, which the statement map answers for a
+# message without a statement: the grown message has another schema, and
+# it's found by that one, not the one it had before.
 printf '2024-03-01T10:00:00.000Z ERROR boom\njava.lang.X: x\n\tat com.foo.H.a(H.java:1)\n' > stack-frame-grow-schema.log
 run_cap_test ${lnav_test} -n \
     -c ";SELECT log_line FROM all_logs WHERE log_msg_schema = (SELECT log_msg_schema FROM all_logs WHERE log_line = 0)" \
@@ -529,40 +649,92 @@ run_cap_test ${lnav_test} -n \
 # A frame's messages through all_logs; with another term in an OR, the rows
 # are the frame's and the other term's.
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT log_line FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE path = 'com/foo/Rec.java' AND line = 9))) OR log_body LIKE '%deep%' ORDER BY log_line" \
+    -c ":add-source-path ${test_dir}/frame-src" \
+    -c ";SELECT log_line FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows('${test_dir}/frame-src/com/foo/Rec.java') WHERE line = 9) OR log_body LIKE '%deep%' ORDER BY log_line" \
     -c ":write-csv-to -" \
     stack-frame-repeat.log
 
-# log_stack_frame_rows(src_path, line) lists the rows of the messages with a
-# frame at that line of the file under the source paths, each once, however
-# many of its frames match; without a line, any line in the file.
+# A message is listed once for each of the file's lines in its trace, however
+# many of its frames are at it ('both' has 14 twice and 20).  A condition on
+# line is SQLite's to check against the file's rows; a file that isn't one
+# under the source paths has none.
 printf '2024-03-01T10:00:00.000Z ERROR both\njava.lang.IllegalStateException: a\n\tat com.example.net.Server.handle(Server.java:14)\n\tat com.example.net.Server.run(Server.java:20)\n\tat com.example.net.Server.handle(Server.java:14)\n2024-03-01T10:00:01.000Z ERROR fourteen\njava.lang.IllegalStateException: b\n\tat com.example.net.Server.handle(Server.java:14)\n2024-03-01T10:00:02.000Z ERROR twenty\njava.lang.IllegalStateException: c\n\tat com.example.net.Server.run(Server.java:20)\n2024-03-01T10:00:03.000Z ERROR elsewhere\njava.lang.IllegalStateException: d\n\tat com.example.other.Missing.run(Missing.java:3)\n' > stack-frame-loc.log
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT 'line 14' AS q, log_line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java', 14)" \
+    -c ";SELECT 'file' AS q, log_line, line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java')" \
     -c ":write-csv-to -" \
-    -c ";SELECT 'file' AS q, log_line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java')" \
+    -c ";SELECT 'line 14' AS q, log_line, line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE line = 14" \
     -c ":write-csv-to -" \
-    -c ";SELECT 'no such line' AS q, count(*) AS rows FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java', 15)" \
+    -c ";SELECT 'lines in' AS q, log_line, line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE line IN (20, 21) ORDER BY log_line" \
     -c ":write-csv-to -" \
-    -c ";SELECT 'no such file' AS q, count(*) AS rows FROM log_stack_frame_rows('com/example/net/Server.java', 14)" \
+    -c ";SELECT 'no such line' AS q, count(*) AS rows FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE line = 15" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'no such file' AS q, count(*) AS rows FROM log_stack_frame_rows('com/example/net/Server.java')" \
     -c ":write-csv-to -" \
     stack-frame-loc.log
 
-# With a frame as well as a location, only that frame's messages, if it's at
-# the location.
+# log_stack_frames' times are log_time_usecs too, as log_stmt_stats': each
+# location's first and last messages' and their buckets, from its rows.
+FRAME_TIMES_CHECK=";SELECT count(*) AS frames, sum(f.first_time = (SELECT min(a.log_time_usecs) FROM log_stack_frame_rows(f.src_path) r JOIN all_logs a ON a.log_line = r.log_line WHERE r.line = f.line)) AS same_first, sum(f.last_time = (SELECT max(a.log_time_usecs) FROM log_stack_frame_rows(f.src_path) r JOIN all_logs a ON a.log_line = r.log_line WHERE r.line = f.line)) AS same_last, sum(json(f.buckets) = (SELECT json_group_array(json_array(k, n)) FROM (SELECT (a.log_time_usecs >> (22 + f.bucket_shift)) << f.bucket_shift AS k, count(*) AS n FROM log_stack_frame_rows(f.src_path) r JOIN all_logs a ON a.log_line = r.log_line WHERE r.line = f.line GROUP BY k ORDER BY k))) AS same_buckets FROM log_stack_frames f WHERE f.src_path IS NOT NULL"
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT 'at it' AS q, log_line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java', NULL, (SELECT rowid FROM log_stack_frames WHERE line = 20))" \
-    -c ":write-csv-to -" \
-    -c ";SELECT 'elsewhere' AS q, count(*) AS rows FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java', NULL, (SELECT rowid FROM log_stack_frames WHERE line = 3))" \
+    -c "${FRAME_TIMES_CHECK}" \
     -c ":write-csv-to -" \
     stack-frame-loc.log
+
+# The message's time, thread id and opid are as all_logs has them, so a
+# thread's messages are found without all_logs.
+printf '2024-03-01 10:00:00,000 [main] ERROR com.example.net.Server - boom\njava.lang.IllegalStateException: a\n\tat com.example.net.Server.handle(Server.java:14)\n2024-03-01 10:00:01,000 [worker-2] ERROR com.example.net.Server - bang\njava.lang.IllegalStateException: b\n\tat com.example.net.Server.run(Server.java:20)\n\tat com.example.net.Server.handle(Server.java:14)\n' > stack-frame-threads.log
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java')" \
+    -c ":write-csv-to -" \
+    -c ";SELECT line, min(log_line) AS first FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_thread_id = 'worker-2' GROUP BY line" \
+    -c ":write-csv-to -" \
+    -c ";SELECT count(*) AS rows, sum(r.log_time_usecs = a.log_time_usecs) AS same_time, sum(r.log_thread_id IS a.log_thread_id) AS same_thread, sum(r.log_opid IS a.log_opid) AS same_opid FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') r JOIN all_logs a ON a.log_line = r.log_line" \
+    -c ":write-csv-to -" \
+    stack-frame-threads.log
+
+# Bounds on log_line, and line =, log_thread_id = and log_opid =, are done
+# by the function: its rows are the same as SQLite's checks give.  The rows
+# come in log_line order either way, so a thread's last messages before a row
+# are read from that row back.
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ";SELECT 'log_line >= 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line >= 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line >= 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line > 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line > 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line > 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line < 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line < 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line < 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line <= 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line <= 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line <= 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line = 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line = 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line = 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line >= 2.5' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line >= 2.5)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line >= 2.5)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_line < NULL' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line < NULL)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_line < NULL)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'line = 20' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE line = 20)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +line = 20)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_thread_id = "worker-2"' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_thread_id = 'worker-2')) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_thread_id = 'worker-2')) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_thread_id = "worker-2" AND log_line < 3' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_thread_id = 'worker-2' AND log_line < 3)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_thread_id = 'worker-2' AND +log_line < 3)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_thread_id = "nope"' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_thread_id = 'nope')) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_thread_id = 'nope')) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT 'log_opid IS NULL' AS w, (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_opid IS NULL)) = (SELECT json_group_array(log_line || ':' || line) FROM (SELECT * FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE +log_opid IS NULL)) AS same" \
+    -c ":write-csv-to -" \
+    -c ";SELECT log_line, line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_thread_id = 'worker-2' AND log_line <= 3 ORDER BY log_line DESC LIMIT 1" \
+    -c ":write-csv-to -" \
+    -c ";SELECT log_line, line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE log_line >= 0 ORDER BY log_line DESC, line DESC" \
+    -c ":write-csv-to -" \
+    stack-frame-threads.log
 
 # A location's messages through all_logs, in order.
 run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/java" \
-    -c ";SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java', 20)) ORDER BY log_line" \
+    -c ";SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows('${test_dir}/log2src/java/com/example/net/Server.java') WHERE line = 20) ORDER BY log_line" \
     -c ":write-csv-to -" \
     stack-frame-loc.log
 
@@ -575,13 +747,11 @@ run_cap_test ${lnav_test} -n \
     -c ":add-source-path ${test_dir}/log2src/python" \
     -c ";SELECT path, line, hits, src_path FROM log_stack_frames ORDER BY path, line" \
     -c ":write-csv-to -" \
-    -c ";SELECT 'line 12' AS q, log_line FROM log_stack_frame_rows('${test_dir}/log2src/python/log_example.py', 12)" \
-    -c ":write-csv-to -" \
-    -c ";SELECT 'by rowid' AS q, log_line FROM log_stack_frame_rows(NULL, NULL, (SELECT rowid FROM log_stack_frames WHERE line = 12))" \
+    -c ";SELECT 'line 12' AS q, log_line FROM log_stack_frame_rows('${test_dir}/log2src/python/log_example.py') WHERE line = 12" \
     -c ":write-csv-to -" \
     stack-frame-spellings.log
 
-# A rowid where the source path goes is an error that says how to pass one.
+# A number where the source path goes is an error.
 run_cap_test ${lnav_test} -n \
     -c ";SELECT log_line FROM log_stack_frame_rows(0)" \
     stack-frame-loc.log

@@ -153,12 +153,14 @@ pub fn script_body_with_limit(request: &Request, limit: usize) -> Result<String,
 const SCRIPT_VAR_PREFIX: &str = "X-Lnav-Var-";
 
 /// The script variable named by an `X-Lnav-Var-<name>` header.  Header names are
-/// case-insensitive (and HTTP/2 lowercases them), so the prefix is matched without
-/// regard to case; the rest of the name is used as given.
-fn script_var_name(header: &str) -> Option<&str> {
+/// case-insensitive, and clients and proxies change their case (HTTP/2 lowercases
+/// them, Python's http.client capitalizes them), so the prefix is matched without
+/// regard to case and the variable is the rest of the name in lowercase: the same
+/// variable whatever the client sent.
+fn script_var_name(header: &str) -> Option<String> {
     let prefix = header.get(..SCRIPT_VAR_PREFIX.len())?;
     if prefix.eq_ignore_ascii_case(SCRIPT_VAR_PREFIX) {
-        Some(&header[SCRIPT_VAR_PREFIX.len()..])
+        Some(header[SCRIPT_VAR_PREFIX.len()..].to_ascii_lowercase())
     } else {
         None
     }
@@ -196,23 +198,37 @@ fn request_id_error(id: &str) -> Option<&'static str> {
 /// `None` when they're all fine.  A client sending a header lnav would ignore, like one added in a
 /// later version or a misspelled one, expects lnav to act on it, which matters when it limits what
 /// a script may do, so the request fails instead of running without it.  A known header that is
-/// given more than once fails too, since only one of its values would be used.
+/// given more than once fails too, since only one of its values would be used, and so do two
+/// `X-Lnav-Var-` headers for the same variable, whose names differ only in case.
 fn check_lnav_headers(request: &Request) -> Option<Response> {
     let mut seen: Vec<&str> = Vec::new();
+    let mut seen_vars: Vec<String> = Vec::new();
     for (name, value) in request.headers() {
         let Some(prefix) = name.get(..7) else {
             continue;
         };
-        if !prefix.eq_ignore_ascii_case("X-Lnav-") || script_var_name(name).is_some() {
+        if !prefix.eq_ignore_ascii_case("X-Lnav-") {
             continue;
         }
-        let known = KNOWN_LNAV_HEADERS
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(name));
-        let repeated = known && seen.iter().any(|prev| prev.eq_ignore_ascii_case(name));
-        if known && !repeated {
-            seen.push(name);
-        }
+        let var = script_var_name(name);
+        let known = var.is_some()
+            || KNOWN_LNAV_HEADERS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name));
+        let repeated = match var.as_deref() {
+            Some(var) if seen_vars.iter().any(|prev| prev == var) => true,
+            Some(var) => {
+                seen_vars.push(var.to_string());
+                false
+            }
+            None if known && seen.iter().any(|prev| prev.eq_ignore_ascii_case(name)) => true,
+            None => {
+                if known {
+                    seen.push(name);
+                }
+                false
+            }
+        };
         let error = if !known {
             Some((
                 format!("unknown header: {}", name),
@@ -221,6 +237,13 @@ fn check_lnav_headers(request: &Request) -> Option<Response> {
                     "this lnav reads these X-Lnav- headers: {}, and X-Lnav-Var-<name>",
                     KNOWN_LNAV_HEADERS.join(", ")
                 ),
+            ))
+        } else if repeated && var.is_some() {
+            Some((
+                format!("variable given more than once: {}", name),
+                "lnav would use only one of the values",
+                "send one X-Lnav-Var- header for each variable; the names are not case-sensitive"
+                    .to_string(),
             ))
         } else if repeated {
             Some((
@@ -287,7 +310,7 @@ fn do_exec(request: &Request) -> Response {
         .headers()
         .filter_map(|(name, value)| {
             Some(VarPair {
-                expr: script_var_name(name)?.to_string(),
+                expr: script_var_name(name)?,
                 value: value.to_string(),
             })
         })

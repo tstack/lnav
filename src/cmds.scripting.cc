@@ -233,38 +233,50 @@ com_progress(exec_context& ec,
     static const intern_string_t SRC = intern_string::lookup("progress");
 
     auto& fp = lnav::foreground_progress::instance();
+    // The variables are expanded, and the step is the rest of the line as
+    // written: it is text, like :echo's, so quotes in it ("the threads'
+    // messages") are kept, not taken as the start of a quoted word.
     auto remaining = trim(remaining_args(cmdline, args));
-    shlex lexer(remaining);
-    auto split_args_res = lexer.split(ec.create_resolver());
-    if (split_args_res.isErr()) {
-        auto split_err = split_args_res.unwrapErr();
-        auto um
-            = lnav::console::user_message::error("unable to parse progress")
-                  .with_reason(split_err.se_error.te_msg)
-                  .with_snippet(lnav::console::snippet::from(
-                      SRC, lexer.to_attr_line(split_err.se_error)))
-                  .move();
-
-        return Err(um);
+    std::string expanded;
+    if (!shlex(remaining).with_ignore_quotes(true).eval(expanded,
+                                                        ec.create_resolver()))
+    {
+        return Err(
+            lnav::console::user_message::error("unable to parse progress")
+                .with_reason("a variable reference is not terminated")
+                .with_snippet(lnav::console::snippet::from(SRC, remaining))
+                .move());
     }
-    auto split_args = split_args_res.unwrap()
-        | lnav::itertools::map([](const auto& elem) { return elem.se_value; });
 
-    if (split_args.size() < 3) {
+    // The two numbers, then the step: whatever follows them.
+    static const char* const SPACE = " \t\r\n";
+    std::vector<std::string> numbers;
+    auto pos = expanded.find_first_not_of(SPACE);
+    while (numbers.size() < 2 && pos != std::string::npos) {
+        auto word_end = expanded.find_first_of(SPACE, pos);
+        numbers.emplace_back(expanded.substr(pos, word_end - pos));
+        pos = word_end == std::string::npos
+            ? std::string::npos
+            : expanded.find_first_not_of(SPACE, word_end);
+    }
+    auto step = pos == std::string::npos ? std::string()
+                                         : trim(expanded.substr(pos));
+
+    if (numbers.size() < 2 || step.empty()) {
         return ec.make_error(
             "expecting the number of steps done, the number of steps, and "
             "what the script is doing");
     }
 
-    auto completed_res = scn::scan_value<uint64_t>(split_args[0]);
+    auto completed_res = scn::scan_value<uint64_t>(numbers[0]);
     if (!completed_res || !completed_res->range().empty()) {
         return ec.make_error("expecting a non-negative integer, got: {}",
-                             split_args[0]);
+                             numbers[0]);
     }
-    auto total_res = scn::scan_value<uint64_t>(split_args[1]);
+    auto total_res = scn::scan_value<uint64_t>(numbers[1]);
     if (!total_res || !total_res->range().empty()) {
         return ec.make_error("expecting a non-negative integer, got: {}",
-                             split_args[1]);
+                             numbers[1]);
     }
     auto completed = completed_res->value();
     auto total = total_res->value();
@@ -274,14 +286,6 @@ com_progress(exec_context& ec,
             "steps, {}",
             completed,
             total);
-    }
-
-    std::string step;
-    for (size_t lpc = 2; lpc < split_args.size(); lpc++) {
-        if (lpc > 2) {
-            step.push_back(' ');
-        }
-        step.append(split_args[lpc]);
     }
 
     if (ec.ec_dry_run) {
@@ -1290,33 +1294,38 @@ execute_external_command(::rust::String rs_src,
             // Reports a script that was cancelled or ran out of time.  Its
             // output, if any, isn't returned: SQL that was stopped can end
             // early without an error.
-            auto set_stopped = [&](bool ran) {
-                auto how = ran
-                    ? fmt::format(FMT_STRING("it waited {} ms for other "
+            auto set_stopped
+                =
+                    [&](bool ran) {
+                        auto how = ran
+                            ? fmt::format(
+                                  FMT_STRING("it waited {} ms for other "
                                              "scripts and ran for {} ms"),
                                   waited_ms,
                                   ms_since(started))
-                    : fmt::format(FMT_STRING("it waited {} ms for other "
+                            : fmt::format(
+                                  FMT_STRING("it waited {} ms for other "
                                              "scripts and did not start"),
                                   waited_ms);
-                auto already_ran = ran
-                    ? std::string("the commands before the one that was "
+                        auto already_ran = ran
+                            ? std::string(
+                                  "the commands before the one that was "
                                   "stopped have already run")
-                    : std::string("nothing was run");
-                if (req->er_cancelled.load()) {
-                    log_info("external request%s cancelled: %s",
-                             id_note.c_str(),
-                             how.c_str());
-                    set_request_error(*retval,
-                                      ERR_SCRIPT_CANCELLED,
-                                      "the script was cancelled",
-                                      how,
-                                      already_ran);
-                } else {
-                    log_info("external request%s timed out: %s",
-                             id_note.c_str(),
-                             how.c_str());
-                    set_request_error(
+                            : std::string("nothing was run");
+                        if (req->er_cancelled.load()) {
+                            log_info("external request%s cancelled: %s",
+                                     id_note.c_str(),
+                                     how.c_str());
+                            set_request_error(*retval,
+                                              ERR_SCRIPT_CANCELLED,
+                                              "the script was cancelled",
+                                              how,
+                                              already_ran);
+                        } else {
+                            log_info("external request%s timed out: %s",
+                                     id_note.c_str(),
+                                     how.c_str());
+                            set_request_error(
                         *retval,
                         ERR_SCRIPT_TIMED_OUT,
                         fmt::format(
@@ -1327,8 +1336,8 @@ execute_external_command(::rust::String rs_src,
                         how,
                         already_ran
                             + "; raise X-Lnav-Timeout-Ms or ask for less");
-                }
-            };
+                        }
+                    };
             if (log_vtab_stop_requested()) {
                 set_stopped(false);
                 return;
@@ -1337,15 +1346,14 @@ execute_external_command(::rust::String rs_src,
             auto& ec = lnav_data.ld_exec_context;
             // The error's type says what kind of failure it was; one that
             // doesn't say is a script that failed.
-            auto set_error = [&retval](
-                                 const lnav::console::user_message& um) {
-                set_request_error(
-                    *retval,
-                    um.um_error_type != nullptr ? *um.um_error_type
-                                                : ERR_SCRIPT_FAILED,
-                    um.um_message.al_string,
-                    um.um_reason.al_string,
-                    um.um_help.al_string);
+            auto set_error = [&retval](const lnav::console::user_message& um) {
+                set_request_error(*retval,
+                                  um.um_error_type != nullptr
+                                      ? *um.um_error_type
+                                      : ERR_SCRIPT_FAILED,
+                                  um.um_message.al_string,
+                                  um.um_reason.al_string,
+                                  um.um_help.al_string);
             };
             // A client running commands on someone's behalf can limit what
             // they may change; commands and SQL that would do more fail.
@@ -1712,10 +1720,10 @@ static lnav::commands::command_t SCRIPTING_COMMANDS[] = {
             .with_parameter(
                 help_text("completed", "The number of steps that are done"))
             .with_parameter(help_text(
-                "total", "The number of steps, or zero if there is no way to tell"))
-            .with_parameter(
-                help_text("step", "What the script is doing")
-                    .with_format(help_parameter_format_t::HPF_TEXT))
+                "total",
+                "The number of steps, or zero if there is no way to tell"))
+            .with_parameter(help_text("step", "What the script is doing")
+                                .with_format(help_parameter_format_t::HPF_TEXT))
             .with_tags({"scripting"})
             .with_example({"To report the second of four steps",
                            "1 4 Counting messages by thread"}),

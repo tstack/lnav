@@ -42,6 +42,7 @@
 #include "base/time_util.hh"
 #include "file_collection.hh"
 #include "log_format.hh"
+#include "log_stmt_stats.hh"
 #include "logfile.hh"
 #include "logfile_sub_source.hh"
 #include "robin_hood/robin_hood.h"
@@ -150,7 +151,8 @@ CREATE TABLE lnav_db.all_opids (
     definition TEXT,               -- The name of the opid description from the log format, if available
     description TEXT,              -- A description of the operation
     earliest_usecs INTEGER HIDDEN, -- The earliest column, in microseconds since the epoch
-    latest_usecs INTEGER HIDDEN    -- The latest column, in microseconds since the epoch
+    latest_usecs INTEGER HIDDEN,   -- The latest column, in microseconds since the epoch
+    stmt_fingerprint TEXT HIDDEN   -- A hash of the distinct log_stmt_schemas of the operation's messages, which is the same for operations that logged the same statements; NULL when none of its messages has been mapped to one yet
 );
 )";
 
@@ -224,6 +226,7 @@ CREATE TABLE lnav_db.all_opids (
         /** The rows: the shared merged ones, or a lookup's own. */
         std::shared_ptr<const std::vector<opid_time_pair>> c_opids;
         std::vector<opid_time_pair>::const_iterator c_iter;
+        lnav::stmt_stats::fingerprint_lookup c_fingerprints;
 
         /** Every opid in every file, merged; see merged_rows. */
         static merged_rows<opid_time_pair>& merged()
@@ -490,6 +493,9 @@ CREATE TABLE lnav_db.all_opids (
                 to_sqlite(ctx, (int64_t) vc.c_iter->otp_time.tr_end.count());
                 break;
             }
+            case 11:
+                to_sqlite(ctx, vc.c_fingerprints.for_opid(vc.c_iter->otp_opid));
+                break;
         }
 
         return SQLITE_OK;
@@ -521,7 +527,8 @@ CREATE TABLE lnav_db.all_opids (
                    std::optional<string_fragment> definition,
                    std::optional<string_fragment> description,
                    std::optional<int64_t> earliest_usecs,
-                   std::optional<int64_t> latest_usecs)
+                   std::optional<int64_t> latest_usecs,
+                   std::optional<string_fragment> stmt_fingerprint)
     {
         if (description) {
             const auto& active_files = injector::get<file_collection&>();
@@ -550,7 +557,8 @@ CREATE TABLE lnav_db.all_thread_ids (
     warnings INTEGER,              -- The number of warning messages associated with this ID
     total INTEGER,                 -- The total number of messages associated with this ID
     earliest_usecs INTEGER HIDDEN, -- The earliest column, in microseconds since the epoch
-    latest_usecs INTEGER HIDDEN    -- The latest column, in microseconds since the epoch
+    latest_usecs INTEGER HIDDEN,   -- The latest column, in microseconds since the epoch
+    stmt_fingerprint TEXT HIDDEN   -- A hash of the distinct statements logged by the thread, or NULL when none have been mapped yet
 );
 )";
 
@@ -579,6 +587,7 @@ CREATE TABLE lnav_db.all_thread_ids (
          */
         std::shared_ptr<const std::vector<thread_id_time_pair>> c_thread_ids;
         std::vector<thread_id_time_pair>::const_iterator c_iter;
+        lnav::stmt_stats::fingerprint_lookup c_fingerprints;
 
         /** Every thread in every file, merged; see merged_rows. */
         static merged_rows<thread_id_time_pair>& merged()
@@ -802,6 +811,10 @@ CREATE TABLE lnav_db.all_thread_ids (
                           (int64_t) row.titp_range.titr_range.tr_end.count());
                 break;
             }
+            case 9:
+                to_sqlite(ctx,
+                          vc.c_fingerprints.for_thread(row.titp_thread_id));
+                break;
         }
 
         return SQLITE_OK;
@@ -834,7 +847,8 @@ CREATE TABLE lnav_db.all_thread_opids (
     total INTEGER,                 -- The total number of messages the thread logged in this operation
     description TEXT,              -- The operation's description, if the format gives one
     earliest_usecs INTEGER HIDDEN, -- The earliest column, in microseconds since the epoch
-    latest_usecs INTEGER HIDDEN    -- The latest column, in microseconds since the epoch
+    latest_usecs INTEGER HIDDEN,   -- The latest column, in microseconds since the epoch
+    stmt_fingerprint TEXT HIDDEN   -- A hash of the distinct statements logged by the thread in this operation, or NULL when none have been mapped yet
 );
 )";
 
@@ -998,6 +1012,7 @@ CREATE TABLE lnav_db.all_thread_opids (
     struct cursor {
         sqlite3_vtab_cursor base{};
         std::shared_ptr<const row_set> c_set;
+        lnav::stmt_stats::fingerprint_lookup c_fingerprints;
         /** The rows a thread_id constraint picked, or all of them. */
         std::optional<std::vector<uint32_t>> c_picked;
         size_t c_pos{0};
@@ -1181,6 +1196,10 @@ CREATE TABLE lnav_db.all_thread_opids (
                 break;
             case 10:
                 to_sqlite(ctx, (int64_t) r.r_time.tr_end.count());
+                break;
+            case 11:
+                to_sqlite(
+                    ctx, vc.c_fingerprints.for_thread_opid(r.r_thread, r.r_opid));
                 break;
         }
 

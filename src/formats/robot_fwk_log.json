@@ -8,13 +8,12 @@
         ],
         "regex": {
             "op": {
-                "pattern": "(?<timestamp>\\d{8} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) - (?<level>TRACE|DEBUG|INFO|WARN|ERROR|FAIL) - \\+-* (?:START|END) (?<opid>[^[(]+)\\s+(?<body>.*)"
+                "pattern": "(?<timestamp>\\d{8} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) - (?<level>TRACE|DEBUG|INFO|WARN|ERROR|FAIL) - (?<nesting>\\+-*) (?<action>START|END) (?<item_type>[^:]+): (?<name>.+?) (?<body>\\[ (?:(?<arguments>[^\\r\\n]+) )?\\]|\\((?<duration_ms>\\d+)\\))"
             },
             "std": {
                 "pattern": "(?<timestamp>\\d{8} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) - (?<level>TRACE|DEBUG|INFO|WARN|ERROR|FAIL) - (?!\\+)(?<body>.*)"
             }
         },
-        "opid-field": "opid",
         "value": {
             "level": {
                 "description": "The message's level",
@@ -23,12 +22,46 @@
             "timestamp": {
                 "description": "The time the message was logged",
                 "kind": "string"
+            },
+            "nesting": {
+                "description": "The nesting marker, with one dash per level below the root suite",
+                "kind": "string"
+            },
+            "action": {
+                "description": "Whether the item is starting (START) or ending (END)",
+                "kind": "string"
+            },
+            "item_type": {
+                "description": "The Robot Framework item type, such as SUITE, TEST, or KEYWORD",
+                "kind": "string"
+            },
+            "name": {
+                "description": "The name of the Robot Framework item",
+                "kind": "string",
+                "identifier": true
+            },
+            "arguments": {
+                "description": "The arguments passed to the item at START",
+                "kind": "string"
+            },
+            "duration_ms": {
+                "description": "The elapsed time in milliseconds reported at END",
+                "kind": "integer"
             }
         },
-        "partitions": {
-            "test-start": {
+        "tags": {
+            "begin-test-": {
                 "description": "The start of a test",
-                "pattern": "START TEST: (?<name>[^[]+) \\["
+                "pattern": " - \\+-* START TEST: (?<name>.+?) \\["
+            },
+            "end-test-": {
+                "description": "The end of a test",
+                "pattern": " - \\+-* END TEST: (?<name>.+) \\(\\d+\\)$"
+            },
+            "test-failure": {
+                "description": "A failure reported by Robot Framework",
+                "level": "error",
+                "pattern": "^\\d{8} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} - FAIL - "
             }
         },
         "sample": [
@@ -36,7 +69,19 @@
                 "line": "20260327 11:34:21.908 - INFO - + START SUITE: Test Scheduler Plex [ ]"
             },
             {
+                "line": "20260327 11:34:21.909 - INFO - +- START TEST: Check scheduler [ ]"
+            },
+            {
+                "line": "20260327 11:34:21.909 - INFO - +-- START KEYWORD: BuiltIn.Log [ Scheduler ready ]"
+            },
+            {
                 "line": "20260327 11:34:21.909 - DEBUG - Test timeout 5 minutes active. 300.0 seconds left."
+            },
+            {
+                "line": "20260327 11:34:22.908 - FAIL - Scheduler did not start"
+            },
+            {
+                "line": "20260327 11:34:22.909 - INFO - +- END TEST: Check scheduler (1000)"
             }
         ]
     }

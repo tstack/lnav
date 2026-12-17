@@ -182,7 +182,7 @@ private:
     std::optional<std::string> sf_ident;
     std::string sf_name;
     std::string sf_pattern;
-    /** The log_msg_schema of the statement's messages. */
+    /** The log_stmt_schema of the statement's messages. */
     std::string sf_schema;
     state_t sf_state{state_t::pending};
     std::string sf_reason;

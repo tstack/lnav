@@ -2944,7 +2944,7 @@ lnav_theme_css()
       .-lnav_log-level-styles_fatal { color: #dc322f; }
 
   **See Also**
-    :ref:`lnav_view_lines`, :ref:`log_msg_schema_rows`, :ref:`log_stack_frame_rows`
+    :ref:`lnav_view_lines`, :ref:`log_stack_frame_rows`, :ref:`log_stmt_schema_rows`
 
 ----
 
@@ -2998,7 +2998,7 @@ lnav_view_lines(*view_name*, *\[first_line\]*, *\[last_line\]*, *\[format\]*, *\
       content 
 
   **See Also**
-    :ref:`lnav_theme_css`, :ref:`log_msg_schema_rows`, :ref:`log_stack_frame_rows`
+    :ref:`lnav_theme_css`, :ref:`log_stack_frame_rows`, :ref:`log_stmt_schema_rows`
 
 ----
 
@@ -3078,59 +3078,57 @@ log_msg_line()
 ----
 
 
-.. _log_msg_schema_rows:
-
-log_msg_schema_rows(*schema*)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-  A table-valued function that lists the LOG view rows of the messages mapped to a log statement, in order and numbered from 0.  Constraints on log_line and msg_index are found by a search, not by reading the messages, so a page of a statement's messages, or where a row falls among them, costs the same anywhere in the log.  While the messages are still being mapped to statements, it fails as busy: find them in all_logs with log_msg_schema then.
-
-  **Parameters**
-    * **schema\*** --- The statement's schema, as log_msg_schema has it.
-
-  **Examples**
-    To get the third page of 25 of a statement's messages:
-
-    .. code-block::  custsqlite
-
-      ;SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_msg_schema_rows('0123456789abcdef0123456789abcdef') WHERE msg_index BETWEEN 50 AND 74)
-      log_line log_body 
-
-    To find how many of a statement's messages are before the focused one:
-
-    .. code-block::  custsqlite
-
-      ;SELECT msg_index FROM log_msg_schema_rows('0123456789abcdef0123456789abcdef') WHERE log_line >= log_msg_line() LIMIT 1
-      msg_index 
-
-  **See Also**
-    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_stack_frame_rows`
-
-----
-
-
 .. _log_stack_frame_rows:
 
-log_stack_frame_rows(*src_path*, *\[line\]*, *\[frame\]*)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+log_stack_frame_rows(*src_path*)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-  A table-valued function that lists the LOG view rows of the messages with a stack frame at a source location in their stack trace, in order, for finding them in all_logs with log_line IN (...).  A message is listed once, however many of its frames match.  Until the background task that finds the frames is done, only the messages looked at so far.
+  A table-valued function that lists the LOG view rows of the messages with a stack frame in a file in their stack trace, in order, for finding them in all_logs with log_line IN (...).  A message is listed once for each of the file's lines in its trace, however many of its frames are at it, with that line in the line column; filter with line = ... or line IN (...) for some of them.  Until the background task that finds the frames is done, only the messages looked at so far.
 
   **Parameters**
     * **src_path\*** --- The file under the source paths, as log_stack_frames.src_path has it.
-    * **line** --- The line in the file.  Any line, if not given.
-    * **frame** --- A location's rowid in log_stack_frames, to list the messages with a frame there instead.  Pass NULL for src_path and line to use it alone.
 
   **Examples**
     To get the messages with a frame at a line of a file in their stack trace:
 
     .. code-block::  custsqlite
 
-      ;SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows('/src/app/Foo.java', 83))
+      ;SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stack_frame_rows('/src/app/Foo.java') WHERE line = 83)
       log_line log_body 
 
   **See Also**
-    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_msg_schema_rows`
+    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_stmt_schema_rows`
+
+----
+
+
+.. _log_stmt_schema_rows:
+
+log_stmt_schema_rows(*schema*)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+  A table-valued function that lists the LOG view rows of the messages mapped to a log statement, in order and numbered from 0.  Constraints on log_line and msg_index are found by a search, not by reading the messages, so a page of a statement's messages, or where a row falls among them, costs the same anywhere in the log.  While the messages are still being mapped to statements, it fails as busy: find them in all_logs with log_stmt_schema then.
+
+  **Parameters**
+    * **schema\*** --- The statement's schema, as log_stmt_schema has it.
+
+  **Examples**
+    To get the third page of 25 of a statement's messages:
+
+    .. code-block::  custsqlite
+
+      ;SELECT log_line, log_body FROM all_logs WHERE log_line IN (SELECT log_line FROM log_stmt_schema_rows('0123456789abcdef0123456789abcdef') WHERE msg_index BETWEEN 50 AND 74)
+      log_line log_body 
+
+    To find how many of a statement's messages are before the focused one:
+
+    .. code-block::  custsqlite
+
+      ;SELECT msg_index FROM log_stmt_schema_rows('0123456789abcdef0123456789abcdef') WHERE log_line >= log_msg_line() LIMIT 1
+      msg_index 
+
+  **See Also**
+    :ref:`lnav_theme_css`, :ref:`lnav_view_lines`, :ref:`log_stack_frame_rows`
 
 ----
 

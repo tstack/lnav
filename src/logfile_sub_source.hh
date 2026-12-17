@@ -780,11 +780,15 @@ public:
      * implementation must not read them -- the numbers handed in here are all
      * it gets.  `in_flight` carries a per-file breakdown of the same reading
      * for the files that have not finished, so the file list can be drawn
-     * without touching them either.  Returning interrupt stops the scan as
-     * soon as the workers notice.
+     * without touching them either.  The pass says whether the files are
+     * being indexed or filtered.  Returning interrupt stops the scan as soon
+     * as the workers notice.
      */
-    using scan_progress_fn = std::function<lnav::progress_result_t(
-        file_off_t, file_ssize_t, const std::vector<index_progress_report>&)>;
+    using scan_progress_fn
+        = std::function<lnav::progress_result_t(index_pass_t,
+                                                file_off_t,
+                                                file_ssize_t,
+                                                const std::vector<index_progress_report>&)>;
 
     void set_scan_progress(scan_progress_fn fn)
     {
@@ -1191,6 +1195,7 @@ private:
      * @return True if the callback asked for the scan to stop.
      */
     lnav::progress_result_t tick_scan_progress(
+        index_pass_t pass,
         const std::vector<logfile*>& work,
         std::vector<index_progress_report>& in_flight) const;
 

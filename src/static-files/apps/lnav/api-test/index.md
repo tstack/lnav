@@ -63,7 +63,8 @@ code block:
   The label for the button defaults to "Execute," but can be changed by
   adding a `data-label` attribute to the code block.
   The values of any named `<input>` elements will be assigned to variables
-  that can be referenced in the code block.
+  that can be referenced in the code block.  The variable names are the
+  input names in lowercase, so use lowercase names for the inputs.
   The result of executing the code block will be handled in the following
   ways:
     - A string will be shown in a block below the button.  A string can
@@ -146,10 +147,10 @@ To increment an `<input type="number">` element, you would add the
 `.eval-on-demand` class to the following lnav script:
 
 <label for="counter-value">Counter Value:</label>
-<input type="number" name="counterValue" value="10" />
+<input type="number" name="counter_value" value="10" />
 
 ``` { .lnav .eval-on-demand data-label="Increment" }
-;SELECT $counterValue + 1 AS counterValue
+;SELECT $counter_value + 1 AS counter_value
 :write-jsonlines-to -
 ```
 

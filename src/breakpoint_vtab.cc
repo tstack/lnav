@@ -84,7 +84,7 @@ struct lnav_log_breakpoints : tvt_iterator_cursor<lnav_log_breakpoints> {
 -- Access lnav's log breakpoints through this table.
 -- Tags: breakpoints
 CREATE TABLE lnav_db.lnav_log_breakpoints (
-    schema_id TEXT NOT NULL,                    -- The schema identifier for the breakpoint.  Matches the log_msg_schema in the all_logs table.
+    schema_id TEXT NOT NULL,                    -- The schema identifier for the breakpoint.  Matches all_logs' log_src_schema for a src_location breakpoint, its log_msg_schema for a message_schema one.
     description TEXT NOT NULL,                  -- A human-readable description of the breakpoint (e.g. format:file:line).
     type TEXT NOT NULL DEFAULT 'src_location',  -- The source of the schema ID, either 'src_location' or 'message_schema'.
     enabled INTEGER NOT NULL DEFAULT 1          -- Indicates whether the breakpoint is active.

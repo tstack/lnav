@@ -124,7 +124,7 @@ public:
 
     bool is_cylon() const { return this->sf_cylon; }
 
-    void do_cylon();
+    void do_cylon(attr_line_t& value);
 
     /** @return True if this field's value is an empty string. */
     bool empty() const { return this->sf_value.get_string().empty(); }

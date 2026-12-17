@@ -148,23 +148,19 @@ status_field::copy_from(const status_field& src,
 }
 
 void
-status_field::do_cylon()
+status_field::do_cylon(attr_line_t& value)
 {
-    auto& sa = this->sf_value.get_attrs();
-
-    remove_string_attr(sa, &VC_STYLE);
-
     auto cycle_pos = (this->sf_cylon_pos % (4 + this->sf_width * 2)) - 2;
     auto start = cycle_pos < this->sf_width
         ? cycle_pos
         : (this->sf_width - (cycle_pos - this->sf_width) - 1);
     auto stop = std::min(start + 3, this->sf_width);
-    line_range lr(std::max<long>(start, 0L), stop);
+    line_range lr(std::max<long>(start, 0L), stop, line_range::unit::codepoint);
     const auto& vc = view_colors::singleton();
 
     auto attrs = vc.attrs_for_role(role_t::VCR_ACTIVE_STATUS);
     attrs |= text_attrs::style::reverse;
-    sa.emplace_back(lr, VC_STYLE.value(attrs));
+    value.get_attrs().emplace_back(lr, VC_STYLE.value(attrs));
 
     this->sf_cylon_pos += 1;
 }
@@ -222,9 +218,6 @@ statusview_curses::do_update()
             auto lr = line_range{0, static_cast<int>(sf.get_width())};
             int x;
 
-            if (sf.is_cylon()) {
-                sf.do_cylon();
-            }
             auto val = sf.get_value();
             if (!this->sc_enabled) {
                 for (auto& sa : val.get_attrs()) {
@@ -265,6 +258,12 @@ statusview_curses::do_update()
                     val = val.subline(0, sf.get_width() - 1);
                     val.append(ELLIPSIS);
                 }
+            }
+
+            // Attribute ranges contribute to length(), so apply the moving
+            // highlight only after the text has been fitted to the field.
+            if (sf.is_cylon()) {
+                sf.do_cylon(val);
             }
 
             auto default_role = sf.get_role();

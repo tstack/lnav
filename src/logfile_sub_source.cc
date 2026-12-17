@@ -1609,6 +1609,7 @@ struct logline_cmp {
 
 lnav::progress_result_t
 logfile_sub_source::tick_scan_progress(
+    index_pass_t pass,
     const std::vector<logfile*>& work,
     std::vector<index_progress_report>& in_flight) const
 {
@@ -1646,7 +1647,7 @@ logfile_sub_source::tick_scan_progress(
         return lnav::progress_result_t::ok;
     }
 
-    return this->lss_scan_progress(off, total, in_flight);
+    return this->lss_scan_progress(pass, off, total, in_flight);
 }
 
 logfile_sub_source::prescan_map
@@ -1729,7 +1730,7 @@ logfile_sub_source::prescan_files(const std::vector<size_t>& file_order,
         },
         [&]() {
             ticked = true;
-            if (this->tick_scan_progress(work, in_flight)
+            if (this->tick_scan_progress(index_pass_t::indexing, work, in_flight)
                 == lnav::progress_result_t::interrupt)
             {
                 for (auto* lf : work) {
@@ -1748,7 +1749,7 @@ logfile_sub_source::prescan_files(const std::vector<size_t>& file_order,
         // it -- and any progress that is not finished turns the cylon on.  The serial observer clears the field when a file is
         // done; this is the equivalent for a pass.
         if (this->lss_scan_progress) {
-            this->lss_scan_progress(0, 0, {});
+            this->lss_scan_progress(index_pass_t::indexing, 0, 0, {});
         }
     }
 
@@ -2990,12 +2991,12 @@ logfile_sub_source::reobserve_files()
             // Not interruptible: a file left part-way would keep stale
             // filter results for the rest of its lines until the next
             // filter change.
-            this->tick_scan_progress(work, in_flight);
+            this->tick_scan_progress(index_pass_t::filtering, work, in_flight);
         },
         100ms);
 
     if (ticked && this->lss_scan_progress) {
-        this->lss_scan_progress(0, 0, {});
+        this->lss_scan_progress(index_pass_t::filtering, 0, 0, {});
     }
 }
 

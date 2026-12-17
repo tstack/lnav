@@ -1,0 +1,30 @@
+w,same
+log_line >= 3,1
+w,same
+log_line > 3,1
+w,same
+log_line < 3,1
+w,same
+log_line <= 3,1
+w,same
+log_line = 3,1
+w,same
+log_line >= 2.5,1
+w,same
+log_line < NULL,1
+w,same
+line = 20,1
+w,same
+log_thread_id = worker-2,1
+w,same
+log_thread_id = worker-2 AND log_line < 3,1
+w,same
+log_thread_id = nope,1
+w,same
+log_opid IS NULL,1
+log_line,line
+3,20
+log_line,line
+3,20
+3,14
+0,14

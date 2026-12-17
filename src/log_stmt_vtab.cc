@@ -156,7 +156,7 @@ CREATE TABLE lnav_db.source_log_stmt (
                 to_sqlite(ctx, (std::string) stmt.src.file);
                 break;
             case log_stmt_col::schema:
-                // The log_msg_schema of the messages logged by this
+                // The log_stmt_schema of the messages logged by this
                 // statement: log2src's ID for it.
                 to_sqlite(ctx, (std::string) stmt.schema);
                 break;
@@ -278,7 +278,7 @@ register_log_stmt_vtab(sqlite3* db)
                             "log statement"})
               .with_result({"path", "The path to the source file"})
               .with_result({"schema",
-                            "The log_msg_schema of the messages logged by "
+                            "The log_stmt_schema of the messages logged by "
                             "this statement"});
 
     LOG_STMT_MODULE.vm_module.xBestIndex = rcBestIndex;

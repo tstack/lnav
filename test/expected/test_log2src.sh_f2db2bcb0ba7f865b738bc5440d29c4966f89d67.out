@@ -1,0 +1,15 @@
+q,log_line,line
+file,0,14
+file,0,20
+file,5,14
+file,8,20
+q,log_line,line
+line 14,0,14
+line 14,5,14
+q,log_line,line
+lines in,0,20
+lines in,8,20
+q,rows
+no such line,0
+q,rows
+no such file,0

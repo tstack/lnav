@@ -31,6 +31,9 @@
 #define lnav_log_stmt_stats_hh
 
 #include <chrono>
+#include <memory>
+
+#include "base/intern_string.hh"
 
 struct sqlite3;
 
@@ -40,8 +43,9 @@ namespace lnav::stmt_stats {
  * Maps more of the loaded messages to the log statements that produced them,
  * and finds the stack frames in their traces, until the deadline.  Nothing is
  * done until something needs the map: a query of log_stmt_stats,
- * log_stack_frames, log_stack_frame_rows() or a logline table.  So, lnav
- * users that don't ask for any of those don't pay for the matching.
+ * log_stack_frames, log_stack_frame_rows(), a statement fingerprint, or a
+ * logline table.  Users who don't ask for any of those don't pay for
+ * the matching.
  *
  * @return True if there is more mapping to do.
  */
@@ -59,16 +63,33 @@ bool map_levels_headless();
 
 /**
  * Creates the log_stack_frame_rows() table-valued function: the LOG view rows
- * of the messages with a stack frame at a source location, from the same map.
+ * of the messages with a stack frame in a source file, from the same map.
  */
 int register_frame_rows(sqlite3* db);
 
 /**
- * Creates the log_msg_schema_rows() table-valued function: the LOG view rows
+ * Creates the log_stmt_schema_rows() table-valued function: the LOG view rows
  * of a log statement's messages, numbered, from the same map.
  */
 int register_schema_rows(sqlite3* db);
 
+struct fingerprints;
+
+/**
+ * Each ID table cursor pins the map generation on first use of its
+ * stmt_fingerprint column.  Only the requested grouping is computed.
+ * An invalid fragment means the group has no mapped statements.
+ */
+class fingerprint_lookup {
+public:
+    string_fragment for_opid(const string_key& opid);
+    string_fragment for_thread(const string_key& thread);
+    string_fragment for_thread_opid(const string_key& thread,
+                                    const string_key& opid);
+
+private:
+    std::shared_ptr<const fingerprints> fl_snapshot;
+};
 
 }  // namespace lnav::stmt_stats
 

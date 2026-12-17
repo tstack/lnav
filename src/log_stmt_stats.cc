@@ -31,6 +31,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -62,6 +63,7 @@
 #include "base/widening_histogram.hh"
 #include "config.h"
 #include "data_parser.hh"
+#include "file_collection.hh"
 #include "fmt/format.h"
 #include "hasher.hh"
 #include "lnav.hh"
@@ -71,6 +73,7 @@
 #include "logfile.hh"
 #include "logfile_sub_source.cfg.hh"
 #include "logfile_sub_source.hh"
+#include "robin_hood/robin_hood.h"
 #include "sql_help.hh"
 #include "vtab_module.hh"
 #include "vtab_module_json.hh"
@@ -82,6 +85,95 @@
 #endif
 
 using namespace std::chrono_literals;
+
+namespace lnav::stmt_stats {
+
+enum class fingerprint_group {
+    opid,
+    thread,
+    thread_opid,
+    all
+};
+
+/**
+ * One generation of the statement map.  The three indexes are filled on
+ * demand, sharing the ID dictionaries and the distinct statement sets.
+ * Once an index is built it doesn't change.  A log_stmt_fingerprints
+ * cursor requests all three, so its entire catalog is fixed as well.
+ */
+struct fingerprints {
+    using id_map = robin_hood::
+        unordered_map<string_key, uint32_t, frag_hasher, frag_equal>;
+
+    // Number the IDs across files, reserving zero for SQL NULL.  A pair
+    // fits in 64 bits, even when one or both of its IDs are missing.
+    id_map f_opids;
+    id_map f_threads;
+    robin_hood::unordered_map<uint64_t, uint32_t> f_pairs;
+
+    // Group number -> index in f_hashes.  An empty vector means the
+    // grouping hasn't been requested yet.  Entry zero is unused.
+    std::vector<uint32_t> f_by_opid;
+    std::vector<uint32_t> f_by_thread;
+    std::vector<uint32_t> f_by_pair;
+
+    struct hash_bits_hasher {
+        size_t operator()(const std::pair<uint64_t, uint64_t>& bits) const
+        {
+            return bits.first ^ (bits.second * 0x9e3779b97f4a7c15ULL);
+        }
+    };
+    robin_hood::
+        unordered_map<std::pair<uint64_t, uint64_t>, uint32_t, hash_bits_hasher>
+            f_hash_nums;
+    std::vector<string_fragment> f_hashes;
+    std::vector<std::vector<uint32_t>> f_stmts;
+    ArenaAlloc::Alloc<char> f_allocator{64 * 1024};
+
+    uint32_t intern(id_map& ids, const string_key& key)
+    {
+        if (!key.is_valid()) {
+            return 0;
+        }
+        auto iter = ids.find(key);
+        if (iter != ids.end()) {
+            return iter->second;
+        }
+        auto num = static_cast<uint32_t>(ids.size() + 1);
+        ids.emplace(key.to_owned(this->f_allocator), num);
+        return num;
+    }
+
+    static uint64_t pair_key(uint32_t thread, uint32_t opid)
+    {
+        return (uint64_t{thread} << 32) | opid;
+    }
+
+    // An ID absent from the map has no statements.  It must not match
+    // the NULL group when looking up a thread/operation pair.
+    static uint32_t number(const id_map& ids, const string_key& key)
+    {
+        if (!key.is_valid()) {
+            return 0;
+        }
+        auto iter = ids.find(key);
+        return iter == ids.end() ? UINT32_MAX : iter->second;
+    }
+
+    string_fragment lookup(const std::vector<uint32_t>& index,
+                           uint32_t num) const
+    {
+        if (num == 0 || num >= index.size()) {
+            return string_fragment::invalid();
+        }
+        return this->f_hashes[index[num]];
+    }
+};
+
+static std::shared_ptr<const fingerprints> get_fingerprints(
+    fingerprint_group group);
+
+}  // namespace lnav::stmt_stats
 
 namespace {
 
@@ -189,14 +281,15 @@ pct(steady_ns part, steady_ns total)
 }
 
 /**
- * A log_msg_schema that messages were mapped to: a log statement log2src
- * found, or, for messages it found none for, the schema all_logs falls back
- * to.  Only the statements are reported in log_stmt_stats.
+ * A schema that messages were mapped to: a log statement log2src found or a
+ * format's source location, which are all_logs' log_stmt_schema, or, for
+ * messages with neither, the text's, which is its log_msg_schema.  Only the
+ * statements are reported in log_stmt_stats.
  */
 struct statement {
     all_logs_vtab::schema_kind s_kind{all_logs_vtab::schema_kind::statement};
     /**
-     * log2src's source details, as JSON, like all_logs.log_msg_src; empty
+     * log2src's source details, as JSON, like all_logs.log_stmt_src; empty
      * when the schema isn't a statement's.
      */
     string_fragment s_src;
@@ -206,7 +299,10 @@ struct statement {
      */
     string_fragment s_file;
     size_t s_begin_line{0};
-    /** Like all_logs.log_msg_schema: log2src's ID for a statement. */
+    /**
+     * Like all_logs.log_stmt_schema: log2src's ID for a statement, or a
+     * source location's; for s_kind message, like log_msg_schema.
+     */
     string_fragment s_schema;
     /**
      * For a message-kind schema, the data_parser schema of its pairs alone
@@ -393,24 +489,42 @@ struct location_key_hasher {
 };
 
 /**
- * The frames a log_stack_frame_rows() call asks for: the ones that match all
- * of the given parts.
+ * The frames a log_stack_frame_rows() call asks for: the ones in a file.  A
+ * whole file, never a line of it: each new query walks every row, and the
+ * file's rows say which of its lines each message has.
  */
 struct frame_query {
     /** The file under the source roots that the frame's path is. */
-    std::optional<std::string> fq_src_path;
-    /** The frame's line, as the trace has it. */
-    std::optional<int64_t> fq_line;
-    /** The frame's location, as its log_stack_frames rowid. */
-    std::optional<location_id> fq_frame;
+    std::string fq_src_path;
 
     bool operator==(const frame_query& rhs) const
     {
-        return this->fq_src_path == rhs.fq_src_path
-            && this->fq_line == rhs.fq_line && this->fq_frame == rhs.fq_frame;
+        return this->fq_src_path == rhs.fq_src_path;
     }
 
     bool operator!=(const frame_query& rhs) const { return !(*this == rhs); }
+};
+
+/**
+ * A log_stack_frame_rows() row: a message's LOG view row and the line of a
+ * frame in its trace that matched the query.  A message is listed once for
+ * each line that matched, so a query for a whole file says which of its
+ * lines each message has.
+ */
+struct frame_row {
+    vis_line_t fr_row;
+    int64_t fr_line;
+
+    bool operator<(const frame_row& rhs) const
+    {
+        return this->fr_row < rhs.fr_row
+            || (this->fr_row == rhs.fr_row && this->fr_line < rhs.fr_line);
+    }
+
+    bool operator==(const frame_row& rhs) const
+    {
+        return this->fr_row == rhs.fr_row && this->fr_line == rhs.fr_line;
+    }
 };
 
 struct stmt_map {
@@ -813,11 +927,11 @@ struct stmt_map {
     size_t sm_frame_resets{0};
 
     /**
-     * The LOG view rows, ascending, of the messages with a frame that matches
-     * the last log_stack_frame_rows() query; kept like sm_rows while the
-     * query stays the same.  Rows before fr_row_count are in it; the scan
-     * stops at the first row whose file's frames haven't been found yet, and
-     * picks up there on the next call.
+     * The LOG view rows, ascending, of the messages with a frame in a
+     * log_stack_frame_rows() query's file, each with the lines that
+     * matched; kept like sm_rows while the map stays the same.  Rows before
+     * fr_row_count are in it; the scan stops at the first row whose file's
+     * frames haven't been found yet, and picks up there on the next call.
      */
     struct frame_rows {
         frame_query fr_query;
@@ -827,7 +941,22 @@ struct stmt_map {
          * have them, since a row's frames are found before it's read.
          */
         lnav::typed_vector<bool, frame_id> fr_frames;
-        std::vector<vis_line_t> fr_rows;
+        /**
+         * Shared with the cursors reading it, so they needn't copy it: a
+         * list a cursor still holds is copied before it's changed.
+         */
+        std::shared_ptr<std::vector<frame_row>> fr_rows{
+            std::make_shared<std::vector<frame_row>>()};
+
+        /** fr_rows, to change: copied first if a cursor holds it. */
+        std::vector<frame_row>& rows_to_change()
+        {
+            if (this->fr_rows.use_count() > 1) {
+                this->fr_rows
+                    = std::make_shared<std::vector<frame_row>>(*this->fr_rows);
+            }
+            return *this->fr_rows;
+        }
         bool fr_valid{false};
         uint64_t fr_index_change_seq{0};
         uint32_t fr_index_generation{0};
@@ -835,7 +964,16 @@ struct stmt_map {
         /** The sm_frame_locations_generation fr_frames was checked with. */
         size_t fr_locations_generation{0};
         size_t fr_row_count{0};
-    } sm_frame_rows;
+    };
+    /**
+     * The most recent log_stack_frame_rows() queries' rows, the latest
+     * first.  Each new query walks every row (~1.4s on a 37M-row log), so
+     * callers that ask about a few files in turn shouldn't make each other
+     * start over.  A query is for a whole file, with the matched line in each
+     * row, so it's one walk for all of the file's lines.
+     */
+    std::vector<frame_rows> sm_frame_rows;
+    static constexpr size_t FRAME_ROWS_KEPT = 16;
     /**
      * The enabled /log/stack-frames patterns the frames were found with; when
      * they change, every message's frames are found again.
@@ -1033,7 +1171,7 @@ struct stmt_map {
     }
 
     /**
-     * Statement ids by log_msg_schema.  The schema covers the pattern as well
+     * Statement ids by schema.  The schema covers the pattern as well
      * as the source details, so a statement whose message changes in a source
      * re-scan gets a new id.
      */
@@ -1569,8 +1707,8 @@ struct stmt_map {
                                     &mc.mc_shared_interns));
         }
 
-        // Parsed as all_logs does, with the message format, which goes into
-        // its log_msg_schema.
+        // Parsed as all_logs does for its log_msg_schema, with the message
+        // format.
         mc.mc_messages += 1;
         scoped_ns parse_timer(mc.mc_parse_ns);
         data_scanner ds(body);
@@ -1598,8 +1736,8 @@ struct stmt_map {
             mc = std::exchange(this->sm_counters, map_counters{});
         }
         auto pc = std::exchange(this->sm_pass, pass_counters{});
-        const auto wall_ns
-            = pc.pc_start ? ns_since(*pc.pc_start) : steady_ns::zero();
+        const auto wall_ns = pc.pc_start ? ns_since(*pc.pc_start)
+                                         : steady_ns::zero();
         const auto in_lines = mc.mc_worker_ns;
         const auto matched_lines
             = mc.mc_lines - mc.mc_continued - mc.mc_no_format;
@@ -1619,11 +1757,12 @@ struct stmt_map {
                 : static_cast<double>(mc.mc_worker_ns.count())
                     / pc.pc_slice_ns.count(),
             (unsigned long long) pc.pc_max_width);
-        log_info("stmt map pass:   arena bytes used: statements %zu, "
-                 "frames %zu, frame sources %zu",
-                 this->sm_statement_arena.getNumBytesAllocated(),
-                 this->sm_frame_arena.getNumBytesAllocated(),
-                 this->sm_frame_src_arena.getNumBytesAllocated());
+        log_info(
+            "stmt map pass:   arena bytes used: statements %zu, "
+            "frames %zu, frame sources %zu",
+            this->sm_statement_arena.getNumBytesAllocated(),
+            this->sm_frame_arena.getNumBytesAllocated(),
+            this->sm_frame_src_arena.getNumBytesAllocated());
         log_info(
             "stmt map pass:   slices: %llu ran out of time, overran deadline "
             "by %.1fms in all (max %.1fms); %llu file runs, %llu deferred",
@@ -1672,9 +1811,9 @@ struct stmt_map {
             (unsigned long long) mc.mc_find_calls,
             to_ms(mc.mc_find_ns),
             pct(mc.mc_find_ns, in_lines),
-            mc.mc_find_calls == 0
-                ? 0.0
-                : static_cast<double>(mc.mc_find_ns.count()) / 1e3 / mc.mc_find_calls,
+            mc.mc_find_calls == 0 ? 0.0
+                                  : static_cast<double>(mc.mc_find_ns.count())
+                    / 1e3 / mc.mc_find_calls,
             to_ms(mc.mc_max_find_ns),
             to_ms(mc.mc_intern_ns),
             pct(mc.mc_intern_ns, in_lines),
@@ -1729,10 +1868,10 @@ struct stmt_map {
                 to_ms(fc.mc_worker_ns),
                 pct(fc.mc_worker_ns, mc.mc_worker_ns),
                 to_ms(fc.mc_find_ns),
-                fc.mc_find_calls == 0 ? 0.0
-                                      : static_cast<double>(
-                                            fc.mc_find_ns.count())
-                        / 1e3 / fc.mc_find_calls,
+                fc.mc_find_calls == 0
+                    ? 0.0
+                    : static_cast<double>(fc.mc_find_ns.count()) / 1e3
+                        / fc.mc_find_calls,
                 (unsigned long long) fc.mc_lines,
                 static_cast<double>(fc.mc_read_bytes) / (1024.0 * 1024.0),
                 (unsigned long long) with_body,
@@ -1878,8 +2017,8 @@ struct log_stmt_stats_vtab : public tvt_iterator_cursor<log_stmt_stats_vtab> {
 -- until it finishes, the counts cover only the messages mapped so far.
 -- Tags: source
 CREATE TABLE lnav_db.log_stmt_stats (
-    src TEXT,            -- The statement's source details, like log_msg_src.
-    schema TEXT,         -- The statement's log_msg_schema in all_logs.
+    src TEXT,            -- The statement's source details, like log_stmt_src.
+    schema TEXT,         -- The statement's log_stmt_schema in all_logs.
     hits INTEGER,        -- The number of messages from the statement.
     first_time INTEGER,  -- The log_time_usecs of its first message.
     last_time INTEGER,   -- The log_time_usecs of its last message.
@@ -1889,13 +2028,13 @@ CREATE TABLE lnav_db.log_stmt_stats (
     bucket_shift INTEGER,-- How far the keys were merged: each bucket covers
                          -- 4194304 << bucket_shift microseconds.
     var_schema TEXT,     -- A JSON Schema for the statement's argument values
-                         -- (log_msg_values), a tuple in call order, derived
+                         -- (log_stmt_values), a tuple in call order, derived
                          -- from up to 32 sampled messages: each item's title
                          -- is the source expression and its type the
                          -- narrowest that covers the samples.
     format TEXT,         -- The log format of the statement's messages, whose
-                         -- table has its statement columns too (log_msg_src,
-                         -- log_msg_values, ...); NULL when they are in more
+                         -- table has its statement columns too (log_stmt_src,
+                         -- log_stmt_values, ...); NULL when they are in more
                          -- than one format.
     mapped INTEGER HIDDEN, -- The messages in the LOG view mapped so far.
     total INTEGER HIDDEN   -- The messages in the LOG view.
@@ -2168,8 +2307,8 @@ CREATE TABLE lnav_db.log_stack_frames (
 
     /**
      * The location's id: stable while lnav runs, since locations are never
-     * removed or renumbered, so it's what log_stack_frame_rows() takes.  A
-     * source scan can move a frame to another location, though.
+     * removed or renumbered.  A source scan can move a frame to another
+     * location, though.
      */
     sqlite3_int64 get_rowid(iterator iter)
     {
@@ -2433,10 +2572,92 @@ CREATE TABLE lnav_db.log_stack_frames (
     }
 };
 
+struct log_stmt_fingerprints_vtab {
+    static constexpr const char* NAME = "log_stmt_fingerprints";
+    static constexpr const char* CREATE_STMT = R"(
+-- The statements behind stmt_fingerprint in all_opids, all_thread_ids,
+-- and all_thread_opids.  Each fingerprint and statement appears once,
+-- even if several groups logged that same set of statements.  Only the
+-- messages mapped so far count, and lnav's filters don't apply.  Querying
+-- this table starts the background task that log_stmt_stats does.
+-- Tags: source
+CREATE TABLE lnav_db.log_stmt_fingerprints (
+    fingerprint TEXT,  -- The hash of a distinct set of statements.
+    schema TEXT        -- The log_stmt_schema of one of their statements.
+);
+)";
+
+    struct cursor {
+        sqlite3_vtab_cursor base;
+        // Another cursor can advance the map.  Keep this snapshot across
+        // rewinds and walk its nonempty statement lists directly.
+        std::shared_ptr<const lnav::stmt_stats::fingerprints> c_fps;
+        size_t c_fingerprint{0};
+        size_t c_stmt{0};
+        sqlite3_int64 c_rowid{0};
+
+        explicit cursor(sqlite3_vtab* vt)
+            : base({vt}), c_fps(lnav::stmt_stats::get_fingerprints(
+                              lnav::stmt_stats::fingerprint_group::all))
+        {
+        }
+
+        int reset()
+        {
+            this->c_fingerprint = this->c_stmt = 0;
+            this->c_rowid = 0;
+            return SQLITE_OK;
+        }
+
+        int next()
+        {
+            this->c_rowid += 1;
+            this->c_stmt += 1;
+            const auto& stmts = this->c_fps->f_stmts[this->c_fingerprint];
+            if (this->c_stmt == stmts.size()) {
+                this->c_fingerprint += 1;
+                this->c_stmt = 0;
+            }
+            return SQLITE_OK;
+        }
+
+        int eof() const
+        {
+            return this->c_fingerprint == this->c_fps->f_stmts.size();
+        }
+
+        int get_rowid(sqlite3_int64& rowid_out) const
+        {
+            rowid_out = this->c_rowid;
+            return SQLITE_OK;
+        }
+    };
+
+    int get_column(cursor& vc, sqlite3_context* ctx, int col)
+    {
+        switch (col) {
+            case 0:
+                to_sqlite(ctx, vc.c_fps->f_hashes[vc.c_fingerprint]);
+                break;
+            case 1: {
+                // The map's strings are never freed or changed.
+                const auto id = vc.c_fps->f_stmts[vc.c_fingerprint][vc.c_stmt];
+                const auto& schema
+                    = get_map().sm_statements[stmt_index(id)].s_schema;
+                to_sqlite(ctx, permanent_fragment{schema});
+                break;
+            }
+        }
+
+        return SQLITE_OK;
+    }
+};
+
 auto log_stmt_stats_binder
     = injector::bind_multiple<vtab_module_base>()
           .add<vtab_module<tvt_no_update<log_stmt_stats_vtab>>>()
-          .add<vtab_module<tvt_no_update<log_stack_frames_vtab>>>();
+          .add<vtab_module<tvt_no_update<log_stack_frames_vtab>>>()
+          .add<vtab_module<tvt_no_update<log_stmt_fingerprints_vtab>>>();
 
 }  // namespace
 
@@ -2503,7 +2724,7 @@ message_start_row(logfile_sub_source& lss, size_t from, size_t row_count)
 
 /**
  * Brings the map's rows of each statement (sm_rows) up to the LOG view's
- * rows, for schema_lines() and log_msg_schema_rows().
+ * rows, for schema_lines() and log_stmt_schema_rows().
  *
  * @return False if the map can't say which rows a statement's messages are
  *   on: not started, only the files without levels mapped, statements being
@@ -2609,9 +2830,11 @@ catch_up_schema_rows(logfile_sub_source& lss)
 
 /**
  * The LOG view rows of the messages with the schemas, for all_logs'
- * log_msg_schema constraints.  A schema the map can't say for goes to
+ * log_stmt_schema constraints.  A schema the map can't say for goes to
  * unknown_out: all of them when the map hasn't been started or is behind,
- * otherwise the ones no message was mapped to.
+ * otherwise the ones no message was mapped to.  The text's schemas the map
+ * keeps for messages without a statement aren't log_stmt_schemas, so they
+ * have no rows.
  */
 static void
 schema_lines(const std::vector<std::string>& schemas,
@@ -2633,6 +2856,11 @@ schema_lines(const std::vector<std::string>& schemas,
             unknown_out.emplace_back(schema);
             continue;
         }
+        if (sm.sm_statements[id_iter->second].s_kind
+            == all_logs_vtab::schema_kind::message)
+        {
+            continue;
+        }
         const auto& rows = sr.sr_rows[id_iter->second];
         if (rows) {
             lines_out.insert(lines_out.end(), rows->begin(), rows->end());
@@ -2644,27 +2872,17 @@ schema_lines(const std::vector<std::string>& schemas,
 static bool
 frame_matches(const stmt_map& sm, const frame_query& q, frame_id id)
 {
-    auto loc_id = sm.sm_frame_locations[id];
-    if (q.fq_frame && q.fq_frame.value() != loc_id) {
-        return false;
-    }
-    const auto& loc = sm.sm_locations[loc_id];
-    if (q.fq_line && q.fq_line.value() != loc.loc_line) {
-        return false;
-    }
-    if (q.fq_src_path) {
-        return loc.loc_src_path
-            && loc.loc_src_path.value() == q.fq_src_path.value();
-    }
-    return true;
+    const auto& loc = sm.sm_locations[sm.sm_frame_locations[id]];
+    return loc.loc_src_path && loc.loc_src_path.value() == q.fq_src_path;
 }
 
 /**
  * The LOG view rows, ascending, of the messages whose stack traces have a
- * frame that matches [q], for log_stack_frame_rows().  Until the map is done,
- * only the messages looked at so far.  Good until the next call.
+ * frame in [q]'s file, once for each line that matched, for
+ * log_stack_frame_rows().  Until the map is done, only the messages looked
+ * at so far.  The list doesn't change while the caller holds it.
  */
-static const std::vector<vis_line_t>&
+static std::shared_ptr<const std::vector<frame_row>>
 frame_rows(logfile_sub_source& lss, const frame_query& q)
 {
     auto& sm = get_map();
@@ -2681,7 +2899,20 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
     }
     sm.sync_frame_locations();
 
-    auto& fr = sm.sm_frame_rows;
+    auto& cache = sm.sm_frame_rows;
+    auto hit = std::find_if(cache.begin(), cache.end(), [&q](const auto& fr) {
+        return fr.fr_query == q;
+    });
+    if (hit == cache.end()) {
+        if (cache.size() >= stmt_map::FRAME_ROWS_KEPT) {
+            cache.pop_back();
+        }
+        cache.emplace(cache.begin());
+        log_debug("log_stack_frame_rows: new query, %zu kept", cache.size());
+    } else if (hit != cache.begin()) {
+        std::rotate(cache.begin(), hit, hit + 1);
+    }
+    auto& fr = cache.front();
     if (fr.fr_query != q || fr.fr_resets != sm.sm_frame_resets
         || fr.fr_locations_generation != sm.sm_frame_locations_generation)
     {
@@ -2690,7 +2921,7 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
     if (!fr.fr_valid) {
         fr.fr_query = q;
         fr.fr_frames.clear();
-        fr.fr_rows.clear();
+        fr.rows_to_change().clear();
         fr.fr_row_count = 0;
     }
 
@@ -2717,14 +2948,20 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
         }
     }
     if (trim_from) {
-        fr.fr_rows.erase(std::lower_bound(fr.fr_rows.begin(),
-                                          fr.fr_rows.end(),
-                                          vis_line_t(trim_from.value())),
-                         fr.fr_rows.end());
+        auto& rows = fr.rows_to_change();
+        rows.erase(std::lower_bound(rows.begin(),
+                                    rows.end(),
+                                    frame_row{
+                                        vis_line_t(trim_from.value()),
+                                        std::numeric_limits<int64_t>::min(),
+                                    }),
+                   rows.end());
         fr.fr_row_count = std::min(fr.fr_row_count, trim_from.value());
     }
 
     auto vl = fr.fr_row_count;
+    // Only copied (when a cursor holds it) if there are rows to read.
+    auto* rows = vl < row_count ? &fr.rows_to_change() : nullptr;
     for (; vl < row_count; vl++) {
         uint64_t line_number;
         auto ld_iter = lss.find_data(lss.at(vis_line_t(vl)), line_number);
@@ -2738,11 +2975,20 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
         }
         auto [lo, hi] = si.frames_of(logfile::to_file_line(line_number));
         const auto end = si.si_frame_ids.cbegin_at(hi);
+        const auto row_start = rows->size();
         for (auto iter = si.si_frame_ids.cbegin_at(lo); iter != end; ++iter) {
-            if (fr.fr_frames[*iter]) {
-                fr.fr_rows.emplace_back(vl);
-                break;
+            if (!fr.fr_frames[*iter]) {
+                continue;
             }
+            const auto& loc = sm.sm_locations[sm.sm_frame_locations[*iter]];
+            rows->emplace_back(frame_row{vis_line_t(vl), loc.loc_line});
+        }
+        // A trace can have a line more than once (recursion, or two paths
+        // for the file): each line once, in order.
+        if (rows->size() - row_start > 1) {
+            auto first = rows->begin() + row_start;
+            std::sort(first, rows->end());
+            rows->erase(std::unique(first, rows->end()), rows->end());
         }
     }
     // With a file that couldn't be looked up, the frames' locations are found
@@ -2759,48 +3005,163 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
 
 enum class frame_rows_col : int {
     log_line,
-    src_path,
     line,
-    frame,
+    log_time_usecs,
+    log_thread_id,
+    log_opid,
+    src_path,
 };
 
 /**
  * The log_stack_frame_rows() table-valued function: the LOG view rows of the
- * messages with a stack frame at a source location in their trace, for
- * finding them in all_logs with
- * `log_line IN (SELECT log_line FROM log_stack_frame_rows(?, ?))`.
+ * messages with a stack frame in a file in their trace, each with the line
+ * that matched, for finding them in all_logs with
+ * `log_line IN (SELECT log_line FROM log_stack_frame_rows(?) WHERE line = ?)`.
+ * It takes only the file: every query for the file reads the one list of its
+ * rows, so the queries for its lines are all one walk of the log.
+ *
+ * The message's time, thread id and opid are as all_logs has them, from the
+ * line's index entry and the ids the scan recorded for it, so a query can
+ * pick a thread's or an operation's messages without all_logs.  A line whose
+ * ids weren't recorded is one no format matched, which has neither, so those
+ * are NULL without reading the message: only external formats have thread
+ * ids and they always record them, and the built-in ones record their opids.
+ *
+ * Like log_stmt_schema_rows(), bounds on log_line are found by a search in the
+ * rows, which come in log_line order either way, and `line =`,
+ * `log_thread_id =` and `log_opid =` are checked here, so the rows SQLite
+ * sees are the query's: a thread's last messages before a row, with
+ * ORDER BY log_line DESC LIMIT n, are read from that row back until there are
+ * n of them.
  */
 struct log_stack_frame_rows {
     static constexpr const char* NAME = "log_stack_frame_rows";
     static constexpr const char* CREATE_STMT = R"(
 -- The log_stack_frame_rows() table-valued function lists the LOG view rows of
--- the messages with a stack frame in their trace.
+-- the messages with a stack frame in a file in their trace.
 -- Tags: source
 CREATE TABLE lnav_db.log_stack_frame_rows (
-    log_line INTEGER,     -- The row of a message with the frame in its stack trace.
-    src_path TEXT HIDDEN, -- The frame's file under the source paths, as log_stack_frames.src_path has it.
-    line INTEGER HIDDEN,  -- The frame's line; any line in the file when NULL.
-    frame INTEGER HIDDEN  -- The location, as its log_stack_frames rowid.
+    log_line INTEGER,       -- The row of a message with a frame in the file in its stack trace.
+    line INTEGER,           -- The frame's line (a message is listed once for each of the file's lines in its trace).
+    log_time_usecs INTEGER, -- The message's time, as all_logs.log_time_usecs has it.
+    log_thread_id TEXT,     -- The message's thread ID, as all_logs.log_thread_id has it.
+    log_opid TEXT,          -- The message's operation ID, as all_logs.log_opid has it.
+    src_path TEXT HIDDEN    -- The file under the source paths, as log_stack_frames.src_path has it.
 );
 )";
 
-    /** idxNum bits: which of the hidden columns were given, in this order. */
+    /** idxNum bits. */
     static constexpr int HAS_SRC_PATH = 1;
-    static constexpr int HAS_LINE = 2;
-    static constexpr int HAS_FRAME = 4;
+    static constexpr int DESCENDING = 2;
 
     struct cursor {
         sqlite3_vtab_cursor base;
-        /** A copy: the map's list can change on the next call. */
-        std::vector<vis_line_t> c_rows;
-        size_t c_index{0};
+        std::shared_ptr<const std::vector<frame_row>> c_rows;
+        /** The allowed range of positions in c_rows, [c_first, c_end). */
+        int64_t c_first{0};
+        int64_t c_end{0};
+        /** The current position, going down from c_end when descending. */
+        int64_t c_pos{0};
+        bool c_descending{false};
         frame_query c_query;
+        /** The checks done here: `line =`, `log_thread_id =`, `log_opid =`. */
+        std::optional<int64_t> c_line;
+        std::optional<std::string> c_thread_id;
+        std::optional<std::string> c_opid;
+        /** The position whose file and line were found, for its columns. */
+        int64_t c_located_pos{-1};
+        logfile* c_file{nullptr};
+        uint64_t c_file_line{0};
 
         explicit cursor(sqlite3_vtab* vt) : base({vt}) {}
 
+        /** Finds the current row's file and line; false without a file. */
+        bool locate()
+        {
+            if (this->c_located_pos != this->c_pos) {
+                auto& lss = lnav_data.ld_log_source;
+                auto ld_iter
+                    = lss.find_data(lss.at((*this->c_rows)[this->c_pos].fr_row),
+                                    this->c_file_line);
+                this->c_file = (*ld_iter)->get_file_ptr();
+                this->c_located_pos = this->c_pos;
+            }
+            return this->c_file != nullptr;
+        }
+
+        /** The current row's thread id, NULL when it has none. */
+        const string_key* thread_id()
+        {
+            if (!this->locate()) {
+                return nullptr;
+            }
+            const auto* key
+                = this->c_file->get_line_ids().li_tids.get(this->c_file_line);
+            return key != nullptr && key->is_valid() ? key : nullptr;
+        }
+
+        /**
+         * The current row's opid, NULL when it has none: a user's (bookmark
+         * metadata) when there is one, as in all_logs.
+         */
+        std::optional<string_fragment> opid()
+        {
+            if (!this->locate()) {
+                return std::nullopt;
+            }
+            if (this->c_file->may_have_user_opids()) {
+                const auto& bm = this->c_file->get_bookmark_metadata();
+                auto bm_iter = bm.find(this->c_file_line);
+                if (bm_iter != bm.end() && !bm_iter->second.bm_opid.empty()) {
+                    return string_fragment::from_str(bm_iter->second.bm_opid);
+                }
+            }
+            const auto* key
+                = this->c_file->get_line_ids().li_opids.get(this->c_file_line);
+            if (key == nullptr || !key->is_valid()) {
+                return std::nullopt;
+            }
+            return key->to_frag();
+        }
+
+        /** Whether the current row passes the checks done here. */
+        bool matches()
+        {
+            const auto& fr = (*this->c_rows)[this->c_pos];
+            if (this->c_line && fr.fr_line != this->c_line.value()) {
+                return false;
+            }
+            if (this->c_thread_id) {
+                const auto* tid = this->thread_id();
+                if (tid == nullptr
+                    || tid->to_frag() != this->c_thread_id.value())
+                {
+                    return false;
+                }
+            }
+            if (this->c_opid) {
+                auto opid = this->opid();
+                if (!opid || opid.value() != this->c_opid.value()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Moves past the rows from the current one on that don't pass. */
+        void skip_unmatched()
+        {
+            while (!this->eof() && !this->matches()) {
+                this->step();
+            }
+        }
+
+        void step() { this->c_pos += this->c_descending ? -1 : 1; }
+
         int next()
         {
-            this->c_index += 1;
+            this->step();
+            this->skip_unmatched();
             return SQLITE_OK;
         }
 
@@ -2809,89 +3170,206 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
                    int argc,
                    sqlite3_value** argv)
         {
-            this->c_rows.clear();
-            this->c_index = 0;
+            this->c_rows.reset();
+            this->c_first = 0;
+            this->c_end = 0;
+            this->c_pos = 0;
+            this->c_descending = (idxNum & DESCENDING) != 0;
             this->c_query = frame_query{};
+            this->c_line = std::nullopt;
+            this->c_thread_id = std::nullopt;
+            this->c_opid = std::nullopt;
+            this->c_located_pos = -1;
+            this->c_file = nullptr;
 
-            // A NULL for a part leaves it out, so the parts after it can be
-            // given by position.
-            int argi = 0;
-            if (idxNum & HAS_SRC_PATH) {
-                auto* val = argv[argi++];
-                switch (sqlite3_value_type(val)) {
-                    case SQLITE_NULL:
-                        break;
-                    case SQLITE_TEXT:
-                        this->c_query.fq_src_path
-                            = (const char*) sqlite3_value_text(val);
-                        break;
-                    default:
-                        this->base.pVtab->zErrMsg = sqlite3_mprintf(
-                            "%s: expecting a source path as the first "
-                            "argument; for a frame's rowid, use "
-                            "%s(NULL, NULL, rowid)",
-                            NAME,
-                            NAME);
-                        return SQLITE_ERROR;
-                }
-            }
-            if (idxNum & HAS_LINE) {
-                auto* val = argv[argi++];
-                if (sqlite3_value_type(val) != SQLITE_NULL) {
-                    this->c_query.fq_line = sqlite3_value_int64(val);
-                }
-            }
-            if (idxNum & HAS_FRAME) {
-                auto* val = argv[argi++];
-                if (sqlite3_value_type(val) != SQLITE_NULL) {
-                    const auto rowid = sqlite3_value_int64(val);
-                    if (rowid < 0
-                        || rowid > std::numeric_limits<uint32_t>::max())
-                    {
-                        return SQLITE_OK;
-                    }
-                    this->c_query.fq_frame
-                        = location_id(static_cast<uint32_t>(rowid));
-                }
-            }
-            // Without a file or a frame, it would be every message with a
-            // trace, which isn't what this is for.
-            if (!this->c_query.fq_src_path && !this->c_query.fq_frame) {
+            // Without a file, it would be every message with a trace, which
+            // isn't what this is for.
+            if (!(idxNum & HAS_SRC_PATH) || argc < 1) {
                 return SQLITE_OK;
             }
+            switch (sqlite3_value_type(argv[0])) {
+                case SQLITE_NULL:
+                    return SQLITE_OK;
+                case SQLITE_TEXT:
+                    this->c_query.fq_src_path
+                        = (const char*) sqlite3_value_text(argv[0]);
+                    break;
+                default:
+                    this->base.pVtab->zErrMsg
+                        = sqlite3_mprintf("%s: expecting a source path", NAME);
+                    return SQLITE_ERROR;
+            }
 
-            this->c_rows = frame_rows(lnav_data.ld_log_source, this->c_query);
+            auto snapshot = frame_rows(lnav_data.ld_log_source, this->c_query);
+            const auto& rows = *snapshot;
+
+            // The allowed positions, [lo, hi), narrowed by each bound on
+            // log_line.  A row is compared as a 64-bit number: a bound past
+            // the last row would wrap around as a vis_line_t.  SQLite also
+            // checks each row against the original constraint.
+            const auto row_count = static_cast<int64_t>(rows.size());
+            int64_t lo = 0;
+            int64_t hi = row_count;
+            const auto first_at_or_after = [&rows](int64_t line) {
+                return (int64_t) (std::partition_point(
+                                      rows.begin(),
+                                      rows.end(),
+                                      [line](const frame_row& fr) {
+                                          return (int64_t) fr.fr_row < line;
+                                      })
+                                  - rows.begin());
+            };
+            const auto first_after = [&rows](int64_t line) {
+                return (int64_t) (std::partition_point(
+                                      rows.begin(),
+                                      rows.end(),
+                                      [line](const frame_row& fr) {
+                                          return (int64_t) fr.fr_row <= line;
+                                      })
+                                  - rows.begin());
+            };
+            const auto* spec = idxStr != nullptr ? idxStr : "";
+            for (int argi = 1; spec[0] != '\0' && spec[1] != '\0';
+                 spec += 2, argi++)
+            {
+                if (argi >= argc) {
+                    break;
+                }
+                auto* val = argv[argi];
+                if (sqlite3_value_type(val) == SQLITE_NULL) {
+                    // Nothing compares equal to, or is ordered with, NULL.
+                    return SQLITE_OK;
+                }
+                if (spec[0] == 't' || spec[0] == 'o') {
+                    const auto* text = (const char*) sqlite3_value_text(val);
+                    std::string value = text != nullptr ? text : "";
+                    if (spec[0] == 't') {
+                        this->c_thread_id = std::move(value);
+                    } else {
+                        this->c_opid = std::move(value);
+                    }
+                    continue;
+                }
+                const auto type = sqlite3_value_numeric_type(val);
+                if (type != SQLITE_INTEGER && type != SQLITE_FLOAT) {
+                    continue;
+                }
+                int64_t floor_v;
+                int64_t ceil_v;
+                if (type == SQLITE_INTEGER) {
+                    floor_v = ceil_v = sqlite3_value_int64(val);
+                } else {
+                    const auto d = sqlite3_value_double(val);
+                    // INT64_MAX rounds to 2^63 as a double.  Clamp before
+                    // casting, including for infinite bounds.
+                    if (d >= 0x1p63) {
+                        floor_v = ceil_v = std::numeric_limits<int64_t>::max();
+                    } else if (d <= -0x1p63) {
+                        floor_v = ceil_v = std::numeric_limits<int64_t>::min();
+                    } else {
+                        floor_v = static_cast<int64_t>(std::floor(d));
+                        ceil_v = static_cast<int64_t>(std::ceil(d));
+                    }
+                }
+                if (spec[0] == 'n') {
+                    if (floor_v != ceil_v) {
+                        // No frame is at a fractional line.
+                        return SQLITE_OK;
+                    }
+                    this->c_line = floor_v;
+                    continue;
+                }
+                switch (spec[1]) {
+                    case '=':
+                        lo = std::max(lo, first_at_or_after(ceil_v));
+                        hi = std::min(hi, first_after(floor_v));
+                        break;
+                    case '>':
+                        lo = std::max(lo, first_after(floor_v));
+                        break;
+                    case 'g':
+                        lo = std::max(lo, first_at_or_after(ceil_v));
+                        break;
+                    case '<':
+                        hi = std::min(hi, first_at_or_after(ceil_v));
+                        break;
+                    case 'l':
+                        hi = std::min(hi, first_after(floor_v));
+                        break;
+                    default:
+                        break;
+                }
+            }
+            if (lo >= hi) {
+                return SQLITE_OK;
+            }
+            this->c_first = lo;
+            this->c_end = hi;
+            this->c_pos = this->c_descending ? hi - 1 : lo;
+            this->c_rows = std::move(snapshot);
+            this->skip_unmatched();
             return SQLITE_OK;
         }
 
-        int eof() const { return this->c_index >= this->c_rows.size(); }
+        int eof() const
+        {
+            return this->c_rows == nullptr || this->c_pos < this->c_first
+                || this->c_pos >= this->c_end;
+        }
 
         int get_rowid(sqlite3_int64& rowid_out)
         {
-            rowid_out = (sqlite3_int64) this->c_index;
+            rowid_out = (sqlite3_int64) this->c_pos;
             return SQLITE_OK;
         }
     };
 
-    int get_column(const cursor& vc, sqlite3_context* ctx, int col)
+    /** A thread id or opid as all_logs gives it: NULL when there's none. */
+    static void id_result(sqlite3_context* ctx,
+                          std::optional<string_fragment> sf)
     {
+        if (!sf) {
+            sqlite3_result_null(ctx);
+            return;
+        }
+        // An empty fragment may have no data, which SQLite would take for
+        // NULL.
+        sqlite3_result_text(
+            ctx, sf->empty() ? "" : sf->data(), sf->length(), SQLITE_TRANSIENT);
+    }
+
+    int get_column(cursor& vc, sqlite3_context* ctx, int col)
+    {
+        const auto& fr = (*vc.c_rows)[vc.c_pos];
         switch (frame_rows_col(col)) {
             case frame_rows_col::log_line:
-                to_sqlite(ctx, (int64_t) vc.c_rows[vc.c_index]);
+                to_sqlite(ctx, (int64_t) fr.fr_row);
+                break;
+            case frame_rows_col::line:
+                to_sqlite(ctx, fr.fr_line);
+                break;
+            case frame_rows_col::log_time_usecs:
+                if (!vc.locate()) {
+                    sqlite3_result_null(ctx);
+                    break;
+                }
+                sqlite3_result_int64(ctx,
+                                     vc.c_file->begin()[vc.c_file_line]
+                                         .get_time<std::chrono::microseconds>()
+                                         .count());
+                break;
+            case frame_rows_col::log_thread_id: {
+                const auto* tid = vc.thread_id();
+                id_result(ctx,
+                          tid != nullptr ? std::make_optional(tid->to_frag())
+                                         : std::nullopt);
+                break;
+            }
+            case frame_rows_col::log_opid:
+                id_result(ctx, vc.opid());
                 break;
             case frame_rows_col::src_path:
                 to_sqlite(ctx, vc.c_query.fq_src_path);
-                break;
-            case frame_rows_col::line:
-                to_sqlite(ctx, vc.c_query.fq_line);
-                break;
-            case frame_rows_col::frame:
-                if (vc.c_query.fq_frame) {
-                    sqlite3_result_int64(ctx,
-                                         type_safe::get(*vc.c_query.fq_frame));
-                } else {
-                    sqlite3_result_null(ctx);
-                }
                 break;
         }
         return SQLITE_OK;
@@ -2899,62 +3377,131 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
 
     int best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
     {
-        static constexpr std::pair<frame_rows_col, int> HIDDEN[] = {
-            {frame_rows_col::src_path, HAS_SRC_PATH},
-            {frame_rows_col::line, HAS_LINE},
-            {frame_rows_col::frame, HAS_FRAME},
-        };
-
-        int used[3] = {-1, -1, -1};
+        int path_cons = -1;
         for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
             const auto& cons = p_info->aConstraint[lpc];
-            if (cons.op != SQLITE_INDEX_CONSTRAINT_EQ) {
+            if (cons.iColumn != (int) frame_rows_col::src_path
+                || cons.op != SQLITE_INDEX_CONSTRAINT_EQ)
+            {
                 continue;
             }
             if (!cons.usable) {
-                // An argument from another table (`f.rowid` in a join) isn't
-                // known in this plan; without it, the query would be another
-                // one, so make SQLite pick a plan that has it.
-                for (const auto& hidden : HIDDEN) {
-                    if (cons.iColumn == (int) hidden.first) {
-                        return SQLITE_CONSTRAINT;
-                    }
-                }
-                continue;
+                // A file from another table (in a join) isn't known in this
+                // plan; without it, the query would be another one, so make
+                // SQLite pick a plan that has it.
+                return SQLITE_CONSTRAINT;
             }
-            for (size_t hi = 0; hi < 3; hi++) {
-                if (cons.iColumn == (int) HIDDEN[hi].first && used[hi] == -1) {
-                    used[hi] = lpc;
-                }
-            }
+            path_cons = lpc;
+            break;
         }
-
-        int idx_num = 0;
-        int argv_index = 0;
-        for (size_t hi = 0; hi < 3; hi++) {
-            if (used[hi] == -1) {
-                continue;
-            }
-            // The rows are exactly the query's, so SQLite needn't check.
-            p_info->aConstraintUsage[used[hi]].argvIndex = ++argv_index;
-            p_info->aConstraintUsage[used[hi]].omit = 1;
-            idx_num |= HIDDEN[hi].second;
-        }
-        p_info->idxNum = idx_num;
-        if (idx_num & (HAS_SRC_PATH | HAS_FRAME)) {
-            p_info->estimatedCost = 1.0;
-            p_info->estimatedRows = 100;
-        } else {
+        if (path_cons == -1) {
+            p_info->idxNum = 0;
             p_info->estimatedCost = 2147483647;
             p_info->estimatedRows = 2147483647;
+            return SQLITE_OK;
         }
-        // The rows come in order.
-        if (p_info->nOrderBy == 1
-            && p_info->aOrderBy[0].iColumn == (int) frame_rows_col::log_line
-            && !p_info->aOrderBy[0].desc)
+
+        int idx_num = HAS_SRC_PATH;
+        int argv_index = 0;
+        // The rows are exactly the file's, so SQLite needn't check.
+        p_info->aConstraintUsage[path_cons].argvIndex = ++argv_index;
+        p_info->aConstraintUsage[path_cons].omit = 1;
+
+        // The other constraints done here, two characters each in idxStr:
+        // which column ('r' log_line, 'n' line, 't' log_thread_id, 'o'
+        // log_opid) and the comparison ('=', '>' greater, 'g' at least, '<'
+        // less, 'l' at most; only '=' for the last three).
+        std::string spec;
+        auto narrowed = false;
+        for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
+            const auto& cons = p_info->aConstraint[lpc];
+            if (!cons.usable) {
+                continue;
+            }
+            char column;
+            switch (frame_rows_col(cons.iColumn)) {
+                case frame_rows_col::log_line:
+                    column = 'r';
+                    break;
+                case frame_rows_col::line:
+                    column = 'n';
+                    break;
+                case frame_rows_col::log_thread_id:
+                    column = 't';
+                    break;
+                case frame_rows_col::log_opid:
+                    column = 'o';
+                    break;
+                default:
+                    continue;
+            }
+            char op;
+            switch (cons.op) {
+                case SQLITE_INDEX_CONSTRAINT_EQ:
+                    op = '=';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_GT:
+                    op = '>';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_GE:
+                    op = 'g';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_LT:
+                    op = '<';
+                    break;
+                case SQLITE_INDEX_CONSTRAINT_LE:
+                    op = 'l';
+                    break;
+                default:
+                    continue;
+            }
+            if (column != 'r' && op != '=') {
+                continue;
+            }
+            // An IN list is left to SQLite: asked a value at a time, the rows
+            // would come once per value, out of order.
+            if (op == '=' && sqlite3_vtab_in(p_info, lpc, -1)) {
+                continue;
+            }
+            spec.push_back(column);
+            spec.push_back(op);
+            // SQLite still checks each row: the checks here are a superset
+            // (a bound with a fraction, a thread id given as a number).
+            p_info->aConstraintUsage[lpc].argvIndex = ++argv_index;
+            p_info->aConstraintUsage[lpc].omit = 0;
+            narrowed = true;
+        }
+        if (!spec.empty()) {
+            p_info->idxStr = sqlite3_mprintf("%s", spec.c_str());
+            p_info->needToFreeIdxStr = 1;
+        }
+
+        // The rows come in order of log_line and then line, either way.
+        if (p_info->nOrderBy > 0
+            && p_info->aOrderBy[0].iColumn == (int) frame_rows_col::log_line)
         {
-            p_info->orderByConsumed = 1;
+            auto consumed = true;
+            const auto desc = p_info->aOrderBy[0].desc;
+            for (int lpc = 0; lpc < p_info->nOrderBy; lpc++) {
+                const auto& ob = p_info->aOrderBy[lpc];
+                if ((ob.iColumn != (int) frame_rows_col::log_line
+                     && ob.iColumn != (int) frame_rows_col::line)
+                    || ob.desc != desc)
+                {
+                    consumed = false;
+                    break;
+                }
+            }
+            if (consumed) {
+                p_info->orderByConsumed = 1;
+                if (desc) {
+                    idx_num |= DESCENDING;
+                }
+            }
         }
+        p_info->idxNum = idx_num;
+        p_info->estimatedCost = narrowed ? 1.0 : 10.0;
+        p_info->estimatedRows = narrowed ? 25 : 100;
         return SQLITE_OK;
     }
 };
@@ -2966,23 +3513,23 @@ enum class schema_rows_col : int {
 };
 
 /**
- * The log_msg_schema_rows() table-valued function: the LOG view rows of the
+ * The log_stmt_schema_rows() table-valued function: the LOG view rows of the
  * messages mapped to a log statement, in order and numbered, from the map's
- * rows of each statement (the ones all_logs uses for log_msg_schema = ?).
+ * rows of each statement (the ones all_logs uses for log_stmt_schema = ?).
  * Constraints on log_line and msg_index are found by a search in those rows,
  * so a page of a statement's messages, or where a row falls among them, is
  * found without stepping through the rest.
  */
-struct log_msg_schema_rows {
-    static constexpr const char* NAME = "log_msg_schema_rows";
+struct log_stmt_schema_rows {
+    static constexpr const char* NAME = "log_stmt_schema_rows";
     static constexpr const char* CREATE_STMT = R"(
--- The log_msg_schema_rows() table-valued function lists the LOG view rows of
+-- The log_stmt_schema_rows() table-valued function lists the LOG view rows of
 -- the messages mapped to a log statement, numbered.
 -- Tags: source
-CREATE TABLE lnav_db.log_msg_schema_rows (
+CREATE TABLE lnav_db.log_stmt_schema_rows (
     log_line INTEGER,   -- The row of one of the statement's messages.
     msg_index INTEGER,  -- Its position among the statement's messages, from 0.
-    schema TEXT HIDDEN  -- The statement's schema, as log_msg_schema has it.
+    schema TEXT HIDDEN  -- The statement's schema, as log_stmt_schema has it.
 );
 )";
 
@@ -3052,7 +3599,7 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
                 lnav::set_pending_error_type(lnav::ERR_BUSY);
                 this->base.pVtab->zErrMsg = sqlite3_mprintf(
                     "%s: the messages are still being mapped to log "
-                    "statements; find them in all_logs with log_msg_schema "
+                    "statements; find them in all_logs with log_stmt_schema "
                     "until that's done",
                     NAME);
                 return SQLITE_ERROR;
@@ -3061,7 +3608,12 @@ CREATE TABLE lnav_db.log_msg_schema_rows (
             const auto& sm = get_map();
             auto id_iter = sm.sm_schema_ids.find(
                 string_key::from(string_fragment::from(this->c_schema)));
-            if (id_iter == sm.sm_schema_ids.end()) {
+            // A text's schema, kept for messages without a statement, isn't
+            // a log_stmt_schema.
+            if (id_iter == sm.sm_schema_ids.end()
+                || sm.sm_statements[id_iter->second].s_kind
+                    == all_logs_vtab::schema_kind::message)
+            {
                 return SQLITE_OK;
             }
             const auto& snapshot = sm.sm_rows.sr_rows[id_iter->second];
@@ -3944,9 +4496,9 @@ step(std::chrono::steady_clock::time_point deadline)
 int
 register_schema_rows(sqlite3* db)
 {
-    static vtab_module<tvt_no_update<log_msg_schema_rows>> SCHEMA_ROWS_MODULE;
+    static vtab_module<tvt_no_update<log_stmt_schema_rows>> SCHEMA_ROWS_MODULE;
     static auto schema_rows_help
-        = help_text(log_msg_schema_rows::NAME,
+        = help_text(log_stmt_schema_rows::NAME,
                     "A table-valued function that lists the LOG view rows of "
                     "the messages mapped to a log statement, in order and "
                     "numbered from 0.  Constraints on log_line and msg_index "
@@ -3955,10 +4507,10 @@ register_schema_rows(sqlite3* db)
                     "among them, costs the same anywhere in the log.  While "
                     "the messages are still being mapped to statements, it "
                     "fails as busy: find them in all_logs with "
-                    "log_msg_schema then.")
+                    "log_stmt_schema then.")
               .sql_table_valued_function()
               .with_parameter({"schema",
-                               "The statement's schema, as log_msg_schema "
+                               "The statement's schema, as log_stmt_schema "
                                "has it."})
               .with_result({"log_line", "The row of one of its messages."})
               .with_result({"msg_index",
@@ -3968,24 +4520,397 @@ register_schema_rows(sqlite3* db)
               .with_example({
                   "To get the third page of 25 of a statement's messages",
                   "SELECT log_line, log_body FROM all_logs WHERE log_line IN "
-                  "(SELECT log_line FROM log_msg_schema_rows("
+                  "(SELECT log_line FROM log_stmt_schema_rows("
                   "'0123456789abcdef0123456789abcdef') WHERE msg_index "
                   "BETWEEN 50 AND 74)",
               })
               .with_example({
                   "To find how many of a statement's messages are before the "
                   "focused one",
-                  "SELECT msg_index FROM log_msg_schema_rows("
+                  "SELECT msg_index FROM log_stmt_schema_rows("
                   "'0123456789abcdef0123456789abcdef') WHERE log_line >= "
                   "log_msg_line() LIMIT 1",
               });
 
-    auto rc = SCHEMA_ROWS_MODULE.create(db, log_msg_schema_rows::NAME);
+    auto rc = SCHEMA_ROWS_MODULE.create(db, log_stmt_schema_rows::NAME);
     ensure(rc == SQLITE_OK);
-    sqlite_function_help.emplace(log_msg_schema_rows::NAME, &schema_rows_help);
+    sqlite_function_help.emplace(log_stmt_schema_rows::NAME, &schema_rows_help);
     schema_rows_help.index_tags();
 
     return rc;
+}
+
+namespace {
+
+/**
+ * What the fingerprints were worked out from: the files and
+ * their ID maps (as all_opids' rows are keyed), and how far each file's
+ * lines are mapped and with which statements.
+ */
+struct fingerprint_key {
+    uint32_t fk_index_generation{0};
+    size_t fk_index_size{0};
+    int fk_files_generation{0};
+    uint64_t fk_id_edits{0};
+    bool fk_mapping{false};
+    std::optional<size_t> fk_scan_version;
+    size_t fk_remaps{0};
+    size_t fk_statements{0};
+    /** Every file's si_verified, added up. */
+    size_t fk_verified{0};
+
+    bool operator==(const fingerprint_key& rhs) const
+    {
+        return std::tie(this->fk_index_generation,
+                        this->fk_index_size,
+                        this->fk_files_generation,
+                        this->fk_id_edits,
+                        this->fk_mapping,
+                        this->fk_scan_version,
+                        this->fk_remaps,
+                        this->fk_statements,
+                        this->fk_verified)
+            == std::tie(rhs.fk_index_generation,
+                        rhs.fk_index_size,
+                        rhs.fk_files_generation,
+                        rhs.fk_id_edits,
+                        rhs.fk_mapping,
+                        rhs.fk_scan_version,
+                        rhs.fk_remaps,
+                        rhs.fk_statements,
+                        rhs.fk_verified);
+    }
+};
+
+/** Whether the lines below si_verified can be taken from the map now. */
+bool
+fingerprint_lines_mapped()
+{
+    const auto& sm = get_map();
+    return sm.sm_active && !sm.sm_levels_only && statements_current();
+}
+
+fingerprint_key
+current_fingerprint_key()
+{
+    auto& lss = injector::get<logfile_sub_source&>();
+    const auto& fc = injector::get<file_collection&>();
+    const auto& sm = get_map();
+    fingerprint_key retval{
+        lss.lss_index_generation,
+        lss.index_size(),
+        fc.fc_files_generation,
+        logfile::ID_EDITS.load(),
+        fingerprint_lines_mapped(),
+#ifdef HAVE_RUST_DEPS
+        sm.sm_scan_version,
+#else
+        std::nullopt,
+#endif
+        sm.sm_remaps,
+        sm.sm_statements.size(),
+    };
+    for (const auto& lf : fc.fc_files) {
+        retval.fk_verified += lf->get_stmt_ids().si_verified;
+    }
+    return retval;
+}
+
+// (group number << 32 | statement index), once per distinct combination.
+using group_statements = robin_hood::unordered_flat_set<uint64_t>;
+
+void
+index_fingerprints(fingerprints& fps,
+                   group_statements& pairs,
+                   std::vector<uint32_t>& index,
+                   const char* name)
+{
+    const auto& sm = get_map();
+    std::vector<uint64_t> sorted(pairs.begin(), pairs.end());
+    pairs = {};
+    std::sort(sorted.begin(), sorted.end());
+
+    // Every numbered group has at least one statement, so the sorted
+    // groups fill the index in order, starting at one.
+    index.emplace_back(0);
+    std::vector<stmt_index> ids;
+    for (size_t start = 0; start < sorted.size();) {
+        const auto num = (uint32_t) (sorted[start] >> 32);
+        auto stop = start;
+        ids.clear();
+        for (; stop < sorted.size() && (uint32_t) (sorted[stop] >> 32) == num;
+             stop++)
+        {
+            ids.emplace_back((uint32_t) sorted[stop]);
+        }
+        start = stop;
+
+        // As group_spooky_hash(DISTINCT log_stmt_schema ORDER BY
+        // log_stmt_schema) over non-NULL schemas: length then bytes,
+        // in SQLite's BINARY order.
+        const auto schema_of
+            = [&sm](stmt_index id) { return sm.sm_statements[id].s_schema; };
+        std::sort(ids.begin(), ids.end(), [&](stmt_index lhs, stmt_index rhs) {
+            return schema_of(lhs).to_string_view()
+                < schema_of(rhs).to_string_view();
+        });
+        ids.erase(std::unique(ids.begin(),
+                              ids.end(),
+                              [&](stmt_index lhs, stmt_index rhs) {
+                                  return schema_of(lhs) == schema_of(rhs);
+                              }),
+                  ids.end());
+        hasher h;
+        for (const auto id : ids) {
+            const auto schema = schema_of(id);
+            h.update((int64_t) schema.length());
+            h.update(schema);
+        }
+        const auto bits = h.to_array();
+        std::pair<uint64_t, uint64_t> key;
+        memcpy(&key.first, bits.in(), sizeof(key.first));
+        memcpy(&key.second, bits.in() + sizeof(key.first), sizeof(key.second));
+        auto [hash_iter, inserted]
+            = fps.f_hash_nums.try_emplace(key, (uint32_t) fps.f_hashes.size());
+        if (inserted) {
+            constexpr auto hex_len = decltype(bits)::STRING_SIZE - 1;
+            auto* hex = fps.f_allocator.allocate(hex_len);
+            bits.to_string(hex);
+            fps.f_hashes.emplace_back(
+                string_fragment::from_bytes(hex, hex_len));
+            auto& stmts = fps.f_stmts.emplace_back();
+            stmts.reserve(ids.size());
+            for (const auto id : ids) {
+                stmts.emplace_back(type_safe::get(id));
+            }
+        }
+        require(num == index.size());
+        index.emplace_back(hash_iter->second);
+    }
+
+    log_info("%s fingerprints: %zu groups, %zu distinct group/statement pairs",
+             name,
+             index.size() - 1,
+             sorted.size());
+}
+
+void
+build_fingerprints(fingerprints& fps, fingerprint_group group)
+{
+    const auto all = group == fingerprint_group::all;
+    const auto by_opid
+        = (all || group == fingerprint_group::opid) && fps.f_by_opid.empty();
+    const auto by_thread = (all || group == fingerprint_group::thread)
+        && fps.f_by_thread.empty();
+    const auto by_pair = (all || group == fingerprint_group::thread_opid)
+        && fps.f_by_pair.empty();
+    if (!by_opid && !by_thread && !by_pair) {
+        return;
+    }
+    if (!fingerprint_lines_mapped()) {
+        return;
+    }
+
+    // For the catalog, gather all remaining groupings in one pass.  A
+    // single column skips the other indexes and any IDs it doesn't need.
+    const auto need_opid = by_opid || by_pair;
+    const auto need_thread = by_thread || by_pair;
+    const auto& fc = injector::get<file_collection&>();
+    const auto& sm = get_map();
+    group_statements opids, threads, pairs;
+    logline_value_vector values;
+    string_attrs_t sa;
+    size_t read_messages = 0;
+    auto start = std::chrono::steady_clock::now();
+
+    for (const auto& lf : fc.fc_files) {
+        const auto* format = lf->get_format_ptr();
+        if (format == nullptr) {
+            continue;
+        }
+        const auto& si = lf->get_stmt_ids();
+        const auto& line_ids = lf->get_line_ids();
+        const auto& bm = lf->get_bookmark_metadata();
+        const auto user_opids = need_opid && lf->may_have_user_opids();
+        const auto end = std::min(
+            {si.si_verified, (size_t) si.si_ids.size(), (size_t) lf->size()});
+
+        // Translate each recorded ID to its cross-file number just once.
+        std::vector<uint32_t> opid_nums(
+            need_opid ? line_ids.li_opids.ir_values.size() : 0, UINT32_MAX);
+        std::vector<uint32_t> thread_nums(
+            need_thread ? line_ids.li_tids.ir_values.size() : 0, UINT32_MAX);
+        auto recorded = [&fps](const string_key* key,
+                               const logfile::line_id_runs& runs,
+                               std::vector<uint32_t>& nums,
+                               fingerprints::id_map& ids) {
+            auto& num = nums[key - runs.ir_values.data()];
+            if (num == UINT32_MAX) {
+                num = fps.intern(ids, *key);
+            }
+            return num;
+        };
+
+        for (size_t line = 0; line < end; line++) {
+            const auto id = si.si_ids[logfile::to_file_line(line)].index();
+            if (id < FIRST_STATEMENT
+                || sm.sm_statements[id].s_kind
+                    == all_logs_vtab::schema_kind::message)
+            {
+                continue;
+            }
+            const auto ll = lf->begin() + line;
+            if (ll->is_continued() || ll->is_ignored()) {
+                continue;
+            }
+
+            const auto* tid = need_thread ? line_ids.li_tids.get(line)
+                                          : nullptr;
+            const auto* op = need_opid ? line_ids.li_opids.get(line) : nullptr;
+            string_key user_opid;
+            if (user_opids) {
+                auto it = bm.find(line);
+                if (it != bm.end() && !it->second.bm_opid.empty()) {
+                    user_opid = string_key::from(
+                        string_fragment::from_str(it->second.bm_opid));
+                }
+            }
+            // A null pointer means the scan didn't record the ID.  An
+            // invalid key means the scan found the message had no ID.
+            if ((need_thread && !tid)
+                || (need_opid && !op && !user_opid.is_valid()))
+            {
+                values.clear();
+                sa.clear();
+                lf->read_full_message(
+                    ll,
+                    values.lvv_sbr,
+                    logfile::read_message_options::erasing_ansi());
+                format->annotate(lf.get(), line, sa, values);
+                read_messages += 1;
+            }
+
+            uint32_t thread = 0;
+            uint32_t opid = 0;
+            if (tid) {
+                thread = recorded(
+                    tid, line_ids.li_tids, thread_nums, fps.f_threads);
+            } else if (need_thread && values.lvv_thread_id_value) {
+                thread
+                    = fps.intern(fps.f_threads,
+                                 string_key::from(*values.lvv_thread_id_value));
+            }
+            if (user_opid.is_valid()) {
+                opid = fps.intern(fps.f_opids, user_opid);
+            } else if (op) {
+                opid = recorded(op, line_ids.li_opids, opid_nums, fps.f_opids);
+            } else if (need_opid && values.lvv_opid_value) {
+                opid = fps.intern(fps.f_opids,
+                                  string_key::from(*values.lvv_opid_value));
+            }
+
+            const auto stmt = type_safe::get(id);
+            if (by_opid && opid != 0) {
+                opids.emplace((uint64_t{opid} << 32) | stmt);
+            }
+            if (by_thread && thread != 0) {
+                threads.emplace((uint64_t{thread} << 32) | stmt);
+            }
+            if (by_pair) {
+                auto iter = fps.f_pairs.try_emplace(
+                    fingerprints::pair_key(thread, opid),
+                    static_cast<uint32_t>(fps.f_pairs.size() + 1));
+                pairs.emplace((uint64_t{iter.first->second} << 32) | stmt);
+            }
+        }
+    }
+
+    if (by_opid) {
+        index_fingerprints(fps, opids, fps.f_by_opid, "opid");
+    }
+    if (by_thread) {
+        index_fingerprints(fps, threads, fps.f_by_thread, "thread");
+    }
+    if (by_pair) {
+        index_fingerprints(fps, pairs, fps.f_by_pair, "thread/opid");
+    }
+    log_info(
+        "fingerprints: %zu distinct sets, %zu messages read for IDs "
+        "in %lld ms",
+        fps.f_hashes.size(),
+        read_messages,
+        (long long) std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start)
+            .count());
+}
+
+}  // namespace
+
+static std::shared_ptr<const fingerprints>
+get_fingerprints(fingerprint_group group)
+{
+    static std::optional<fingerprint_key> key;
+    static std::shared_ptr<fingerprints> cached;
+
+    auto& lss = lnav_data.ld_log_source;
+    start_map();
+    if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
+        // As in log_stack_frames: no main loop to map in slices.
+        lnav::progress_tracker::instance().wait_for_completion(
+            &lnav_data.ld_status_refresher);
+        lnav::stmt_stats::step(std::chrono::steady_clock::time_point::max());
+    } else if (stmt_map::is_behind(lss)) {
+        // Only a slice: the rest counts once the main loop has mapped it.
+        lnav::stmt_stats::step(std::chrono::steady_clock::now()
+                               + std::chrono::milliseconds(100));
+    }
+    // As an all_logs scan does when it starts, since this may be read
+    // without one.
+    check_statements();
+    auto current = current_fingerprint_key();
+    if (!cached || !key || !(key.value() == current)) {
+        cached = std::make_shared<fingerprints>();
+        key = current;
+    }
+    build_fingerprints(*cached, group);
+    return cached;
+}
+
+string_fragment
+fingerprint_lookup::for_opid(const string_key& opid)
+{
+    if (!this->fl_snapshot) {
+        this->fl_snapshot = get_fingerprints(fingerprint_group::opid);
+    }
+    const auto& fps = *this->fl_snapshot;
+    return fps.lookup(fps.f_by_opid, fingerprints::number(fps.f_opids, opid));
+}
+
+string_fragment
+fingerprint_lookup::for_thread(const string_key& thread)
+{
+    if (!this->fl_snapshot) {
+        this->fl_snapshot = get_fingerprints(fingerprint_group::thread);
+    }
+    const auto& fps = *this->fl_snapshot;
+    return fps.lookup(fps.f_by_thread,
+                      fingerprints::number(fps.f_threads, thread));
+}
+
+string_fragment
+fingerprint_lookup::for_thread_opid(const string_key& thread,
+                                    const string_key& opid)
+{
+    if (!this->fl_snapshot) {
+        this->fl_snapshot = get_fingerprints(fingerprint_group::thread_opid);
+    }
+    const auto& fps = *this->fl_snapshot;
+    const auto key
+        = fingerprints::pair_key(fingerprints::number(fps.f_threads, thread),
+                                 fingerprints::number(fps.f_opids, opid));
+    auto iter = fps.f_pairs.find(key);
+    return iter == fps.f_pairs.end() ? string_fragment::invalid()
+                                     : fps.lookup(fps.f_by_pair, iter->second);
 }
 
 int
@@ -3995,36 +4920,36 @@ register_frame_rows(sqlite3* db)
     static auto frame_rows_help
         = help_text(log_stack_frame_rows::NAME,
                     "A table-valued function that lists the LOG view rows of "
-                    "the messages with a stack frame at a source location in "
-                    "their stack trace, in order, for finding them in "
-                    "all_logs with log_line IN (...).  A message is listed "
-                    "once, however many of its frames match.  Until the "
-                    "background task that finds the frames is done, only the "
-                    "messages looked at so far.")
+                    "the messages with a stack frame in a file in their stack "
+                    "trace, in order, for finding them in all_logs with "
+                    "log_line IN (...).  A message is listed once for each "
+                    "of the file's lines in its trace, however many of its "
+                    "frames are at it, with that line in the line column; "
+                    "filter with line = ... or line IN (...) for some of "
+                    "them.  Until the background task that finds the frames "
+                    "is done, only the messages looked at so far.")
               .sql_table_valued_function()
               .with_parameter({"src_path",
                                "The file under the source paths, as "
                                "log_stack_frames.src_path has it."})
-              .with_parameter(help_text{
-                  "line", "The line in the file.  Any line, if not given."}
-                                  .optional())
-              .with_parameter(help_text{"frame",
-                                        "A location's rowid in "
-                                        "log_stack_frames, to list the "
-                                        "messages with a frame there instead.  "
-                                        "Pass NULL for src_path and line to "
-                                        "use it alone."}
-                                  .optional())
               .with_result({"log_line",
-                            "The row of a message with the frame in its "
-                            "stack trace."})
+                            "The row of a message with a frame in the file "
+                            "in its stack trace."})
+              .with_result({"line", "The line of the frame."})
+              .with_result(
+                  {"log_time_usecs", "The message's time, as all_logs has it."})
+              .with_result({"log_thread_id",
+                            "The message's thread ID, as all_logs has it."})
+              .with_result({"log_opid",
+                            "The message's operation ID, as all_logs has "
+                            "it."})
               .with_tags({"text"})
               .with_example({
                   "To get the messages with a frame at a line of a file in "
                   "their stack trace",
                   "SELECT log_line, log_body FROM all_logs WHERE log_line IN "
                   "(SELECT log_line FROM "
-                  "log_stack_frame_rows('/src/app/Foo.java', 83))",
+                  "log_stack_frame_rows('/src/app/Foo.java') WHERE line = 83)",
               });
 
     auto rc = FRAME_ROWS_MODULE.create(db, log_stack_frame_rows::NAME);

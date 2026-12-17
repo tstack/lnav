@@ -3719,6 +3719,10 @@ logfile::begin_reobserve_progress(iterator iter)
                                            : iter->get_offset();
 
     this->lf_index_progress.ip_offset.store(start, std::memory_order_relaxed);
+    // The lines before the start keep their filter state, so only they count
+    // as done; ip_start otherwise holds whatever the last indexing pass left,
+    // which is the whole file once it has been indexed.
+    this->lf_index_progress.ip_start.store(start, std::memory_order_relaxed);
     this->lf_index_progress.ip_total.store(this->lf_index_size,
                                            std::memory_order_relaxed);
     this->lf_index_progress.ip_done.store(false, std::memory_order_relaxed);

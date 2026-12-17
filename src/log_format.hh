@@ -691,8 +691,8 @@ public:
     bool lf_is_metric{false};
     /**
      * Whether the format declares both a source file and a source line
-     * field, which give an unmatched message's log_msg_schema
-     * (all_logs_vtab).  Without them, it's the message's text.
+     * field, which give the log_stmt_schema of a message log2src found no
+     * statement for (all_logs_vtab).
      */
     bool lf_has_src_location{false};
     /**

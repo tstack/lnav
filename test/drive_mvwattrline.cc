@@ -27,6 +27,9 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
+
+#include <assert.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,10 +37,52 @@
 
 #include "base/injector.bind.hh"
 #include "config.h"
+#include "statusview_curses.hh"
 #include "view_curses.hh"
 #include "xterm_mouse.hh"
 
 static auto bound_xterm_mouse = injector::bind<xterm_mouse>::to_singleton();
+
+static void
+check_cylon(ncplane* win)
+{
+    struct : status_data_source {
+        status_field field{15};
+
+        size_t statusview_fields() override { return 1; }
+        status_field& statusview_value_for_field(int) override { return field; }
+    } source;
+
+    source.field.right_justify(true);
+    source.field.set_value(" Loading 42% "_frag);
+    source.field.set_cylon(true);
+    statusview_curses bar;
+    bar.set_window(win);
+    bar.set_data_source(&source);
+
+    // Follow a full sweep in both directions, including the padding.
+    const int width = source.field.get_width();
+    const auto x = ncplane_dim_x(win) - width;
+    const auto cycle = 2 * (width + 2);
+    for (int frame = 0; frame < cycle; ++frame) {
+        bar.set_needs_update();
+        bar.do_update();
+        auto* text = ncplane_contents(win, 0, x, 1, width);
+        assert(text != nullptr && strcmp(text, "   Loading 42% ") == 0);
+        free(text);
+        assert(source.field.get_value().get_attrs().empty());
+
+        const auto center = std::min(frame, cycle - 1 - frame) - 1;
+        for (int col = 0; col < width; ++col) {
+            nccell cell{};
+            const auto rc = ncplane_at_yx_cell(win, 0, x + col, &cell);
+            assert(rc >= 0);
+            const bool highlighted = nccell_styles(&cell) & NCSTYLE_REVERSE;
+            assert(highlighted == (abs(col - center) <= 1));
+        }
+    }
+    ncplane_erase(win);
+}
 
 int
 main(int argc, char* argv[])
@@ -67,6 +112,8 @@ main(int argc, char* argv[])
         auto win = sc.get_std_plane();
 
         view_colors::singleton().init(sc.get_notcurses());
+
+        check_cylon(win);
 
         al.with_string("Plain text");
         view_curses::mvwattrline(win, y++, 0, al, lr);

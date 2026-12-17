@@ -45,30 +45,6 @@
 
 static auto intern_lifetime = intern_string::get_table_lifetime();
 
-/**
- * log_msg_schema_kind's values, interned so vt_column() hands them to SQLite
- * without a copy.
- */
-static const intern_string_t KIND_STATEMENT
-    = intern_string::lookup("statement");
-static const intern_string_t KIND_SRC_LOCATION
-    = intern_string::lookup("src_location");
-static const intern_string_t KIND_MESSAGE = intern_string::lookup("message");
-
-static const intern_string_t&
-kind_name(all_logs_vtab::schema_kind kind)
-{
-    switch (kind) {
-        case all_logs_vtab::schema_kind::statement:
-            return KIND_STATEMENT;
-        case all_logs_vtab::schema_kind::src_location:
-            return KIND_SRC_LOCATION;
-        case all_logs_vtab::schema_kind::message:
-            break;
-    }
-    return KIND_MESSAGE;
-}
-
 all_logs_vtab::schema_lines_t all_logs_vtab::alv_schema_lines = nullptr;
 all_logs_vtab::line_stmt_t all_logs_vtab::alv_line_stmt = nullptr;
 all_logs_vtab::scan_started_t all_logs_vtab::alv_scan_started = nullptr;
@@ -107,11 +83,16 @@ all_logs_vtab::cached_column(int col,
 
 all_logs_vtab::all_logs_vtab()
     : log_vtab_impl(intern_string::lookup("all_logs")),
-      alv_stmt_columns(std::make_unique<log_stmt_columns>(0, false)),
+      alv_stmt_columns(std::make_unique<log_stmt_columns>(
+          0, log_stmt_columns::table_kind::all_logs)),
       alv_format_values_meta(
           intern_string::lookup("log_format_values"),
           value_kind_t::VALUE_JSON,
-          logline_value_meta::table_column{log_stmt_columns::COUNT})
+          logline_value_meta::table_column{log_stmt_columns::COUNT}),
+      alv_src_schema_meta(
+          intern_string::lookup("log_src_schema"),
+          value_kind_t::VALUE_TEXT,
+          logline_value_meta::table_column{log_stmt_columns::COUNT + 1})
 {
 }
 
@@ -128,6 +109,12 @@ all_logs_vtab::get_columns(std::vector<vtab_column>& cols) const
         intern_string_t{},
         true,
         "The non-null values the message's log format extracted, as a JSON object"_frag);
+    cols.emplace_back(
+        this->alv_src_schema_meta.lvm_name,
+        SQLITE3_TEXT,
+        intern_string_t{},
+        true,
+        "The source-location breakpoint ID from log_format, log_src_file, and log_src_line, independent of source matching"_frag);
 }
 
 /**
@@ -204,6 +191,13 @@ all_logs_vtab::extract(const log_cursor::extract_context& ec,
     if (ec.is_column_used(this->alv_format_values_meta)) {
         values.lvv_values.emplace_back(this->alv_format_values_meta,
                                        format_values_json(sub_values));
+    }
+
+    if (ec.is_column_used(this->alv_src_schema_meta)) {
+        if (auto schema = src_location_schema(format, sub_values)) {
+            values.lvv_values.emplace_back(this->alv_src_schema_meta,
+                                           std::move(*schema));
+        }
     }
 
     this->alv_stmt_columns->extract(
@@ -531,39 +525,55 @@ all_logs_vtab::next(log_cursor& lc, logfile_sub_source& lss)
     return true;
 }
 
-log_stmt_columns::log_stmt_columns(size_t first, bool all_hidden)
-    : lsc_all_hidden(all_hidden),
-      lsc_msg_meta(intern_string::lookup("log_msg_format"),
-                   value_kind_t::VALUE_TEXT,
-                   logline_value_meta::table_column{first}),
-      lsc_schema_meta(intern_string::lookup("log_msg_schema"),
-                      value_kind_t::VALUE_TEXT,
-                      logline_value_meta::table_column{first + 1}),
-      lsc_values_meta(intern_string::lookup("log_msg_values"),
-                      value_kind_t::VALUE_JSON,
-                      logline_value_meta::table_column{first + 2}),
-      lsc_src_meta(intern_string::lookup("log_msg_src"),
-                   value_kind_t::VALUE_JSON,
-                   logline_value_meta::table_column{first + 3}),
-      lsc_schema_kind_meta(intern_string::lookup("log_msg_schema_kind"),
+log_stmt_columns::log_stmt_columns(size_t first, table_kind kind)
+    : lsc_with_msg(kind == table_kind::all_logs),
+      lsc_msg_format_meta(intern_string::lookup("log_msg_format"),
+                          value_kind_t::VALUE_TEXT,
+                          logline_value_meta::table_column{first}),
+      lsc_msg_schema_meta(intern_string::lookup("log_msg_schema"),
+                          value_kind_t::VALUE_TEXT,
+                          logline_value_meta::table_column{first + 1}),
+      lsc_msg_values_meta(intern_string::lookup("log_msg_values"),
+                          value_kind_t::VALUE_JSON,
+                          logline_value_meta::table_column{first + 2}),
+      lsc_stmt_format_meta(intern_string::lookup("log_stmt_format"),
                            value_kind_t::VALUE_TEXT,
-                           logline_value_meta::table_column{first + 4})
+                           logline_value_meta::table_column{first + 3}),
+      lsc_stmt_schema_meta(intern_string::lookup("log_stmt_schema"),
+                           value_kind_t::VALUE_TEXT,
+                           logline_value_meta::table_column{first + 4}),
+      lsc_stmt_values_meta(intern_string::lookup("log_stmt_values"),
+                           value_kind_t::VALUE_JSON,
+                           logline_value_meta::table_column{first + 5}),
+      lsc_stmt_src_meta(intern_string::lookup("log_stmt_src"),
+                        value_kind_t::VALUE_JSON,
+                        logline_value_meta::table_column{first + 6})
 {
-    this->lsc_msg_meta.lvm_identifier = true;
-    this->lsc_schema_meta.lvm_identifier = true;
+    this->lsc_msg_format_meta.lvm_identifier = true;
+    this->lsc_msg_schema_meta.lvm_identifier = true;
+    this->lsc_stmt_format_meta.lvm_identifier = true;
+    this->lsc_stmt_schema_meta.lvm_identifier = true;
 }
 
 void
 log_stmt_columns::set_first(size_t first)
 {
-    this->lsc_msg_meta.lvm_column = logline_value_meta::table_column{first};
-    this->lsc_schema_meta.lvm_column
-        = logline_value_meta::table_column{first + 1};
-    this->lsc_values_meta.lvm_column
-        = logline_value_meta::table_column{first + 2};
-    this->lsc_src_meta.lvm_column = logline_value_meta::table_column{first + 3};
-    this->lsc_schema_kind_meta.lvm_column
-        = logline_value_meta::table_column{first + 4};
+    logline_value_meta* const metas[COUNT] = {
+        &this->lsc_msg_format_meta,
+        &this->lsc_msg_schema_meta,
+        &this->lsc_msg_values_meta,
+        &this->lsc_stmt_format_meta,
+        &this->lsc_stmt_schema_meta,
+        &this->lsc_stmt_values_meta,
+        &this->lsc_stmt_src_meta,
+    };
+    // Without the log_msg_* columns, the rest start at [first].  Those keep
+    // positions past the table's, but are never asked about (lsc_with_msg).
+    const auto skip = this->lsc_with_msg ? 0 : 3;
+    for (size_t lpc = 0; lpc < COUNT; lpc++) {
+        metas[lpc]->lvm_column = logline_value_meta::table_column{
+            lpc < skip ? first + COUNT + lpc : first + lpc - skip};
+    }
 }
 
 int
@@ -586,43 +596,60 @@ log_stmt_columns::get_columns(
     std::vector<log_vtab_impl::vtab_column>& cols) const
 {
     using vtab_column = log_vtab_impl::vtab_column;
-    const auto hidden = this->lsc_all_hidden;
+    const auto hidden = !this->lsc_with_msg;
 
+    // A format's table leaves them out, since only all_logs needs them.
+    if (this->lsc_with_msg) {
+        cols.emplace_back(
+            vtab_column(this->lsc_msg_format_meta.lvm_name,
+                        SQLITE3_TEXT,
+                        intern_string_t{},
+                        false)
+                .with_comment(
+                    "The message's text with its values replaced by hash marks"_frag));
+        cols.emplace_back(
+            this->lsc_msg_schema_meta.lvm_name,
+            SQLITE3_TEXT,
+            intern_string_t{},
+            true,
+            "The ID of the message's format, from its text, as log_msg_format has it"_frag);
+        cols.emplace_back(this->lsc_msg_values_meta.lvm_name,
+                          SQLITE3_TEXT,
+                          intern_string_t{},
+                          false,
+                          "The values found in the message's text"_frag);
+    }
     cols.emplace_back(
-        vtab_column(this->lsc_msg_meta.lvm_name,
-                    SQLITE3_TEXT,
-                    intern_string_t{},
-                    hidden)
-            .with_comment(
-                "The message format with variables replaced by hash marks"_frag));
-    cols.emplace_back(this->lsc_schema_meta.lvm_name,
-                      SQLITE3_TEXT,
-                      intern_string_t{},
-                      true,
-                      "The ID for the message schema"_frag);
-    cols.emplace_back(this->lsc_values_meta.lvm_name,
-                      SQLITE3_TEXT,
-                      intern_string_t{},
-                      hidden,
-                      "The values extracted from the message"_frag);
-    cols.emplace_back(this->lsc_src_meta.lvm_name,
-                      SQLITE3_TEXT,
-                      intern_string_t{},
-                      hidden,
-                      "The source code that generated this message"_frag);
+        this->lsc_stmt_format_meta.lvm_name,
+        SQLITE3_TEXT,
+        intern_string_t{},
+        hidden,
+        "The pattern of the log statement in the source that logged the message"_frag);
     cols.emplace_back(
-        this->lsc_schema_kind_meta.lvm_name,
+        this->lsc_stmt_schema_meta.lvm_name,
         SQLITE3_TEXT,
         intern_string_t{},
         true,
-        "Where log_msg_schema comes from: 'statement' (a log statement in the source), 'src_location' (the format's source file and line), or 'message' (the message's text)"_frag);
+        "The ID of the log statement that logged the message: found in the source, or from the format's source file and line fields"_frag);
+    cols.emplace_back(
+        this->lsc_stmt_values_meta.lvm_name,
+        SQLITE3_TEXT,
+        intern_string_t{},
+        hidden,
+        "The values of the log statement's variables in the message"_frag);
+    cols.emplace_back(
+        this->lsc_stmt_src_meta.lvm_name,
+        SQLITE3_TEXT,
+        intern_string_t{},
+        hidden,
+        "The source code of the log statement that logged the message"_frag);
 }
 
 bool
 log_stmt_columns::knows_lines_for(int col) const
 {
     return all_logs_vtab::alv_schema_lines != nullptr
-        && col == this->table_col(this->lsc_schema_meta);
+        && col == this->table_col(this->lsc_stmt_schema_meta);
 }
 
 void
@@ -650,57 +677,71 @@ log_stmt_columns::cached_column(int col,
 {
     using line_stmt_mapped = all_logs_vtab::line_stmt_mapped;
     using line_stmt_unmatched = all_logs_vtab::line_stmt_unmatched;
+    using schema_kind = all_logs_vtab::schema_kind;
 
     if (all_logs_vtab::alv_line_stmt == nullptr) {
         return false;
     }
 
-    const auto is_src = col == this->table_col(this->lsc_src_meta);
-    const auto is_kind = col == this->table_col(this->lsc_schema_kind_meta);
-    if (!is_src && !is_kind && col != this->table_col(this->lsc_schema_meta)) {
+    const auto is_src = col == this->table_col(this->lsc_stmt_src_meta);
+    const auto is_stmt_schema
+        = col == this->table_col(this->lsc_stmt_schema_meta);
+    const auto is_msg_schema = this->lsc_with_msg
+        && col == this->table_col(this->lsc_msg_schema_meta);
+    if (!is_src && !is_stmt_schema && !is_msg_schema) {
         return false;
     }
 
     // What the statement map knows, as extract() takes it.
     auto stmt = all_logs_vtab::alv_line_stmt(lf, line_number);
-    if (is_kind) {
-        const auto set_kind = [ctx](const intern_string_t& kind) {
-            sqlite3_result_text(ctx, kind.get(), kind.size(), SQLITE_STATIC);
-            return true;
-        };
-        if (stmt.is<line_stmt_mapped>()) {
-            return set_kind(kind_name(stmt.get<line_stmt_mapped>().lsm_kind));
-        }
-        // Without source fields in the format, an unmatched message's schema
-        // comes from its text; with them, it depends on whether this message
-        // has both, which takes reading it.
-        if (stmt.is<line_stmt_unmatched>()
-            && !lf->get_format_ptr()->lf_has_src_location)
-        {
-            return set_kind(KIND_MESSAGE);
-        }
-        return false;
-    }
     if (stmt.is<line_stmt_mapped>()) {
         // The statement map's strings are never freed or changed, so SQLite
         // can take them without a copy.
         const auto& mapped = stmt.get<line_stmt_mapped>();
-        if (is_src && !mapped.lsm_src) {
-            // Not a statement, so there's no source to describe.
-            sqlite3_result_null(ctx);
+        const auto is_message = mapped.lsm_kind == schema_kind::message;
+        if (is_msg_schema) {
+            if (!is_message) {
+                // The map kept the statement's schema, not the text's.
+                return false;
+            }
+            sqlite3_result_text(ctx,
+                                mapped.lsm_schema.data(),
+                                mapped.lsm_schema.length(),
+                                SQLITE_STATIC);
             return true;
         }
-        const auto& str = is_src ? *mapped.lsm_src : mapped.lsm_schema;
-        sqlite3_result_text(ctx, str.data(), str.length(), SQLITE_STATIC);
         if (is_src) {
+            if (!mapped.lsm_src) {
+                // Not a statement, so there's no source to describe.
+                sqlite3_result_null(ctx);
+                return true;
+            }
+            sqlite3_result_text(ctx,
+                                mapped.lsm_src->data(),
+                                mapped.lsm_src->length(),
+                                SQLITE_STATIC);
             sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+            return true;
+        }
+        if (is_message) {
+            sqlite3_result_null(ctx);
+        } else {
+            sqlite3_result_text(ctx,
+                                mapped.lsm_schema.data(),
+                                mapped.lsm_schema.length(),
+                                SQLITE_STATIC);
         }
         return true;
     }
-    if (is_src && stmt.is<line_stmt_unmatched>()) {
-        // No statement.  The schema of such a message comes from its text.
-        sqlite3_result_null(ctx);
-        return true;
+    if (stmt.is<line_stmt_unmatched>()) {
+        // No statement.  With source fields in the format, a source location
+        // can still give log_stmt_schema, which takes reading the message.
+        if (is_src
+            || (is_stmt_schema && !lf->get_format_ptr()->lf_has_src_location))
+        {
+            sqlite3_result_null(ctx);
+            return true;
+        }
     }
 
     return false;
@@ -715,157 +756,194 @@ log_stmt_columns::extract(const log_cursor::extract_context& ec,
                           logline_value_vector& values) const
 {
     using line_stmt = all_logs_vtab::line_stmt;
-    using line_stmt_mapped = all_logs_vtab::line_stmt_mapped;
     using line_stmt_unmapped = all_logs_vtab::line_stmt_unmapped;
+
+    const auto want_msg = this->lsc_with_msg
+        && ec.are_columns_used(this->lsc_msg_format_meta,
+                               this->lsc_msg_schema_meta,
+                               this->lsc_msg_values_meta);
+    const auto want_stmt = ec.are_columns_used(this->lsc_stmt_format_meta,
+                                               this->lsc_stmt_schema_meta,
+                                               this->lsc_stmt_values_meta,
+                                               this->lsc_stmt_src_meta);
+    if (!want_msg && !want_stmt) {
+        return;
+    }
+    // A message without a body is all fields, which the format has parsed
+    // already, so there's no statement to find or message format to parse.
+    const auto body = all_logs_vtab::schema_body(msg_values.lvv_sbr, sa);
+    if (body.empty()) {
+        return;
+    }
+
+    // The statement map already looked at most messages, so take what it
+    // knows instead of matching or parsing the message again.
+    const auto stmt = all_logs_vtab::alv_line_stmt != nullptr
+        ? all_logs_vtab::alv_line_stmt(lf, line_number)
+        : line_stmt{line_stmt_unmapped{}};
+    // The statement first: it reads msg_values, which, for a format's table,
+    // is the vector that values are appended to.
+    if (want_stmt) {
+        this->extract_stmt(ec, lf, line_number, stmt, sa, msg_values, values);
+    }
+    if (want_msg) {
+        this->extract_msg(ec, stmt, body, values);
+    }
+}
+
+void
+log_stmt_columns::extract_stmt(const log_cursor::extract_context& ec,
+                               logfile* lf,
+                               uint64_t line_number,
+                               const all_logs_vtab::line_stmt& stmt,
+                               const string_attrs_t& sa,
+                               const logline_value_vector& msg_values,
+                               logline_value_vector& values) const
+{
+    using line_stmt_mapped = all_logs_vtab::line_stmt_mapped;
     using line_stmt_unmatched = all_logs_vtab::line_stmt_unmatched;
     using schema_kind = all_logs_vtab::schema_kind;
 
-    if (!ec.are_columns_used(this->lsc_msg_meta,
-                             this->lsc_schema_meta,
-                             this->lsc_values_meta,
-                             this->lsc_src_meta,
-                             this->lsc_schema_kind_meta))
-    {
-        return;
-    }
-    // Everything below reads msg_values before appending to values, since
-    // for a format's table they're the same vector.
-    const auto& line = msg_values.lvv_sbr;
-    const auto* format = lf->get_format_ptr();
-    // A message without a body is all fields, which the format has parsed
-    // already, so there's no statement to find or message format to parse.
-    const auto body_sf = all_logs_vtab::schema_body(line, sa);
-    if (body_sf.empty()) {
-        return;
-    }
-    // Without a statement, the schema comes from the format's source file
-    // and line, when the message has both, else from its text.
-    const auto unmatched_kind
-        = msg_values.lvv_src_file_value && msg_values.lvv_src_line_value
-        ? KIND_SRC_LOCATION
-        : KIND_MESSAGE;
-
-    // The statement map already matched most messages, so take what it knows
-    // instead of matching the message again.  A statement's pattern and
-    // variables, and a message's format and values, aren't kept there, so
-    // they still need the message read again.
-    auto stmt = all_logs_vtab::alv_line_stmt != nullptr
-        ? all_logs_vtab::alv_line_stmt(lf, line_number)
-        : line_stmt{line_stmt_unmapped{}};
+    const auto want_parts = ec.are_columns_used(this->lsc_stmt_format_meta,
+                                                this->lsc_stmt_values_meta);
     auto is_statement = false;
     if (stmt.is<line_stmt_mapped>()) {
         const auto& mapped = stmt.get<line_stmt_mapped>();
+        if (mapped.lsm_kind == schema_kind::message) {
+            // The map found neither a statement nor a source location.
+            return;
+        }
         is_statement = mapped.lsm_kind == schema_kind::statement;
-        if (!ec.are_columns_used(this->lsc_msg_meta, this->lsc_values_meta)) {
+        if (!is_statement || !want_parts) {
             // The statement map's strings are never freed or changed.
             values.lvv_values.emplace_back(
-                this->lsc_schema_meta,
+                this->lsc_stmt_schema_meta,
                 permanent_fragment{mapped.lsm_schema});
-            if (is_statement && mapped.lsm_src) {
+            if (mapped.lsm_src) {
                 values.lvv_values.emplace_back(
-                    this->lsc_src_meta,
+                    this->lsc_stmt_src_meta,
                     permanent_fragment{*mapped.lsm_src});
             }
-            values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
-                                           kind_name(mapped.lsm_kind));
             return;
         }
     }
-    // The map knows log2src has no statement for these.
-    const auto unmatched = stmt.is<line_stmt_unmatched>()
-        || (stmt.is<line_stmt_mapped>() && !is_statement);
-    if (unmatched
-        && !ec.are_columns_used(
-            this->lsc_msg_meta, this->lsc_schema_meta, this->lsc_values_meta))
-    {
-        // No statement, so no log_msg_src.
-        values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
-                                       unmatched_kind);
-        return;
-    }
+    // The map knows log2src has no statement for these, though a source
+    // location may still give a schema.
+    const auto unmatched = stmt.is<line_stmt_unmatched>();
 
 #ifdef HAVE_RUST_DEPS
-    // The statement's strings go in the row's arena, which lasts as long as
-    // the values do, so they become values without a copy.
-    const auto want_pattern = ec.is_column_used(this->lsc_msg_meta);
-    const auto parts = lnav_rs_ext::FindLogOptions{
-        .extract_variables = ec.is_column_used(this->lsc_values_meta),
-        .pattern = want_pattern,
-    };
-    std::optional<lnav_rs_ext::FindLogResultJson> find_res;
-    // The map's copy of the statement's source details, when find_res is
-    // the map's statement.
-    std::optional<string_fragment> map_src;
-    if (is_statement) {
-        // A statement's schema is log2src's ID for it, so its pattern and
-        // the values in this message don't take matching the message again.
-        find_res = all_logs_vtab::find_statement_by_schema(
-            stmt.get<line_stmt_mapped>().lsm_schema,
-            line,
-            sa,
-            parts,
-            values.lvv_allocator);
+    if (!unmatched) {
+        // The statement's strings go in the row's arena, which lasts as long
+        // as the values do, so they become values without a copy.
+        const auto want_pattern
+            = ec.is_column_used(this->lsc_stmt_format_meta);
+        const auto parts = lnav_rs_ext::FindLogOptions{
+            .extract_variables
+            = ec.is_column_used(this->lsc_stmt_values_meta),
+            .pattern = want_pattern,
+        };
+        const auto& line = msg_values.lvv_sbr;
+        std::optional<lnav_rs_ext::FindLogResultJson> find_res;
+        // The map's copy of the statement's source details, when find_res
+        // is the map's statement.
+        std::optional<string_fragment> map_src;
+        if (is_statement) {
+            // A statement's schema is log2src's ID for it, so its pattern and
+            // the values in this message don't take matching the message
+            // again.
+            const auto& mapped = stmt.get<line_stmt_mapped>();
+            find_res = all_logs_vtab::find_statement_by_schema(
+                mapped.lsm_schema, line, sa, parts, values.lvv_allocator);
+            if (find_res) {
+                map_src = mapped.lsm_src;
+            }
+        }
+        if (!find_res) {
+            find_res = all_logs_vtab::find_statement(
+                line,
+                sa,
+                msg_values,
+                all_logs_vtab::level_hint(*lf, lf->begin() + line_number),
+                parts,
+                values.lvv_allocator);
+        }
         if (find_res) {
-            map_src = stmt.get<line_stmt_mapped>().lsm_src;
+            if (want_pattern) {
+                values.lvv_values.emplace_back(this->lsc_stmt_format_meta,
+                                               find_res->pattern);
+            }
+            values.lvv_values.emplace_back(this->lsc_stmt_schema_meta,
+                                           find_res->schema);
+            if (parts.extract_variables) {
+                values.lvv_values.emplace_back(this->lsc_stmt_values_meta,
+                                               find_res->variables);
+            }
+            // Not in what was found, since it's the same for each message of
+            // the statement: from the map, or looked up when the column is
+            // read.
+            if (map_src) {
+                values.lvv_values.emplace_back(
+                    this->lsc_stmt_src_meta, permanent_fragment{*map_src});
+            } else if (ec.is_column_used(this->lsc_stmt_src_meta)) {
+                values.lvv_values.emplace_back(
+                    this->lsc_stmt_src_meta,
+                    all_logs_vtab::statement_src(find_res->schema,
+                                                 values.lvv_allocator)
+                        .json);
+            }
+            return;
         }
     }
-    if (!find_res && !unmatched) {
-        find_res = all_logs_vtab::find_statement(
-            line,
-            sa,
-            msg_values,
-            all_logs_vtab::level_hint(*lf, lf->begin() + line_number),
-            parts,
-            values.lvv_allocator);
-    }
-    if (find_res) {
-        if (want_pattern) {
-            values.lvv_values.emplace_back(this->lsc_msg_meta,
-                                           find_res->pattern);
-        }
-        values.lvv_values.emplace_back(this->lsc_schema_meta,
-                                       find_res->schema);
-        values.lvv_values.emplace_back(this->lsc_values_meta,
-                                       find_res->variables);
-        // Not in what was found, since it's the same for each message of
-        // the statement: from the map, or looked up when the column is read.
-        if (map_src) {
-            values.lvv_values.emplace_back(
-                this->lsc_src_meta,
-                permanent_fragment{*map_src});
-        } else if (ec.is_column_used(this->lsc_src_meta)) {
-            values.lvv_values.emplace_back(
-                this->lsc_src_meta,
-                all_logs_vtab::statement_src(find_res->schema,
-                                             values.lvv_allocator)
-                    .json);
-        }
-        values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
-                                       KIND_STATEMENT);
-    } else
 #endif
-    {
-        data_scanner ds(body_sf);
-        data_parser dp(&ds);
-        std::string str;
 
-        dp.dp_msg_format = &str;
-        dp.parse();
-
-        yajlpp_gen gen;
-        yajl_gen_config(gen, yajl_gen_beautify, false);
-
-        elements_to_json(gen, dp, &dp.dp_pairs);
-
-        auto schema_id = all_logs_vtab::src_location_schema(format, msg_values)
-                             .value_or(dp.dp_schema_id.to_string());
-        values.lvv_values.emplace_back(this->lsc_msg_meta, std::move(str));
-        values.lvv_values.emplace_back(this->lsc_schema_meta,
-                                       std::move(schema_id));
-        values.lvv_values.emplace_back(this->lsc_schema_kind_meta,
-                                       unmatched_kind);
-        values.lvv_values.emplace_back(
-            this->lsc_values_meta,
-            json_string(gen).to_string_fragment().to_string());
+    auto loc_schema = all_logs_vtab::src_location_schema(lf->get_format_ptr(),
+                                                         msg_values);
+    if (loc_schema) {
+        values.lvv_values.emplace_back(this->lsc_stmt_schema_meta,
+                                       std::move(*loc_schema));
     }
+}
+
+void
+log_stmt_columns::extract_msg(const log_cursor::extract_context& ec,
+                              const all_logs_vtab::line_stmt& stmt,
+                              const string_fragment& body,
+                              logline_value_vector& values) const
+{
+    using line_stmt_mapped = all_logs_vtab::line_stmt_mapped;
+    using schema_kind = all_logs_vtab::schema_kind;
+
+    if (stmt.is<line_stmt_mapped>()
+        && !ec.are_columns_used(this->lsc_msg_format_meta,
+                                this->lsc_msg_values_meta))
+    {
+        // For a message without a statement, the map kept the text's
+        // schema.
+        const auto& mapped = stmt.get<line_stmt_mapped>();
+        if (mapped.lsm_kind == schema_kind::message) {
+            values.lvv_values.emplace_back(
+                this->lsc_msg_schema_meta,
+                permanent_fragment{mapped.lsm_schema});
+            return;
+        }
+    }
+
+    data_scanner ds(body);
+    data_parser dp(&ds);
+    std::string str;
+
+    dp.dp_msg_format = &str;
+    dp.parse();
+
+    yajlpp_gen gen;
+    yajl_gen_config(gen, yajl_gen_beautify, false);
+
+    elements_to_json(gen, dp, &dp.dp_pairs);
+
+    values.lvv_values.emplace_back(this->lsc_msg_format_meta, std::move(str));
+    values.lvv_values.emplace_back(this->lsc_msg_schema_meta,
+                                   dp.dp_schema_id.to_string());
+    values.lvv_values.emplace_back(
+        this->lsc_msg_values_meta,
+        json_string(gen).to_string_fragment().to_string());
 }

@@ -51,9 +51,12 @@ lnav::progress_result_t do_observer_update(const logfile* lf);
 /**
  * Record how far the indexing of files is in lnav::foreground_progress.  A
  * pass over files that have not grown has nothing to load, so it does not
- * start a run.  A total of zero means the indexing is done.
+ * start a run.  A total of zero means the indexing is done.  A filtering pass
+ * is reported the same way, with its own label.
  */
-void update_file_loading(file_off_t off, file_ssize_t total);
+void update_file_loading(file_off_t off,
+                         file_ssize_t total,
+                         index_pass_t pass = index_pass_t::indexing);
 
 /**
  * The UI tick for a parallel indexing pass.  Called on the UI thread while
@@ -69,6 +72,7 @@ void update_file_loading(file_off_t off, file_ssize_t total);
  * files_sub_source::text_selection_changed() and refresh_status_bars.
  */
 lnav::progress_result_t indexing_scan_progress(
+    index_pass_t pass,
     file_off_t off,
     file_ssize_t total,
     const std::vector<index_progress_report>& in_flight);

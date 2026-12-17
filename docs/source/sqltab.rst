@@ -34,6 +34,7 @@ the following tables/views:
 * `all_opids`_
 * `all_thread_ids`_
 * `all_thread_opids`_
+* `log_stmt_fingerprints`_
 * `lnav_focused_msg`_
 * `http_status_codes`_
 * `regexp_capture(<string>, <regex>)`_
@@ -539,9 +540,11 @@ You can :code:`SELECT`, :code:`INSERT`, :code:`UPDATE`, and
 :code:`DELETE` breakpoints through this table.  The columns in the
 table are as follows:
 
-:schema_id: The schema identifier for the breakpoint.  This value
-  matches the :code:`log_msg_schema` column in the :code:`all_logs`
-  table.
+:schema_id: For a :code:`src_location` breakpoint, this ID matches
+  :code:`all_logs.log_src_schema`, a hash of the log format, source file,
+  and line number.  It stays the same when log2src finds a matching
+  statement.  For a :code:`message_schema` breakpoint, the ID matches
+  :code:`all_logs.log_msg_schema`.
 :description: A human-readable description of the breakpoint
   (e.g. :code:`format_name:file.cc:42`).
 :type: The source of the schema ID, either :code:`src_location` or
@@ -853,12 +856,17 @@ vtables.  The information in this table is the same as available through the
 :code:`SET` in an :code:`UPDATE` statement to customize the description
 shown in the timeline.
 
+The hidden :code:`stmt_fingerprint` column identifies the statements
+logged by this operation across all threads.  See `log_stmt_fingerprints`_.
+
 all_thread_ids
 --------------
 
 The :code:`all_thread_ids` table contains information about all the thread
 identifiers that were found in logs.  Log formats can specify which field
 is a thread identifier with the :code:`thread-id-field` property.
+The hidden :code:`stmt_fingerprint` column identifies the statements
+logged by this thread across all operations.  See `log_stmt_fingerprints`_.
 
 all_thread_opids
 ----------------
@@ -877,6 +885,38 @@ the filters.  For example, to find the operations a thread took part in:
 
     ;SELECT opid, earliest, duration, total FROM all_thread_opids
          WHERE thread_id = 'worker-1' ORDER BY earliest
+
+The hidden :code:`stmt_fingerprint` column identifies the statements
+logged by this thread within this operation.  A missing thread ID or
+operation ID groups those messages under :code:`NULL`.
+
+log_stmt_fingerprints
+---------------------
+
+The :code:`log_stmt_fingerprints` table lists the statements behind the
+:code:`stmt_fingerprint` columns of `all_opids`_, `all_thread_ids`_, and
+`all_thread_opids`_.  Each row pairs a :code:`fingerprint` with one
+:code:`schema` from :code:`all_logs.log_stmt_schema`.  Groups that log the
+same set of statements share a fingerprint, even across tables.  Each
+pair appears once.
+
+For example, to list the statements logged by a thread in each operation:
+
+.. code-block:: custsqlite
+
+    ;SELECT p.opid, f.schema
+         FROM all_thread_opids AS p
+         JOIN log_stmt_fingerprints AS f ON f.fingerprint = p.stmt_fingerprint
+         WHERE p.thread_id = 'worker-1'
+         ORDER BY p.opid, f.schema
+
+Reading a fingerprint column computes just that grouping.  Querying
+:code:`log_stmt_fingerprints` computes any remaining groupings.  All three
+use messages mapped so far across all open log files, regardless of LOG
+view filters.  The fingerprint is :code:`NULL` for a group with no mapped
+statements.  Otherwise, it is the value of
+:code:`group_spooky_hash(DISTINCT log_stmt_schema ORDER BY log_stmt_schema)`
+over the group's non-NULL statement schemas.
 
 lnav_focused_msg
 ----------------

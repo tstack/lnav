@@ -89,9 +89,11 @@ The following routes are available:
   Execute an lnav :ref:`script<scripts>` and receive the resulting output.
   Values can be passed to the script in headers instead of being quoted
   into its text: a :code:`X-Lnav-Var-<name>` header whose value is the
-  Base64-encoded value sets the variable :code:`$<name>`.  The prefix is
-  matched without regard to case; the rest of the header name is the
-  variable name as sent.  In SQL statements, the variable is a bound
+  Base64-encoded value sets the variable :code:`$<name>`.  Since HTTP
+  clients and proxies are free to change the case of header names, the
+  variable is the rest of the header name in lowercase: the header
+  :code:`X-Lnav-Var-userName` sets :code:`$username`, so name the
+  variables a script reads in lowercase.  In SQL statements, the variable is a bound
   parameter, and in commands it expands to a single argument.
 
   The results of SQL statements in the script go to a DB view of the

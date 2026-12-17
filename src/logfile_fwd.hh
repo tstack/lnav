@@ -33,6 +33,7 @@
 #define lnav_logfile_fwd_hh
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -65,6 +66,14 @@ using logfile_const_iterator = std::vector<logline>::const_iterator;
  * everything the UI needs about a file still in flight has to come through
  * here.
  */
+/** What a pass over the log files is doing, for the progress it reports. */
+enum class index_pass_t : uint8_t {
+    /** Reading lines that have not been indexed yet. */
+    indexing,
+    /** Running the lines through a changed set of filters. */
+    filtering,
+};
+
 struct index_progress_report {
     /**
      * logfile::get_serial() for the file this reading is about.

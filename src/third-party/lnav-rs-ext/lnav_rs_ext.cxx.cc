@@ -1215,7 +1215,7 @@ struct FindLogOptions final {
 struct StatementSrc final {
   // Whether the statement was found; the rest is empty when not.
   bool found CXX_DEFAULT_VALUE(false);
-  // The details as JSON, like log_msg_src.
+  // The details as JSON, like log_stmt_src.
   ::string_fragment json;
   // The file and line from the details, so they needn't be parsed.
   ::string_fragment file;
@@ -1244,7 +1244,7 @@ struct FindLogResultJson final {
   // a statement that is almost all placeholders, such as `"%s: %s"`,
   // or a `printf()`.  For a log without levels, like dmesg's.
   ::lnav_rs_ext::StmtLevel level;
-  // log2src's ID for the statement, written out: the log_msg_schema of its
+  // log2src's ID for the statement, written out: the log_stmt_schema of its
   // messages, which find_log_statement_by_schema_json() takes.
   ::string_fragment schema;
   // Whether the statement was found by reading the message in pieces,

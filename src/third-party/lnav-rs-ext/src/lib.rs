@@ -223,7 +223,7 @@ mod ffi {
     struct StatementSrc {
         /// Whether the statement was found; the rest is empty when not.
         pub found: bool,
-        /// The details as JSON, like log_msg_src.
+        /// The details as JSON, like log_stmt_src.
         pub json: string_fragment,
         /// The file and line from the details, so they needn't be parsed.
         pub file: string_fragment,
@@ -247,7 +247,7 @@ mod ffi {
         /// a statement that is almost all placeholders, such as `"%s: %s"`,
         /// or a `printf()`.  For a log without levels, like dmesg's.
         pub level: StmtLevel,
-        /// log2src's ID for the statement, written out: the log_msg_schema of its
+        /// log2src's ID for the statement, written out: the log_stmt_schema of its
         /// messages, which find_log_statement_by_schema_json() takes.
         pub schema: string_fragment,
         /// Whether the statement was found by reading the message in pieces,

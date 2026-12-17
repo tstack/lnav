@@ -295,7 +295,6 @@ bottom_status_source::update_hits(textview_curses* tc)
         new_role = role_t::VCR_STATUS;
         if (sf.is_cylon()) {
             sf.set_cylon(false);
-            sf.clear();  // clear cylon style attribute
             retval = true;
         }
     }
@@ -307,8 +306,11 @@ bottom_status_source::update_hits(textview_curses* tc)
 
 namespace {
 
-/** The width of the loading field while it shows the progress of a load. */
-constexpr ssize_t LOADING_PROGRESS_WIDTH = 13;
+/**
+ * The width of the loading field while it shows the progress of a load,
+ * enough for the longest step, " Filtering 99% ".
+ */
+constexpr ssize_t LOADING_PROGRESS_WIDTH = 15;
 
 /** How long a load goes on before its progress is shown. */
 constexpr auto PROGRESS_DELAY = 1s;
@@ -430,19 +432,8 @@ bottom_status_source::update_activity()
         sf.set_cylon(cylon);
         retval = true;
     }
-    if (cylon) {
-        // The cylon draws its own highlight into the value each time it is
-        // drawn, so only a change in the text counts.
-        retval = sf.set_value(value) || retval;
-        if (sf.get_role() != role) {
-            sf.set_role(role);
-            retval = true;
-        }
-    } else {
-        retval = sf.set_styled_value(value, role) || retval;
-    }
-
-    return retval;
+    // Advance the cylon even when the percentage hasn't changed.
+    return sf.set_styled_value(value, role) || retval || cylon;
 }
 
 size_t

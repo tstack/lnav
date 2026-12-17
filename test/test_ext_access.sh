@@ -163,10 +163,11 @@ for hdr in "X-Lnav-Allow-Effect: read" "X-Lnav-Dry-Run: 1" "X-Lnav-Db-View: shar
         "${url}/api/exec" >> ext_access_headers.out
 done
 # A known header given twice fails, instead of using only the last value, even when the
-# second one differs only in case.
+# second one differs only in case; so do two headers for the same variable.
 for hdrs in "X-Lnav-Allow-Effects: read|X-Lnav-Allow-Effects: read, output, view, config" \
     "X-Lnav-Allow-Effects: read|x-lnav-allow-effects: read" \
-    "X-Lnav-Db-View: shared|X-Lnav-Db-View: shared"; do
+    "X-Lnav-Db-View: shared|X-Lnav-Db-View: shared" \
+    "X-Lnav-Var-Id: MQ==|X-Lnav-Var-id: Mg=="; do
     echo "--- ${hdrs}" >> ext_access_headers.out
     curl -s -w ' %{http_code}\n' \
         -H "${api_key_header}" \
@@ -176,6 +177,16 @@ for hdrs in "X-Lnav-Allow-Effects: read|X-Lnav-Allow-Effects: read, output, view
         --data-binary $':echo hi\n' \
         "${url}/api/exec" >> ext_access_headers.out
 done
+# A variable's name is the rest of the header name in lowercase, whatever case the client sent
+# (Python's http.client capitalizes header names, HTTP/2 lowercases them).
+echo "--- X-Lnav-Var-What and X-LNAV-VAR-WHO set \$what and \$who" >> ext_access_headers.out
+curl -s -w ' %{http_code}\n' \
+    -H "${api_key_header}" \
+    -H "Content-Type: text/x-lnav-script" \
+    -H "X-Lnav-Var-What: aGk=" \
+    -H "X-LNAV-VAR-WHO: dGhlcmU=" \
+    --data-binary $';SELECT $what AS what, $who AS who, $What AS mixed\n:write-csv-to -\n' \
+    "${url}/api/exec" >> ext_access_headers.out
 echo "--- poll with X-Lnav-Foo" >> ext_access_headers.out
 curl -s -o /dev/null -w '%{http_code}\n' \
     -H "${api_key_header}" \
@@ -329,6 +340,17 @@ exec_stop "$(printf ':progress 0 1 cleared step\n:clear-progress\n%s' "${slow_sq
 progress_pid=$!
 sleep 0.4
 poll_steps | grep -c "cleared step" >> ext_access_stop.out
+wait ${progress_pid}
+cat ext_access_stop_progress.out >> ext_access_stop.out
+echo "--- a step is the rest of the line as written, with variables" >> ext_access_stop.out
+exec_stop "$(printf '%s\n%s' ':progress 0 1 the threads'"'"' "messages"  $what' "${slow_sql}")" \
+    -H "X-Lnav-Var-what: b2YgJDI=" \
+    -H "X-Lnav-Request-Id: test-progress-005" \
+    -H "X-Lnav-Timeout-Ms: 900" > ext_access_stop_progress.out &
+progress_pid=$!
+sleep 0.4
+# The script's step only, not lnav's own work after it.
+poll_steps | grep -o '"step":"[^,]*,' | head -1 >> ext_access_stop.out
 wait ${progress_pid}
 cat ext_access_stop_progress.out >> ext_access_stop.out
 echo "--- a script's steps are gone once it ends" >> ext_access_stop.out
@@ -494,6 +516,12 @@ hi
 {"help":"send the header once, with all of its values","msg":"header given more than once: x-lnav-allow-effects","reason":"lnav would use only one of the values"} 400
 --- X-Lnav-Db-View: shared|X-Lnav-Db-View: shared
 {"help":"send the header once, with all of its values","msg":"header given more than once: X-Lnav-Db-View","reason":"lnav would use only one of the values"} 400
+--- X-Lnav-Var-Id: MQ==|X-Lnav-Var-id: Mg==
+{"help":"send one X-Lnav-Var- header for each variable; the names are not case-sensitive","msg":"variable given more than once: X-Lnav-Var-id","reason":"lnav would use only one of the values"} 400
+--- X-Lnav-Var-What and X-LNAV-VAR-WHO set \$what and \$who
+what,who,mixed
+hi,there,<NULL>
+ 200
 --- poll with X-Lnav-Foo
 400
 EOF
@@ -544,6 +572,9 @@ script-timed-out 504
 {"active":false,"step":"","completed":0,"total":0,"request_id":""}
 --- a cleared step is not reported
 0
+script-timed-out 504
+--- a step is the rest of the line as written, with variables
+"step":"the threads' \\"messages\\"  of \$2",
 script-timed-out 504
 --- a script's steps are gone once it ends
 n

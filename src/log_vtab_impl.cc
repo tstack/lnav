@@ -110,11 +110,10 @@ const std::unordered_set<string_fragment, frag_hasher>
         "log_file_line"_frag,
         "log_file_line_count"_frag,
         // A format's table has the statement columns (log_stmt_columns).
-        "log_msg_format"_frag,
-        "log_msg_schema"_frag,
-        "log_msg_values"_frag,
-        "log_msg_src"_frag,
-        "log_msg_schema_kind"_frag,
+        "log_stmt_format"_frag,
+        "log_stmt_schema"_frag,
+        "log_stmt_values"_frag,
+        "log_stmt_src"_frag,
 };
 
 static const char* const LOG_COLUMNS = R"(  (
@@ -1823,7 +1822,7 @@ vt_column(sqlite3_vtab_cursor* cur, sqlite3_context* ctx, int col)
                 }
             } else {
                 // A table can answer some columns from what lnav keeps per
-                // line, without reading the message (all_logs' log_msg_src).
+                // line, without reading the message (all_logs' log_stmt_src).
                 if (!vc->is_msg_cached()
                     && vt->vi->cached_column(col, lf, line_number, ctx))
                 {
@@ -3965,7 +3964,7 @@ vt_best_index(sqlite3_vtab* tab, sqlite3_index_info* p_info)
                     argvInUse += 1;
                     p_info->aConstraintUsage[lpc].argvIndex = argvInUse;
                     // An IN list on a column the table can look up (all_logs'
-                    // log_msg_schema, from the statement map): the whole
+                    // log_stmt_schema, from the statement map): the whole
                     // list in one xFilter, the values' rows merged in order,
                     // so ORDER BY log_line ... LIMIT stops early.  Asked one
                     // value at a time, every row of each was read first.
@@ -4479,7 +4478,8 @@ log_vtab_impl::get_column_name(int col) const
 log_format_vtab_impl::log_format_vtab_impl(
     std::shared_ptr<const log_format> format)
     : log_vtab_impl(format->get_name()), lfvi_format(format),
-      lfvi_stmt_columns(std::make_unique<log_stmt_columns>(0, true))
+      lfvi_stmt_columns(std::make_unique<log_stmt_columns>(
+          0, log_stmt_columns::table_kind::format))
 {
     this->vi_description = format->lf_description;
 }

@@ -50,7 +50,8 @@ using namespace std::chrono_literals;
 using namespace lnav::roles::literals;
 
 lnav::progress_result_t
-indexing_scan_progress(file_off_t off,
+indexing_scan_progress(index_pass_t pass,
+                       file_off_t off,
                        file_ssize_t total,
                        const std::vector<index_progress_report>& in_flight)
 {
@@ -92,7 +93,7 @@ indexing_scan_progress(file_off_t off,
         off = total;
     }
 
-    update_file_loading(off, total);
+    update_file_loading(off, total, pass);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     if (lnav_data.ld_mode == ln_mode_t::FILES) {
         static auto& exec_phase = injector::get<lnav::exec_phase&>();
@@ -146,14 +147,17 @@ indexing_scan_progress(file_off_t off,
 }
 
 void
-update_file_loading(file_off_t off, file_ssize_t total)
+update_file_loading(file_off_t off, file_ssize_t total, index_pass_t pass)
 {
     auto& fp = lnav::foreground_progress::instance();
 
     if (off == total && !fp.is_working()) {
         return;
     }
-    fp.update(lnav::foreground_progress::FILES_ID, "Loading", off, total);
+    fp.update(lnav::foreground_progress::FILES_ID,
+              pass == index_pass_t::filtering ? "Filtering" : "Loading",
+              off,
+              total);
 }
 
 lnav::progress_result_t
@@ -257,7 +261,8 @@ public:
         file_ssize_t total,
         const std::vector<index_progress_report>& in_flight) override
     {
-        return indexing_scan_progress(off, total, in_flight);
+        return indexing_scan_progress(
+            index_pass_t::indexing, off, total, in_flight);
     }
 
     void scanned_file(const std::shared_ptr<logfile>& lf) override

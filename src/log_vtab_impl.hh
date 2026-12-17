@@ -533,8 +533,9 @@ class log_stmt_columns;
 
 /**
  * A log format's table: the format's own columns, from get_format_columns()
- * and extract_format(), and then the hidden columns that describe the log
- * statement a message came from (log_stmt_columns in all_logs_vtab.hh).
+ * and extract_format(), and then the hidden log_stmt_* columns that describe
+ * the log statement a message came from (log_stmt_columns in
+ * all_logs_vtab.hh).
  */
 class log_format_vtab_impl : public log_vtab_impl {
 public:

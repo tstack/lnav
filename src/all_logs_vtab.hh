@@ -91,7 +91,7 @@ public:
                        sqlite3_context* ctx) override;
 
     /**
-     * Appends the rows logged by the statements with the log_msg_schemas,
+     * Appends the rows logged by the statements with the log_stmt_schemas,
      * from lnav's per-line statement map (log_stmt_stats.cc), and appends
      * the schemas the map can't answer for to unknown_out.  Set by the lnav
      * binary; unset, schema constraints use the column index.
@@ -110,13 +110,19 @@ public:
     using scan_started_t = void (*)();
     static scan_started_t alv_scan_started;
 
-    /** Where a message's log_msg_schema comes from, as log_msg_schema_kind. */
+    /**
+     * What the statement map found for a message: a log_stmt_schema, from a
+     * statement or a source location, or, for neither, the log_msg_schema.
+     */
     enum class schema_kind : uint8_t {
         /** A log statement in the source, found by log2src. */
         statement,
         /** The format's source file and line fields. */
         src_location,
-        /** The message's text, as data_parser parses it. */
+        /**
+         * No statement: the schema is the message's text's, as data_parser
+         * parses it, which is log_msg_schema.
+         */
         message,
     };
 
@@ -127,7 +133,7 @@ public:
     /** The statement map's answer for a line: its schema's details. */
     struct line_stmt_mapped {
         /**
-         * log2src's description of the statement, like log_msg_src, or
+         * log2src's description of the statement, like log_stmt_src, or
          * nullopt when the schema isn't a statement's, or log2src no longer
          * had the statement when the map looked its description up.  The
          * statement map keeps its strings for good, in place, so all_logs
@@ -141,7 +147,10 @@ public:
          */
         std::optional<string_fragment> lsm_file;
         size_t lsm_begin_line;
-        /** Like log_msg_schema. */
+        /**
+         * Like log_stmt_schema, or, for lsm_kind message, like
+         * log_msg_schema.
+         */
         string_fragment lsm_schema;
         schema_kind lsm_kind;
     };
@@ -150,17 +159,18 @@ public:
 
     /**
      * Gives what the statement map knows about the message at a line, so
-     * log_msg_src and log_msg_schema don't need log2src to match the message
-     * again.  Set by the lnav binary; unset, every message is matched.
+     * log_stmt_src and log_stmt_schema don't need log2src to match the
+     * message again, nor log_msg_schema data_parser to parse it.  Set by
+     * the lnav binary; unset, every message is matched.
      */
     using line_stmt_t = line_stmt (*)(const logfile* lf, uint64_t line_number);
     static line_stmt_t alv_line_stmt;
 
 
     /**
-     * The log_msg_schema of a message log2src found no statement for, when
-     * the format gave it both a source file and a line: a hash of those and
-     * the format's name.  The values are what annotate() gave for it.
+     * The log_src_schema of a message with a source file and line: a hash
+     * of the format's name and those fields.  Also used as log_stmt_schema
+     * when log2src found no statement.
      */
     static std::optional<std::string> src_location_schema(
         const log_format* format, const logline_value_vector& values);
@@ -185,7 +195,7 @@ public:
         variant<stmt_lookup_none, stmt_lookup_busy, std::string>;
 
     /**
-     * The log_msg_schema of the message at [ll] when log2src matched it to a
+     * The log_stmt_schema of the message at [ll] when log2src matched it to a
      * log statement.  From the statement map when it has the line, else by
      * reading the message and matching it, as all_logs does for a row the
      * map doesn't know.  Never waits for a source scan: busy while one runs
@@ -297,26 +307,46 @@ public:
 private:
     std::unique_ptr<log_stmt_columns> alv_stmt_columns;
     logline_value_meta alv_format_values_meta;
+    logline_value_meta alv_src_schema_meta;
 };
 
 /**
- * The columns that describe the log statement a message came from:
- * log_msg_format, log_msg_schema, log_msg_values, log_msg_src, and
- * log_msg_schema_kind, in that order, from a table's column [first] on.
- * all_logs has them, and so does each format's table, hidden there, so a
- * statement logged in one format can be read along with that format's own
- * fields.  The names are in log_vtab_impl::RESERVED_COLUMNS, so a format's
- * values can't take them.
+ * The columns that describe a message's text and the log statement it came
+ * from, from a table's column [first] on, in this order:
+ *
+ * - log_msg_format, log_msg_schema, and log_msg_values: the message as
+ *   data_parser parses its text, whatever logged it;
+ * - log_stmt_format, log_stmt_schema, log_stmt_values, and log_stmt_src: the
+ *   log statement log2src found for it, or, for log_stmt_schema, the format's
+ *   source location; NULL when there's neither.
+ *
+ * all_logs has them all.  Each format's table has only the log_stmt_*
+ * ones, hidden, so a statement logged in one format can be read along with
+ * that format's own fields without widening the table more than that: SQLite
+ * limits how many columns a table, and a query's result, can have.  Those
+ * names are in log_vtab_impl::RESERVED_COLUMNS, so a format's values can't
+ * take them.
  */
 class log_stmt_columns {
 public:
-    static constexpr size_t COUNT = 5;
+    /** How many columns all_logs has. */
+    static constexpr size_t COUNT = 7;
 
-    /**
-     * With [all_hidden], every column is hidden; else log_msg_schema and
-     * log_msg_schema_kind are, as all_logs has them.
-     */
-    log_stmt_columns(size_t first, bool all_hidden);
+    /** The table the columns are for. */
+    enum class table_kind : uint8_t {
+        /** all of them, with the two schemas hidden. */
+        all_logs,
+        /** only the log_stmt_* ones, all hidden. */
+        format,
+    };
+
+    log_stmt_columns(size_t first, table_kind kind);
+
+    /** How many columns the table gets. */
+    size_t column_count() const
+    {
+        return this->lsc_with_msg ? COUNT : COUNT - 3;
+    }
 
     /** Moves the columns to start at the table's column [first]. */
     void set_first(size_t first);
@@ -341,7 +371,7 @@ public:
                        uint64_t line_number,
                        sqlite3_context* ctx) const;
 
-    /** Whether col is log_msg_schema and the statement map can answer. */
+    /** Whether col is log_stmt_schema and the statement map can answer. */
     bool knows_lines_for(int col) const;
 
     /** Like log_vtab_impl::lines_for_values(), from the statement map. */
@@ -357,12 +387,30 @@ public:
 private:
     int table_col(const logline_value_meta& lvm) const;
 
-    bool lsc_all_hidden;
-    logline_value_meta lsc_msg_meta;
-    logline_value_meta lsc_schema_meta;
-    logline_value_meta lsc_values_meta;
-    logline_value_meta lsc_src_meta;
-    logline_value_meta lsc_schema_kind_meta;
+    /** Appends the log_stmt_* columns the query uses; see extract(). */
+    void extract_stmt(const log_cursor::extract_context& ec,
+                      logfile* lf,
+                      uint64_t line_number,
+                      const all_logs_vtab::line_stmt& stmt,
+                      const string_attrs_t& sa,
+                      const logline_value_vector& msg_values,
+                      logline_value_vector& values) const;
+
+    /** Appends the log_msg_* columns the query uses; see extract(). */
+    void extract_msg(const log_cursor::extract_context& ec,
+                     const all_logs_vtab::line_stmt& stmt,
+                     const string_fragment& body,
+                     logline_value_vector& values) const;
+
+    /** all_logs': it has the log_msg_* columns, and the rest aren't hidden. */
+    bool lsc_with_msg;
+    logline_value_meta lsc_msg_format_meta;
+    logline_value_meta lsc_msg_schema_meta;
+    logline_value_meta lsc_msg_values_meta;
+    logline_value_meta lsc_stmt_format_meta;
+    logline_value_meta lsc_stmt_schema_meta;
+    logline_value_meta lsc_stmt_values_meta;
+    logline_value_meta lsc_stmt_src_meta;
 };
 
 #endif  // LNAV_ALL_LOGS_VTAB_HH

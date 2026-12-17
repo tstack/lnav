@@ -1,0 +1,9 @@
+log_line,line,log_time_usecs,log_thread_id,log_opid
+0,14,1709287200000000,main,<NULL>
+3,14,1709287201000000,worker-2,<NULL>
+3,20,1709287201000000,worker-2,<NULL>
+line,first
+14,3
+20,3
+rows,same_time,same_thread,same_opid
+3,3,3,3
