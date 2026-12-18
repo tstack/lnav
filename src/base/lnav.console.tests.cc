@@ -130,21 +130,25 @@ TEST_CASE("fmt::print to a closed pipe")
     // Writes must exceed the FILE's buffer so that a flush happens while
     // formatting.  Without the patches, fmt asserts here.
     const auto line = std::string(100, 'x');
-    auto threw = false;
-    try {
-        for (auto lpc = 0; lpc < 100000; lpc++) {
-            fmt::print(file, "{}\n", line);
+    auto print_until_error = [&]() {
+        try {
+            for (auto lpc = 0; lpc < 100000; lpc++) {
+                fmt::print(file, "{}\n", line);
+            }
+        } catch (const std::system_error& e) {
+            CHECK(e.code().value() == EPIPE);
+            return true;
         }
-    } catch (const std::system_error& e) {
-        threw = true;
-        CHECK(e.code().value() == EPIPE);
-    }
-    CHECK(threw);
+        return false;
+    };
+    CHECK(print_until_error());
     CHECK(ferror(file));
 
-    // A failed flush must leave the FILE consistent, so another print
-    // fails cleanly instead of writing past the end of the FILE's buffer.
-    CHECK_THROWS_AS(fmt::print(file, "{}\n", line), std::system_error);
+    // A failed flush must leave the FILE consistent, so printing more fails
+    // cleanly instead of writing past the end of the FILE's buffer.  glibc
+    // empties the buffer when a flush fails and macOS keeps it full, so the
+    // next print may or may not be the one that flushes.
+    CHECK(print_until_error());
 
     fclose(file);
     signal(SIGPIPE, old_handler);
