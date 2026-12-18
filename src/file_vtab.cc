@@ -1340,7 +1340,7 @@ CREATE TABLE lnav_db.lnav_file_metrics (
                 const auto& metrics = lf->get_metrics();
                 for (const auto& name : lf->get_metric_names()) {
                     auto times = columns ? file_times
-                                         : metrics.time_range_for(name);
+                                         : lf->metric_times(name);
                     if (times && file_times && !columns) {
                         times->tr_first
                             = std::max(times->tr_first, file_times->tr_first);

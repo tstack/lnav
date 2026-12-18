@@ -753,9 +753,14 @@ DISTCLEANFILES = \
 	logfile_w3c_append.tail \
 	textfile_long_lines.0 \
 	all_ids_cache.log \
+	adjusted-append.0 \
+	adjusted-rows.csv \
 	all_ids_cache.rest \
 	line-ids-json.json \
 	line-ids-text.0 \
+	new-year-append.0 \
+	new-year-ids.0 \
+	out-of-order-ids.0 \
 	log2src-* \
 	logline-src-fields.0 \
 	stack-frame-* \

@@ -1851,6 +1851,23 @@ timeline_source::text_selection_changed(textview_curses& tc)
         low_us = sub.ostr_range.tr_begin;
         high_us = sub.ostr_range.tr_end;
         level_stats = sub.ostr_level_stats;
+    } else if (row.or_type == row_type::opid || row.or_type == row_type::thread)
+    {
+        // A message that was out of order is shown later than its own time,
+        // which can be past the end of the row's range.
+        for (const auto& ld : this->ts_lss) {
+            auto* lf = ld->get_file_ptr();
+            if (lf == nullptr) {
+                continue;
+            }
+            const auto skewed_end = row.or_type == row_type::opid
+                ? lf->get_opids().readAccess()->los_skewed.end_for(row.or_name)
+                : lf->get_thread_ids().readAccess()->ltis_skewed.end_for(
+                      row.or_name);
+            if (skewed_end) {
+                high_us = std::max(high_us, skewed_end.value());
+            }
+        }
     }
     high_us += 1s;
     auto low_vl = this->ts_lss.row_for_time(to_timeval(low_us));

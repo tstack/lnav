@@ -229,6 +229,66 @@ scan_batch_context::seed_for(const log_format* format)
     this->sbc_format_owner = format;
 }
 
+template<typename F>
+static void
+update_id_times(log_thread_id_state& tids, F&& func)
+{
+    for (auto& titr_pair : tids.ltis_tid_ranges) {
+        titr_pair.second.titr_range.apply(func);
+    }
+    if (tids.ltis_no_tid) {
+        tids.ltis_no_tid->titr_range.apply(func);
+    }
+    for (auto& end_pair : tids.ltis_skewed.sit_ends) {
+        end_pair.second = func(end_pair.second);
+    }
+}
+
+template<typename F>
+static void
+update_id_times(log_opid_state& opids, F&& func)
+{
+    for (auto& otr_pair : opids.los_opid_ranges) {
+        otr_pair.second.otr_range.apply(func);
+        for (auto& sub : otr_pair.second.otr_sub_ops) {
+            sub.ostr_range.apply(func);
+        }
+    }
+    for (auto& end_pair : opids.los_skewed.sit_ends) {
+        end_pair.second = func(end_pair.second);
+    }
+}
+
+void
+log_thread_id_state::shift_times(std::chrono::microseconds delta)
+{
+    update_id_times(*this, [delta](auto us) { return us + delta; });
+}
+
+void
+log_thread_id_state::roll_over_times(const time_rollover& rollover,
+                                     std::chrono::microseconds offset)
+{
+    update_id_times(*this, [&rollover, offset](auto us) {
+        return rollover.apply(us, offset);
+    });
+}
+
+void
+log_opid_state::shift_times(std::chrono::microseconds delta)
+{
+    update_id_times(*this, [delta](auto us) { return us + delta; });
+}
+
+void
+log_opid_state::roll_over_times(const time_rollover& rollover,
+                                std::chrono::microseconds offset)
+{
+    update_id_times(*this, [&rollover, offset](auto us) {
+        return rollover.apply(us, offset);
+    });
+}
+
 log_thread_id_map::iterator
 log_thread_id_state::insert_tid(ArenaAlloc::Alloc<char>& alloc,
                                 const string_key& tid,
@@ -1172,8 +1232,10 @@ log_format::annotate(logfile* lf,
 }
 
 std::chrono::microseconds
-time_rollover::apply(std::chrono::microseconds t) const
+time_rollover::apply(std::chrono::microseconds adjusted,
+                     std::chrono::microseconds offset) const
 {
+    const auto t = adjusted - offset;
     const auto ot = static_cast<time_t>(
         std::chrono::duration_cast<std::chrono::seconds>(t).count());
     tm otm;
@@ -1191,12 +1253,13 @@ time_rollover::apply(std::chrono::microseconds t) const
     }
     auto new_time = tm2sec(&otm);
     if (new_time == -1) {
-        return t;
+        return adjusted;
     }
     new_time
         -= (this->tr_off_day * 24 * 60 * 60) + (this->tr_off_hour * 60 * 60);
 
-    return std::chrono::seconds{new_time} + t % std::chrono::seconds{1};
+    return std::chrono::seconds{new_time} + t % std::chrono::seconds{1}
+        + offset;
 }
 
 void
@@ -1238,10 +1301,33 @@ log_format::check_for_new_year(std::vector<logline>& dst,
               off_month,
               off_day,
               off_hour);
-    const auto rollover = time_rollover{off_year, off_month, off_day, off_hour};
+    // The last one is the line being scanned, which hasn't been adjusted.
+    auto& scanned_line = dst.back();
+    const auto rollover = time_rollover{
+        off_year,
+        off_month,
+        off_day,
+        off_hour,
+        scanned_line.get_offset(),
+    };
     for (auto& ll : dst) {
-        ll.set_time(rollover.apply(ll.get_time<>()));
+        ll.set_time(rollover.apply(
+            ll.get_time<>(), &ll == &scanned_line ? 0us : sbc.sbc_time_offset));
     }
+    // Without an earlier message, the time compared against was only the file's
+    // and there was no rollover.  That includes the first message being scanned
+    // again, whose ids may already be in the file's.
+    const auto has_earlier_msg
+        = std::any_of(dst.begin(), std::prev(dst.end()), [](const auto& ll) {
+              return !ll.is_ignored() && ll.get_msg_level() != LEVEL_INVALID;
+          });
+    if (!has_earlier_msg) {
+        return;
+    }
+    // The line's own ids are added after this, with the time it has.  The ids
+    // from earlier passes are up to logfile::process_prefix().
+    sbc.sbc_opids.roll_over_times(rollover, 0us);
+    sbc.sbc_tids.roll_over_times(rollover, 0us);
     sbc.sbc_time_rollovers.emplace_back(rollover);
 }
 
@@ -2668,8 +2754,11 @@ external_log_format::scan_tabular(logfile& lf,
                         canon_sf, &lf, dst, log_time_tm, log_tv, sbc)
                     == timestamp_outcome::ok)
                 {
-                    for_row([&log_tv](logline& row_ll) {
-                        row_ll.set_time(log_tv);
+                    for_row([&ll, &sbc, log_us = to_us(log_tv)](
+                                logline& row_ll) {
+                        row_ll.set_time(&row_ll == &ll
+                                            ? log_us
+                                            : log_us + sbc.sbc_time_offset);
                     });
                 } else {
                     ll.set_level(LEVEL_INVALID);
@@ -7456,6 +7545,25 @@ metric_table::is_counter(intern_string_t name) const
     auto slot = this->slot_for(name);
 
     return slot && this->mt_slot_info[slot.value()].si_counter;
+}
+
+void
+metric_table::shift_times(std::chrono::microseconds delta)
+{
+    const auto shift = [delta](slot_info& si) {
+        if (si.si_times) {
+            si.si_times->tr_first += delta;
+            si.si_times->tr_last += delta;
+        }
+    };
+
+    this->mt_generation += 1;
+    for (auto& si : this->mt_slot_info) {
+        shift(si);
+    }
+    if (this->mt_last_sample) {
+        shift(this->mt_last_sample->ls_before);
+    }
 }
 
 std::optional<metric_table::time_range>

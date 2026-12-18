@@ -510,6 +510,23 @@ run_cap_test ${lnav_test} -n \
     ${test_dir}/logfile_metrics.csv \
     ${test_dir}/logfile_metrics2.csv
 
+# The times move with the messages when a file's times are adjusted, both for
+# metrics that are columns and those named in the data.
+run_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";CREATE TEMP TABLE before AS SELECT source, metric, earliest_usecs, latest_usecs FROM lnav_file_metrics" \
+    -c ";UPDATE lnav_file SET time_offset = 3600000" \
+    -c ";SELECT m.source, count(*) > 0 AS has_metrics, min(m.earliest_usecs - b.earliest_usecs) / 1000000 AS earliest_diff, max(m.latest_usecs - b.latest_usecs) / 1000000 AS latest_diff FROM lnav_file_metrics AS m JOIN before AS b USING (source, metric) GROUP BY m.source ORDER BY m.source" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_json_metrics.json \
+    ${test_dir}/logfile_metrics.csv
+
+check_output "metric times do not move with the messages?" <<EOF
+source,has_metrics,earliest_diff,latest_diff
+logfile_json_metrics.json,1,3600,3600
+logfile_metrics.csv,1,3600,3600
+EOF
+
 # lnav_file_metrics.shown says which metrics are on a file's lines in the
 # LOG view: a display list's entries, or, without one, the metrics that
 # vary, never the hidden ones; and a CSV's columns.

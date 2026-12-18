@@ -1313,6 +1313,164 @@ is_null,is_null_scan,not_null,not_null_scan
 20,20,200,200
 EOF
 
+# The second message is out of order, so it is shown at the time of the first,
+# which is after the time range kept for its ids.
+cat > out-of-order-ids.0 <<EOF
+2026-09-22 14:46:39,000 worker-1 operationID=op-a INFO com.example.Cache - first
+2026-09-22 14:46:35,000 worker-2 operationID=op-b ERROR com.example.Cache - slow
+2026-09-22 14:46:45,000 worker-1 operationID=op-c INFO com.example.Cache - last
+EOF
+touch -t 202609221500 out-of-order-ids.0
+run_test ${lnav_test} -n \
+    -c ";SELECT $(idx_scan_counts log_opid "= 'op-b'" op), $(idx_scan_counts log_opid "IN ('op-b', 'nope')" op_in), $(idx_scan_counts log_thread_id "= 'worker-2'" th)" \
+    -c ":write-csv-to -" \
+    -c ";SELECT log_time, log_body FROM all_logs WHERE log_opid = 'op-b'" \
+    -c ":write-csv-to -" \
+    -c ";SELECT earliest, latest, duration FROM all_opids WHERE opid = 'op-b'" \
+    -c ":write-csv-to -" \
+    out-of-order-ids.0
+
+check_output "ids of an out-of-order message do not find it?" <<EOF
+op,op_scan,op_in,op_in_scan,th,th_scan
+1,1,1,1,1,1
+log_time,log_body
+2026-09-22 14:46:39.000000,slow
+earliest,latest,duration
+2026-09-22 14:46:35.000000,2026-09-22 14:46:35.000000,0
+EOF
+
+# The time ranges of the ids move with the messages when a file's times are
+# adjusted, both ways of doing it, and go back when that's undone.
+ADJUSTED_IDS=";SELECT $(idx_scan_counts log_opid "= 'op-b'" op), $(idx_scan_counts log_thread_id "= 'worker-2'" th), (SELECT earliest FROM all_opids WHERE opid = 'op-b') AS earliest, (SELECT earliest FROM all_thread_ids WHERE thread_id = 'worker-2') AS th_earliest"
+run_test ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":adjust-log-time 2026-09-23 14:46:39" \
+    -c "${ADJUSTED_IDS}" \
+    -c ":write-csv-to -" \
+    -c ":clear-adjusted-log-time" \
+    -c "${ADJUSTED_IDS}" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE lnav_file SET time_offset = -3600000" \
+    -c "${ADJUSTED_IDS}" \
+    -c ":write-csv-to -" \
+    out-of-order-ids.0
+
+check_output "ids do not move with their messages?" <<EOF
+op,op_scan,th,th_scan,earliest,th_earliest
+1,1,1,1,2026-09-23 14:46:35.000000,2026-09-23 14:46:35.000000
+op,op_scan,th,th_scan,earliest,th_earliest
+1,1,1,1,2026-09-22 14:46:35.000000,2026-09-22 14:46:35.000000
+op,op_scan,th,th_scan,earliest,th_earliest
+1,1,1,1,2026-09-22 13:46:35.000000,2026-09-22 13:46:35.000000
+EOF
+
+# Lines read after a file's times were adjusted are adjusted as well, which
+# includes the last message, since it is scanned again when the file grows.
+for offset in 3600000 -3600000; do
+    cp out-of-order-ids.0 adjusted-append.0
+    run_test ${lnav_test} -n \
+        -c ";UPDATE lnav_file SET time_offset = ${offset}" \
+        -c ":shexec echo '2026-09-22 14:46:50,000 worker-3 operationID=op-d INFO com.example.Cache - new' >> adjusted-append.0" \
+        -c ":rebuild" \
+        -c ";SELECT log_opid, timediff(log_time, '2026-09-22 14:46:00') AS since, (SELECT count(*) FROM all_logs AS o WHERE o.log_opid = l.log_opid) AS found FROM all_logs AS l" \
+        -c ":write-csv-to -" \
+        adjusted-append.0
+
+    if test ${offset} -gt 0; then
+        check_output "appended lines are not adjusted forward?" <<EOF
+log_opid,since,found
+op-a,3639,1
+op-b,3639,1
+op-c,3645,1
+op-d,3650,1
+EOF
+    else
+        check_output "appended lines are not adjusted back?" <<EOF
+log_opid,since,found
+op-a,-3561,1
+op-b,-3561,1
+op-c,-3555,1
+op-d,-3550,1
+EOF
+    fi
+done
+
+# The time of a row can be on a line after its first, which is then given to
+# the lines that were already adjusted.
+head -1 ${test_dir}/logfile_win_events_message_first.csv > adjusted-rows.csv
+run_test ${lnav_test} -n \
+    -c ";UPDATE lnav_file SET time_offset = 3600000" \
+    -c ":shexec tail -n +2 ${test_dir}/logfile_win_events_message_first.csv >> adjusted-rows.csv" \
+    -c ":rebuild" \
+    -c ":open ${test_dir}/logfile_win_events_message_first.csv" \
+    -c ";SELECT count(*) > 0 AS has_rows, sum(timediff(a.log_time, b.log_time) = 3600) = count(*) AS adjusted FROM all_logs AS a, all_logs AS b WHERE a.log_path LIKE '%adjusted-rows.csv' AND b.log_path LIKE '%message_first.csv' AND a.log_file_line = b.log_file_line" \
+    -c ":write-csv-to -" \
+    adjusted-rows.csv
+
+check_output "lines of a row are not adjusted together?" <<EOF
+has_rows,adjusted
+1,1
+EOF
+
+# When timestamps without a year roll over to the next one, the lines before
+# that are moved back and the time ranges of their ids have to go with them.
+cat > new-year-ids.0 <<EOF
+Dec 30 10:00:00 host1 alpha[111]: first
+Dec 30 10:00:01 host1 beta[222]: second
+Dec 31 10:00:02 host1 alpha[111]: third
+EOF
+cp new-year-ids.0 new-year-append.0
+cat >> new-year-ids.0 <<EOF
+Jan  2 10:00:00 host1 gamma[333]: fourth
+EOF
+touch -t 202601021100 new-year-ids.0
+touch -t 202512311200 new-year-append.0
+NEW_YEAR_IDS=";SELECT o.opid, o.earliest = min(l.log_time) AS same_earliest, o.latest = max(l.log_time) AS same_latest, count(*) = (SELECT count(*) FROM all_logs WHERE log_opid = o.opid) AS same_count FROM all_opids AS o, all_logs AS l WHERE +l.log_opid = o.opid GROUP BY o.opid ORDER BY o.opid"
+run_test ${lnav_test} -n \
+    -c "${NEW_YEAR_IDS}" \
+    -c ":write-csv-to -" \
+    new-year-ids.0
+
+check_output "ids do not move when the year rolls over?" <<EOF
+opid,same_earliest,same_latest,same_count
+alpha[111],1,1,1
+beta[222],1,1,1
+gamma[333],1,1,1
+EOF
+
+# The same, for ids from an earlier pass over a file that was also adjusted.
+run_test ${lnav_test} -n \
+    -c "${NEW_YEAR_IDS}" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE lnav_file SET time_offset = 86400000" \
+    -c ":shexec tail -1 new-year-ids.0 >> new-year-append.0" \
+    -c ":rebuild" \
+    -c "${NEW_YEAR_IDS}" \
+    -c ":write-csv-to -" \
+    new-year-append.0
+
+check_output "ids from before an append do not move when the year rolls over?" <<EOF
+opid,same_earliest,same_latest,same_count
+alpha[111],1,1,1
+beta[222],1,1,1
+opid,same_earliest,same_latest,same_count
+alpha[111],1,1,1
+beta[222],1,1,1
+gamma[333],1,1,1
+EOF
+
+# The times in this file are relative until the line with the clock time is
+# reached.  The time ranges of the ids have to move with the lines before it.
+run_test ${lnav_test} -n \
+    -c ";SELECT t.earliest = m.lo AS same_earliest, t.latest = m.hi AS same_latest FROM all_thread_ids t, (SELECT min(log_time) AS lo, max(log_time) AS hi FROM all_logs) m" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_dmesg.0
+
+check_output "ids do not move when an anchor time is found?" <<EOF
+same_earliest,same_latest
+1,1
+EOF
+
 run_test ${lnav_test} -n \
     -c ";SELECT $(idx_scan_counts log_thread_id "= 'Thread-6'" eq), $(idx_scan_counts log_thread_id "IN ('main', 'Thread-6', 'nope')" in_list), $(idx_scan_counts log_thread_id "IN (NULL, 'main')" in_null)" \
     -c ":write-csv-to -" \

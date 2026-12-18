@@ -808,6 +808,12 @@ public:
                 || this->lf_time_offset.tv_usec != 0);
     }
 
+    /** @return What has been added to the times in the file. */
+    std::chrono::microseconds get_time_offset_us() const
+    {
+        return to_us(this->lf_time_offset);
+    }
+
     iterator begin() { return this->lf_index.begin(); }
 
     const_iterator begin() const { return this->lf_index.begin(); }
@@ -1155,6 +1161,10 @@ public:
      */
     const metric_table& get_metrics() const { return this->lf_metrics; }
 
+    /** The times of a metric's first and last samples, as they're shown. */
+    std::optional<metric_table::time_range> metric_times(
+        intern_string_t name) const;
+
     /**
      * The stats for a metric of a metric format: its column's stats when
      * metrics are columns, otherwise the stats in get_metrics().
@@ -1386,11 +1396,32 @@ public:
         return this->lf_time_rollovers;
     }
 
+    /** The date rollovers found since the file was last indexed from the top. */
+    struct time_rollover_info {
+        static constexpr size_t MAX_ROLLOVERS = 10;
+
+        struct entry {
+            time_rollover e_rollover;
+            /** The line in the file whose time went backward. */
+            std::optional<size_t> e_line;
+        };
+
+        /** The first MAX_ROLLOVERS rollovers, in the order they were found. */
+        std::vector<entry> tri_entries;
+        size_t tri_total{0};
+    };
+
+    const time_rollover_info& get_time_rollover_info() const
+    {
+        return this->lf_time_rollover_info;
+    }
+
     const std::string& get_decompress_error() const
     {
         return this->lf_line_buffer.get_decompress_error();
     }
 
+    /** The range of the times of the messages, as they're shown. */
     time_range get_content_time_range() const;
 
     const log_level_stats& get_level_stats() const
@@ -1446,6 +1477,7 @@ public:
         std::string d_decompress_error;
         note_map d_notes;
         invalid_line_info d_invalid_lines;
+        time_rollover_info d_time_rollovers;
     };
 
     details get_details() const;
@@ -1493,6 +1525,12 @@ private:
     void truncate_time_order(size_t line_count);
 
     void update_time_order(bool recheck);
+
+    /**
+     * Apply the corrections found by a scan, from [first] on, to what was
+     * collected from the lines in earlier passes.
+     */
+    void roll_over_times(const scan_batch_context& sbc, size_t first);
 
     bool check_for_timestamp_anchor(scan_batch_context& sbc,
                                     string_fragment sf);
@@ -1654,6 +1692,7 @@ private:
     auto_buffer lf_plain_msg_buffer = auto_buffer::alloc(256);
     shared_buffer lf_plain_msg_shared;
 
+    /** The range of the times in the file, without lf_time_offset. */
     time_range lf_content_time_range;
 
     struct content_map_entry {
@@ -1666,6 +1705,7 @@ private:
     std::optional<content_map_entry> lf_upper_bound_entry;
     std::optional<file_size_t> lf_upper_bound_size;
     std::vector<time_rollover> lf_time_rollovers;
+    time_rollover_info lf_time_rollover_info;
 
     struct map_read_upper_bound {};
     struct map_read_lower_bound {

@@ -663,6 +663,7 @@ logfile::reset_internal_state_for_reindex()
     this->reset_metric_cache();
     this->lf_opids.writeAccess()->clear();
     this->lf_thread_ids.writeAccess()->clear();
+    this->lf_time_rollover_info = {};
     this->lf_allocator.reset();
     this->lf_content_time_range.invalidate();
     if (this->lf_logline_observer) {
@@ -1171,11 +1172,13 @@ logfile::build_content_map()
             auto los = this->lf_opids.writeAccess();
 
             los->los_opid_ranges.clear();
+            los->los_skewed.clear();
             los->los_sub_in_use.clear();
         }
         {
             auto tids = this->lf_thread_ids.writeAccess();
             tids->ltis_tid_ranges.clear();
+            tids->ltis_skewed.clear();
         }
         this->lf_pattern_locks.pl_lines.clear();
         this->lf_value_stats.clear();
@@ -1521,7 +1524,39 @@ logfile::get_content_time_range() const
         };
     }
 
-    return this->lf_content_time_range;
+    auto retval = this->lf_content_time_range;
+    if (retval.tr_begin <= retval.tr_end) {
+        retval.tr_begin += this->get_time_offset_us();
+        retval.tr_end += this->get_time_offset_us();
+    }
+    return retval;
+}
+
+std::optional<metric_table::time_range>
+logfile::metric_times(intern_string_t name) const
+{
+    auto retval = this->lf_metrics.time_range_for(name);
+    if (retval) {
+        retval->tr_first += this->get_time_offset_us();
+        retval->tr_last += this->get_time_offset_us();
+    }
+    return retval;
+}
+
+void
+logfile::roll_over_times(const scan_batch_context& sbc, size_t first)
+{
+    for (auto lpc = first; lpc < sbc.sbc_time_rollovers.size(); lpc++) {
+        const auto& rollover = sbc.sbc_time_rollovers[lpc];
+
+        this->lf_opids.writeAccess()->roll_over_times(rollover,
+                                                      sbc.sbc_time_offset);
+        this->lf_thread_ids.writeAccess()->roll_over_times(rollover,
+                                                           sbc.sbc_time_offset);
+        this->lf_content_time_range.apply(
+            [&rollover](auto us) { return rollover.apply(us); });
+        ID_EDITS += 1;
+    }
 }
 
 bool
@@ -1544,6 +1579,10 @@ logfile::process_prefix(shared_buffer_ref& sbr,
     // Only the locked-on format's scan records the line's thread and opid; the
     // candidates tried while detecting the format don't.
     auto record_line_ids = false;
+    // The line is scanned with the times in the file and adjusted afterward,
+    // so that the scan can compare them.
+    const auto time_offset = sbc.sbc_time_offset;
+    const auto prescan_rollovers = sbc.sbc_time_rollovers.size();
 
     {
         log_level_t last_level = LEVEL_UNKNOWN;
@@ -1567,7 +1606,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                  * Assume this line is part of the previous one(s) and copy the
                  * metadata over.
                  */
-                last_time = riter->get_time();
+                last_time = riter->get_time<>() - time_offset;
                 last_level = riter->get_msg_level();
                 break;
             }
@@ -1634,6 +1673,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
             line_locks,
             line_time_scanner,
         };
+        sbc_tmp.sbc_time_offset = time_offset;
         sbc_tmp.sbc_value_stats.reserve(64);
         // The metric samples of the scan that gave the line its final form.
         // Every candidate's samples are taken back out of its context, so
@@ -1748,6 +1788,7 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                 sbc_tmp.sbc_metrics.clear();
                 sbc_tmp.sbc_metric_samples.clear();
                 sbc_tmp.sbc_opids.los_opid_ranges.clear();
+                sbc_tmp.sbc_opids.los_skewed.clear();
                 sbc_tmp.sbc_opids.los_sub_in_use.clear();
                 sbc_tmp.sbc_tids.clear();
                 sbc_tmp.sbc_level_cache = {};
@@ -2043,6 +2084,8 @@ logfile::process_prefix(shared_buffer_ref& sbr,
             if (format_changed) {
                 this->reset_internal_state_for_reindex();
                 sbc.sbc_pattern_locks.pl_lines.clear();
+                // They were for the lines scanned with the old format.
+                sbc.sbc_time_rollovers.clear();
                 sbc.sbc_opids.clear();
                 sbc.sbc_tids.clear();
                 sbc.sbc_value_stats.clear();
@@ -2061,7 +2104,8 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                 const auto& last_line = this->lf_index.back();
 
                 for (size_t lpc = 0; lpc < starting_index_size - 1; lpc++) {
-                    this->lf_index[lpc].set_time(last_line.get_time());
+                    this->lf_index[lpc].set_time(last_line.get_time<>()
+                                                 + time_offset);
                     if (this->lf_format->lf_structured) {
                         this->lf_index[lpc].set_ignore(true);
                         this->lf_index[lpc].set_level(LEVEL_HEADER);
@@ -2122,6 +2166,15 @@ logfile::process_prefix(shared_buffer_ref& sbr,
         record_line_ids
             = found.is<log_format::scan_match>() && sbc.sbc_line_ids_set;
     }
+
+    if (time_offset != 0us) {
+        for (size_t lpc = prescan_size; lpc < this->lf_index.size(); lpc++) {
+            auto& ll = this->lf_index[lpc];
+
+            ll.set_time(ll.get_time<>() + time_offset);
+        }
+    }
+    this->roll_over_times(sbc, prescan_rollovers);
 
     if (found.is<log_format::scan_match>()) {
         if (!this->lf_index.empty()) {
@@ -2192,7 +2245,23 @@ logfile::process_prefix(shared_buffer_ref& sbr,
         // recorded with the time it was scanned with.
         sbc.sbc_metrics.retime_sample(
             prescan_size,
-            this->lf_index[prescan_size].get_time<std::chrono::microseconds>());
+            this->lf_index[prescan_size].get_time<std::chrono::microseconds>()
+                - time_offset);
+
+        // Likewise, the ranges of its ids have the time it was scanned with.
+        const auto& ll = this->lf_index[prescan_size];
+        if (record_line_ids && ll.is_time_skewed()) {
+            const auto shown_us
+                = ll.get_time<std::chrono::microseconds>() - time_offset;
+            if (sbc.sbc_line_opid) {
+                sbc.sbc_opids.los_skewed.add(sbc.sbc_line_opid->hash(),
+                                             shown_us);
+            }
+            if (sbc.sbc_line_tid) {
+                sbc.sbc_tids.ltis_skewed.add(sbc.sbc_line_tid->hash(),
+                                             shown_us);
+            }
+        }
     }
 
     if (this->lf_format != nullptr && prescan_size < this->lf_index.size()
@@ -2219,7 +2288,8 @@ logfile::process_prefix(shared_buffer_ref& sbr,
     if (this->lf_format != nullptr && prescan_size < this->lf_index.size()
         && !this->lf_index.back().is_ignored())
     {
-        this->lf_content_time_range.extend_to(this->lf_index.back().get_time());
+        this->lf_content_time_range.extend_to(
+            this->lf_index.back().get_time<>() - time_offset);
     }
 
     if (prescan_size < this->lf_index.size()) {
@@ -2616,6 +2686,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
             this->lf_pattern_locks,
             this->lf_time_scanner,
         };
+        sbc.sbc_time_offset = this->get_time_offset_us();
         sbc.sbc_metrics.set_prior(&this->lf_metrics);
         if (this->lf_format != nullptr) {
             // The scanner outlives this context -- it belongs to the file --
@@ -2835,6 +2906,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
             size_t kept_invalid_count = 0;
             std::optional<log_opid_state> kept_opids;
             std::optional<log_thread_id_state> kept_tids;
+            const auto kept_rollovers = sbc.sbc_time_rollovers.size();
             if (uncounted_format != nullptr) {
                 kept_value_stats.resize(sbc.sbc_value_stats.size());
                 kept_value_stats.swap(sbc.sbc_value_stats);
@@ -2853,6 +2925,15 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
                     std::swap(sbc.sbc_metrics, kept_metrics);
                     sbc.sbc_opids = std::move(kept_opids.value());
                     sbc.sbc_tids = std::move(kept_tids.value());
+                    for (auto lpc = kept_rollovers;
+                         lpc < sbc.sbc_time_rollovers.size();
+                         lpc++)
+                    {
+                        const auto& rollover = sbc.sbc_time_rollovers[lpc];
+
+                        sbc.sbc_opids.roll_over_times(rollover, 0us);
+                        sbc.sbc_tids.roll_over_times(rollover, 0us);
+                    }
                     this->lf_level_stats = std::move(kept_level_stats.value());
                     this->lf_invalid_lines.ili_total = kept_invalid_total;
                     this->lf_invalid_lines.ili_lines.resize(
@@ -3145,6 +3226,23 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
         this->lf_index_size = prev_range.next_offset();
         this->lf_stat = st;
         this->lf_time_rollovers = std::move(sbc.sbc_time_rollovers);
+        for (const auto& rollover : this->lf_time_rollovers) {
+            auto& tri = this->lf_time_rollover_info;
+
+            tri.tri_total += 1;
+            if (tri.tri_entries.size() >= time_rollover_info::MAX_ROLLOVERS) {
+                continue;
+            }
+            auto& entry = tri.tri_entries.emplace_back();
+            entry.e_rollover = rollover;
+            auto line_iter = this->line_for_offset(rollover.tr_offset);
+            if (line_iter && line_iter.value() != this->cend()
+                && line_iter.value()->get_offset() == rollover.tr_offset)
+            {
+                entry.e_line = this->lf_index_base
+                    + std::distance(this->cbegin(), line_iter.value());
+            }
+        }
 
         if (this->lf_value_stats.size() < sbc.sbc_value_stats.size()) {
             this->lf_value_stats.resize(sbc.sbc_value_stats.size());
@@ -3154,6 +3252,10 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
         }
         this->lf_metrics.merge(sbc.sbc_metrics);
         this->update_metric_cache(sbc);
+        if (sbc.sbc_time_offset != 0us) {
+            sbc.sbc_opids.shift_times(sbc.sbc_time_offset);
+            sbc.sbc_tids.shift_times(sbc.sbc_time_offset);
+        }
         {
             safe::WriteAccess<safe_opid_state> writable_opid_map(
                 this->lf_opids);
@@ -3168,6 +3270,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
                     opid_iter->second |= opid_pair.second;
                 }
             }
+            writable_opid_map->los_skewed.merge(sbc.sbc_opids.los_skewed);
             log_debug(
                 "%s: opid_map size: count=%zu; sizeof(otr)=%zu; alloc=%zu",
                 this->lf_filename_as_string.c_str(),
@@ -3187,6 +3290,7 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
                     tid_iter->second |= tid_pair.second;
                 }
             }
+            tids->ltis_skewed.merge(sbc.sbc_tids.ltis_skewed);
             log_debug("%s: tid_map size: count=%zu; sizeof(otr)=%zu; alloc=%zu",
                       this->lf_filename_as_string.c_str(),
                       tids->ltis_tid_ranges.size(),
@@ -4527,6 +4631,12 @@ logfile::adjust_content_time(int line, const timeval& tv, bool abs_offset)
         timeradd(&diff, &this->lf_time_offset, &new_time);
         iter.set_time(new_time);
     }
+    // The ids' time ranges are used to find their messages, so they have to
+    // move with them.
+    const auto delta_us = to_us(this->lf_time_offset) - to_us(old_time);
+    this->lf_opids.writeAccess()->shift_times(delta_us);
+    this->lf_thread_ids.writeAccess()->shift_times(delta_us);
+    ID_EDITS += 1;
     this->reset_time_order();
     this->lf_sort_needed = true;
     this->lf_index_generation += 1;
@@ -4615,6 +4725,7 @@ logfile::get_details() const
     retval.d_decompress_error = this->get_decompress_error();
     retval.d_notes = this->get_notes();
     retval.d_invalid_lines = this->lf_invalid_lines;
+    retval.d_time_rollovers = this->lf_time_rollover_info;
 
     return retval;
 }
@@ -4962,7 +5073,9 @@ logfile::check_for_timestamp_anchor(scan_batch_context& sbc, string_fragment sf)
     auto old_first_line_time_us = this->lf_index.front().get_time();
     // The last line contains the anchor.  Convert its time from local to UTC
     // and then find the difference.
-    auto last_line_time_local = this->lf_index.back().get_time();
+    const auto time_offset = sbc.sbc_time_offset;
+    auto last_line_time_local
+        = this->lf_index.back().get_time<>() - time_offset;
     auto last_line_local_info = lnav::local_time_to_info(date::local_seconds{
         std::chrono::round<std::chrono::seconds>(last_line_time_local)});
     auto last_line_time_utc
@@ -4989,45 +5102,20 @@ logfile::check_for_timestamp_anchor(scan_batch_context& sbc, string_fragment sf)
     }
 
     this->lf_content_time_range.invalidate();
-    this->lf_content_time_range.extend_to(this->lf_index.front().get_time());
-    this->lf_content_time_range.extend_to(this->lf_index.back().get_time());
+    this->lf_content_time_range.extend_to(this->lf_index.front().get_time<>()
+                                          - time_offset);
+    this->lf_content_time_range.extend_to(this->lf_index.back().get_time<>()
+                                          - time_offset);
 
     auto first_line_delta_us
         = this->lf_index.front().get_time() - old_first_line_time_us;
-    for (auto& otr_pair : sbc.sbc_opids.los_opid_ranges) {
-        auto& otr = otr_pair.second;
-        otr.otr_range.tr_begin -= first_line_delta_us;
-        otr.otr_range.tr_end -= first_line_delta_us;
-    }
-    for (auto& titr_pair : sbc.sbc_tids.ltis_tid_ranges) {
-        auto& titr = titr_pair.second;
-        titr.titr_range.tr_begin -= first_line_delta_us;
-        titr.titr_range.tr_end -= first_line_delta_us;
-    }
-    if (sbc.sbc_tids.ltis_no_tid) {
-        sbc.sbc_tids.ltis_no_tid->titr_range.tr_begin -= first_line_delta_us;
-        sbc.sbc_tids.ltis_no_tid->titr_range.tr_end -= first_line_delta_us;
-    }
-    {
-        auto writeOpids = this->lf_opids.writeAccess();
-        for (auto& otr_pair : writeOpids->los_opid_ranges) {
-            auto& otr = otr_pair.second;
-            otr.otr_range.tr_begin -= first_line_delta_us;
-            otr.otr_range.tr_end -= first_line_delta_us;
-        }
-    }
-    {
-        auto writeTids = this->lf_thread_ids.writeAccess();
-        for (auto& tid_pair : writeTids->ltis_tid_ranges) {
-            auto& titr = tid_pair.second;
-            titr.titr_range.tr_begin -= first_line_delta_us;
-            titr.titr_range.tr_end -= first_line_delta_us;
-        }
-        if (writeTids->ltis_no_tid) {
-            writeTids->ltis_no_tid->titr_range.tr_begin -= first_line_delta_us;
-            writeTids->ltis_no_tid->titr_range.tr_end -= first_line_delta_us;
-        }
-    }
+    sbc.sbc_opids.shift_times(first_line_delta_us);
+    sbc.sbc_tids.shift_times(first_line_delta_us);
+    this->lf_opids.writeAccess()->shift_times(first_line_delta_us);
+    this->lf_thread_ids.writeAccess()->shift_times(first_line_delta_us);
+    sbc.sbc_metrics.shift_times(first_line_delta_us);
+    this->lf_metrics.shift_times(first_line_delta_us);
+    ID_EDITS += 1;
 
     time_t new_base_utc_t
         = std::chrono::floor<std::chrono::seconds>(new_base_utc).count();

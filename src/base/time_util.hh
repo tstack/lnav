@@ -377,6 +377,20 @@ struct time_range {
 
     void extend_to(const std::chrono::microseconds& tv);
     std::chrono::microseconds duration() const;
+
+    /**
+     * Replace both ends with the result of the given function.  An invalid
+     * range is left as is.
+     */
+    template<typename F>
+    void apply(F&& func)
+    {
+        if (this->tr_begin > this->tr_end) {
+            return;
+        }
+        this->tr_begin = func(this->tr_begin);
+        this->tr_end = func(this->tr_end);
+    }
 };
 
 template<typename T>

@@ -2813,6 +2813,10 @@ vt_filter_constraints::add_opid(string_key opid)
 #endif
         tr.add(iter->second.otr_range.tr_begin);
         tr.add(iter->second.otr_range.tr_end);
+        // A message that was out of order is shown later than its own time.
+        if (auto skewed_end = r_opid_map->los_skewed.end_for(opid)) {
+            tr.add(skewed_end.value());
+        }
         found = true;
     }
 
@@ -2843,6 +2847,9 @@ vt_filter_constraints::add_thread_id(string_key tid)
         }
         tr.add(iter->second.titr_range.tr_begin);
         tr.add(iter->second.titr_range.tr_end);
+        if (auto skewed_end = r_tid_map->ltis_skewed.end_for(tid)) {
+            tr.add(skewed_end.value());
+        }
         found = true;
     }
 

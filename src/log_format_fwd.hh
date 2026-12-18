@@ -138,9 +138,86 @@ using log_opid_map = robin_hood::
 using sub_opid_map = robin_hood::
     unordered_map<string_fragment, string_key, frag_hasher, frag_equal>;
 
+/**
+ * A correction to the times of the lines before one that shows the date
+ * rolled over, for timestamps that leave out part of the date.
+ *
+ * @see log_format::check_for_new_year()
+ */
+struct time_rollover {
+    int tr_off_year{0};
+    int tr_off_month{0};
+    int tr_off_day{0};
+    int tr_off_hour{0};
+    /**
+     * The offset of the line whose time went backward.  The correction is for
+     * that line and every one before it.
+     */
+    file_off_t tr_offset{0};
+
+    /**
+     * @param offset The adjustment that has been made to the given time, which
+     * the correction is not for.
+     * @return The given time with this correction applied.
+     */
+    std::chrono::microseconds apply(std::chrono::microseconds t,
+                                    std::chrono::microseconds offset
+                                    = std::chrono::microseconds::zero()) const;
+};
+
+/**
+ * The latest times that the out-of-time-order messages of an ID are shown at.
+ *
+ * The time range kept for an opid or thread ID has the times in its messages.
+ * A message that is out of order is moved to the time of the one before it
+ * (see logline::set_time_skew()), which can be past the end of the range, so a
+ * search for the ID's messages has to look until here as well.  The range
+ * isn't extended instead since that would change the ID's duration.
+ *
+ * The keys are string_key hashes: there is no string to keep alive, and the
+ * worst a collision can do is have a search cover more lines.
+ */
+struct skewed_id_times {
+    robin_hood::unordered_map<uint32_t, std::chrono::microseconds> sit_ends;
+
+    void add(uint32_t id_hash, std::chrono::microseconds us)
+    {
+        auto emplace_res = this->sit_ends.emplace(id_hash, us);
+        if (!emplace_res.second && emplace_res.first->second < us) {
+            emplace_res.first->second = us;
+        }
+    }
+
+    std::optional<std::chrono::microseconds> end_for(const string_key& id) const
+    {
+        auto iter = this->sit_ends.find(id.hash());
+        if (iter == this->sit_ends.end()) {
+            return std::nullopt;
+        }
+        return iter->second;
+    }
+
+    void merge(const skewed_id_times& other)
+    {
+        for (const auto& pair : other.sit_ends) {
+            this->add(pair.first, pair.second);
+        }
+    }
+
+    void clear() { this->sit_ends.clear(); }
+};
+
 struct log_opid_state {
     log_opid_map los_opid_ranges;
+    skewed_id_times los_skewed;
     sub_opid_map los_sub_in_use;
+
+    /** Move the times of the operations, after the file's lines were. */
+    void shift_times(std::chrono::microseconds delta);
+
+    /** @see time_rollover::apply() */
+    void roll_over_times(const time_rollover& rollover,
+                         std::chrono::microseconds offset);
 
     log_opid_map::iterator insert_op(ArenaAlloc::Alloc<char>& alloc,
                                      const string_key& opid,
@@ -158,6 +235,7 @@ struct log_opid_state {
     void clear()
     {
         this->los_opid_ranges.clear();
+        this->los_skewed.clear();
         this->los_sub_in_use.clear();
     }
 };
@@ -183,12 +261,20 @@ using log_thread_id_map = robin_hood::unordered_map<string_key,
 
 struct log_thread_id_state {
     log_thread_id_map ltis_tid_ranges;
+    skewed_id_times ltis_skewed;
     /**
      * The lines that have no thread ID.  They are counted here and moved into
      * ltis_tid_ranges by flush_no_tid() so the map is not searched for every
      * line.
      */
     std::optional<thread_id_time_range> ltis_no_tid;
+
+    /** Move the times of the threads, after the file's lines were. */
+    void shift_times(std::chrono::microseconds delta);
+
+    /** @see time_rollover::apply() */
+    void roll_over_times(const time_rollover& rollover,
+                         std::chrono::microseconds offset);
 
     log_thread_id_map::iterator insert_tid(ArenaAlloc::Alloc<char>& alloc,
                                            const string_key& tid,
@@ -209,6 +295,7 @@ struct log_thread_id_state {
     void clear()
     {
         this->ltis_tid_ranges.clear();
+        this->ltis_skewed.clear();
         this->ltis_no_tid.reset();
     }
 };
@@ -353,7 +440,11 @@ public:
         std::chrono::microseconds tr_last;
     };
 
+    /** In the times the samples were added with, see logfile::metric_times(). */
     std::optional<time_range> time_range_for(intern_string_t name) const;
+
+    /** Move the times of the samples, after the file's lines were. */
+    void shift_times(std::chrono::microseconds delta);
 
     /**
      * Changes whenever the table does, so what is worked out from it can be
@@ -435,22 +526,6 @@ struct pattern_locks {
  */
 struct format_scan_state {
     virtual ~format_scan_state() = default;
-};
-
-/**
- * A correction to the times of the lines before one that shows the date
- * rolled over, for timestamps that leave out part of the date.
- *
- * @see log_format::check_for_new_year()
- */
-struct time_rollover {
-    int tr_off_year{0};
-    int tr_off_month{0};
-    int tr_off_day{0};
-    int tr_off_hour{0};
-
-    /** @return The given time with this correction applied. */
-    std::chrono::microseconds apply(std::chrono::microseconds t) const;
 };
 
 /**
@@ -541,6 +616,13 @@ struct scan_batch_context {
         }
     }
     std::vector<time_rollover> sbc_time_rollovers;
+    /**
+     * The adjustment made to the times of the file's lines.  The line being
+     * scanned, and everything collected in this context, has the times in the
+     * file; logfile::process_prefix() adjusts the line after the scan.  Only a
+     * scan that changes the time of an earlier line needs this.
+     */
+    std::chrono::microseconds sbc_time_offset{0};
     log_opid_state sbc_opids;
     log_thread_id_state sbc_tids;
     /**

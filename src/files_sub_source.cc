@@ -831,6 +831,55 @@ files_sub_source::text_selection_changed(textview_curses& tc)
                 details.emplace_back(std::move(base_line));
             }
 
+            const auto& tri = fd.d_time_rollovers;
+            if (tri.tri_total > 0) {
+                details.emplace_back(
+                    attr_line_t()
+                        .append("Time Rollovers"_h3)
+                        .right_justify(NAME_WIDTH)
+                        .append(": ")
+                        .append(lnav::roles::number(
+                            fmt::format(FMT_STRING("{:L}"), tri.tri_total)))
+                        .append(" - the timestamps leave out part of the date, "
+                                "so lines before a time that went backward "
+                                "were moved back"));
+                for (const auto& entry : tri.tri_entries) {
+                    const auto& tr = entry.e_rollover;
+                    std::string unit;
+                    if (tr.tr_off_year != 0) {
+                        unit = "1 year";
+                    } else if (tr.tr_off_month != 0) {
+                        unit = "1 month";
+                    } else if (tr.tr_off_day != 0) {
+                        unit = "1 day";
+                    } else {
+                        unit = "1 hour";
+                    }
+                    auto line = attr_line_t()
+                                    .pad_to(NAME_WIDTH + 2)
+                                    .append(unit)
+                                    .append(" at ")
+                                    .move();
+                    if (entry.e_line) {
+                        line.append("line ").append(lnav::roles::number(
+                            fmt::format(FMT_STRING("{:L}"),
+                                        entry.e_line.value())));
+                    } else {
+                        line.append("offset ").append(lnav::roles::number(
+                            fmt::format(FMT_STRING("{:L}"), tr.tr_offset)));
+                    }
+                    details.emplace_back(std::move(line));
+                }
+                if (tri.tri_total > tri.tri_entries.size()) {
+                    details.emplace_back(
+                        attr_line_t()
+                            .pad_to(NAME_WIDTH + 2)
+                            .append(fmt::format(
+                                FMT_STRING("... and {:L} more"),
+                                tri.tri_total - tri.tri_entries.size())));
+                }
+            }
+
             if (fd.d_options_path) {
                 details.emplace_back(
                     attr_line_t()
