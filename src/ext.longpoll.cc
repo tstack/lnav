@@ -33,6 +33,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -101,7 +102,19 @@ struct loading_state {
         /** For lnav's own work, what it is, like "sql"; empty for a script. */
         std::string l_id;
 
-        bool operator==(const level& other) const = default;
+        bool operator==(const level& other) const
+        {
+            return std::tie(this->l_step,
+                            this->l_completed,
+                            this->l_total,
+                            this->l_source,
+                            this->l_id)
+                == std::tie(other.l_step,
+                            other.l_completed,
+                            other.l_total,
+                            other.l_source,
+                            other.l_id);
+        }
     };
 
     bool ls_active{false};
