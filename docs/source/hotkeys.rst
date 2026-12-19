@@ -58,6 +58,10 @@ The majority of these hotkeys should be available in all views.
      -
      -
      - Up by half a page
+   * - :kbd:`9`
+     - :kbd:`(`
+     -
+     - In the log view, move down/up by a tenth of the content height.
    * - :kbd:`j`
      - :kbd:`↓`
      -
