@@ -384,6 +384,13 @@ log_time,log_actual_time
 2015-09-13 03:46:03.000000,2015-09-13 03:46:03.000000
 EOF
 
+# The actual time of an out-of-order line with a zone in its timestamp should
+# be converted to local time, like log_time.
+run_cap_test env TZ=America/Chicago ${lnav_test} -n \
+    -c ";SELECT log_line, log_time, log_actual_time FROM access_log" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_access_log_with_mixed_times.0
+
 
 run_test ${lnav_test} -n \
     -c ";update access_log set log_part = 'middle' where log_line = 1" \
