@@ -59,6 +59,14 @@ collect_suite() {
             fi
         done
 
+        # Debug logs the test asked lnav to write, like those of the lnav
+        # instances it starts in the background.
+        for f in "${suite_dir}/${base}"_*.dbg; do
+            if test -f "${f}"; then
+                cp -p "${f}" "${dest}/"
+            fi
+        done
+
         # Outputs and debug logs of the failed run_cap_test() calls.
         if test -f "${suite_dir}/${base}.failed"; then
             cp -p "${suite_dir}/${base}.failed" "${dest}/"

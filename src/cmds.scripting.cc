@@ -1280,8 +1280,8 @@ execute_external_command(::rust::String rs_src,
          scope_id,
          &id_note,
          &ms_since](auto& mlooper) {
-            log_debug("executing remote command from: %s", src.c_str());
             req->er_started.store(true);
+            log_debug("executing remote command from: %s", src.c_str());
             // What lnav reports to pollers while the script runs (the bottom
             // status bar's progress) names the request.
             auto rsg = lnav::foreground_progress::request_scope{scope_id};

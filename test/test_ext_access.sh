@@ -18,11 +18,20 @@ printf '%s\n' ':progress 0 2 inner step' \
     ';WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c' \
     > ${HOME}/.lnav/formats/installed/ext_access_progress_child.lnav
 
-# Starts lnav in the background and sets lnav_pid and url, or exits.  Each
-# instance must be stopped within five seconds: lnav aborts when a test runs it
-# for longer.
+# Each lnav writes its own debug log, which test/collect-test-failures.sh
+# picks up when the test fails.
+rm -f "${test_file_base}"_lnav_*.dbg
+lnav_instance=0
+
+# Starts lnav in the background and sets lnav_pid, url, and lnav_dbg, or
+# exits.  Each instance must be stopped within five seconds: lnav aborts when
+# a test runs it for longer.
 start_lnav() {
+    lnav_instance=$((lnav_instance + 1))
+    lnav_dbg="${test_file_base}_lnav_${lnav_instance}.dbg"
+    rm -f "${lnav_dbg}"
     ${lnav_test} -n \
+        -d "${lnav_dbg}" \
         -c ":external-access 0 test-key" \
         ${test_dir}/logfile_access_log.0 \
         > ext_access_lnav.out 2> ext_access_lnav.err &
@@ -231,6 +240,30 @@ cancel_req() {
     echo
 }
 
+# What lnav logs once a request with an ID is registered, so a cancel finds
+# it, and once the request starts running.
+ARRIVED_MSG="sending remote command to main looper"
+STARTED_MSG="executing remote command from"
+
+# Prints how many lines of lnav's debug log contain the given text.
+count_log() {
+    local n
+    n=$(grep -c -F "$1" "${lnav_dbg}" 2> /dev/null)
+    echo "${n:-0}"
+}
+
+# Waits until lnav's debug log has the given number of lines with the given
+# text, so a cancel is not sent before the request it is meant for arrives.
+wait_for_log() {
+    for lpc in $(seq 1 150); do
+        if test "$(count_log "$1")" -ge "$2"; then
+            return
+        fi
+        sleep 0.02
+    done
+    echo "timed out waiting for $2 lines with: $1"
+}
+
 rm -f ext_access_stop.out ext_access_stop_*.out
 echo "--- timeout" >> ext_access_stop.out
 exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 100" >> ext_access_stop.out
@@ -241,51 +274,64 @@ echo "--- a fast script with a timeout" >> ext_access_stop.out
 exec_stop $';SELECT 1 AS n\n:write-csv-to -\n' -H "X-Lnav-Timeout-Ms: 60000" \
     >> ext_access_stop.out
 echo "--- cancel while running" >> ext_access_stop.out
+started=$(count_log "${STARTED_MSG}")
 exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-run-00000001" \
     -H "X-Lnav-Timeout-Ms: 3000" > ext_access_stop_run.out &
 run_pid=$!
-sleep 0.2
+wait_for_log "${STARTED_MSG}" $((started + 1))
 cancel_req test-run-00000001 >> ext_access_stop.out
 wait ${run_pid}
 cat ext_access_stop_run.out >> ext_access_stop.out
 echo "--- cancel while queued behind another script" >> ext_access_stop.out
-exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 600" \
-    > ext_access_stop_busy.out &
+# The busy script is cancelled once the queued one is, since a timeout could
+# end it before then and let the queued script run.
+started=$(count_log "${STARTED_MSG}")
+exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-busy-00000001" \
+    -H "X-Lnav-Timeout-Ms: 3000" > ext_access_stop_busy.out &
 busy_pid=$!
-sleep 0.15
+wait_for_log "${STARTED_MSG}" $((started + 1))
+arrived=$(count_log "${ARRIVED_MSG}")
 exec_stop $':echo queued\n' -H "X-Lnav-Request-Id: test-queued-00001" \
     > ext_access_stop_queued.out &
 queued_pid=$!
-sleep 0.15
+wait_for_log "${ARRIVED_MSG}" $((arrived + 1))
 cancel_req test-queued-00001 >> ext_access_stop.out
+cancel_req test-busy-00000001 > /dev/null
 wait ${busy_pid} ${queued_pid}
 cat ext_access_stop_queued.out ext_access_stop_busy.out >> ext_access_stop.out
 echo "--- cancel while more requests wait than the server used to have threads for" >> ext_access_stop.out
-exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 600" \
-    > ext_access_stop_busy.out &
+started=$(count_log "${STARTED_MSG}")
+exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-busy-00000002" \
+    -H "X-Lnav-Timeout-Ms: 3000" > ext_access_stop_busy.out &
 busy_pid=$!
-sleep 0.15
+wait_for_log "${STARTED_MSG}" $((started + 1))
+arrived=$(count_log "${ARRIVED_MSG}")
 wait_pids=""
 for lpc in 1 2 3 4 5; do
     exec_stop $':echo queued\n' -H "X-Lnav-Request-Id: test-many-0000000${lpc}" \
         > ext_access_stop_many_${lpc}.out &
     wait_pids="${wait_pids} $!"
 done
-sleep 0.15
+wait_for_log "${ARRIVED_MSG}" $((arrived + 5))
 for lpc in 1 2 3 4 5; do
     cancel_req test-many-0000000${lpc} >> ext_access_stop.out
 done
+cancel_req test-busy-00000002 > /dev/null
 wait ${busy_pid} ${wait_pids}
 cat ext_access_stop_many_*.out ext_access_stop_busy.out >> ext_access_stop.out
 echo "--- cancel before the request arrives" >> ext_access_stop.out
 cancel_req test-early-000001 >> ext_access_stop.out
 exec_stop $':echo early\n' -H "X-Lnav-Request-Id: test-early-000001" >> ext_access_stop.out
 echo "--- an ID that is in use" >> ext_access_stop.out
+# The first script is cancelled once the second is refused, since a timeout
+# could end it before then and free the ID.
+arrived=$(count_log "${ARRIVED_MSG}")
 exec_stop "${slow_sql}" -H "X-Lnav-Request-Id: test-dup-00000001" \
-    -H "X-Lnav-Timeout-Ms: 400" > ext_access_stop_dup.out &
+    -H "X-Lnav-Timeout-Ms: 3000" > ext_access_stop_dup.out &
 dup_pid=$!
-sleep 0.15
+wait_for_log "${ARRIVED_MSG}" $((arrived + 1))
 exec_stop $':echo dup\n' -H "X-Lnav-Request-Id: test-dup-00000001" >> ext_access_stop.out
+cancel_req test-dup-00000001 > /dev/null
 wait ${dup_pid}
 cat ext_access_stop_dup.out >> ext_access_stop.out
 echo "--- the poll reports a running script's progress" >> ext_access_stop.out
@@ -546,7 +592,7 @@ script-cancelled 409
 --- cancel while queued behind another script
 {"state":"queued"}
 script-cancelled 409
-script-timed-out 504
+script-cancelled 409
 --- cancel while more requests wait than the server used to have threads for
 {"state":"queued"}
 {"state":"queued"}
@@ -558,13 +604,13 @@ script-cancelled 409
 script-cancelled 409
 script-cancelled 409
 script-cancelled 409
-script-timed-out 504
+script-cancelled 409
 --- cancel before the request arrives
 {"state":"unknown"}
 script-cancelled 409
 --- an ID that is in use
 bad-request-header 400
-script-timed-out 504
+script-cancelled 409
 --- the poll reports a running script's progress
 active=true step=Loading request=test-progress-001
 script-timed-out 504

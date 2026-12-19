@@ -739,6 +739,7 @@ DISTCLEANFILES = \
 	reload_test.0 \
 	truncfile.0 \
 	ln.dbg \
+	*_lnav_*.dbg \
 	logfile_append.0 \
 	logfile_bro_conn_append.0 \
 	logfile_bro_conn_append.tail \
