@@ -33,6 +33,16 @@ jobs:
         run: make -j3
       - name: make check
         run: env TEST_GIT_INSTALL=1 LNAV_CAP_TIMEOUT=60s make check -j4 || (test -e src/tailer/test-suite.log && cat src/tailer/test-suite.log && false) || (test -e test/test-suite.log && cat test/test-suite.log && false)
+      - name: collect test failures
+        if: failure()
+        run: bash test/collect-test-failures.sh . test-failures
+      - name: upload test failures
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-failures-coverage
+          path: test-failures
+          if-no-files-found: ignore
       - name: upload cover
         env:
           COVERALLS_REPO_TOKEN: ${{ secrets.COVERALLS_REPO_TOKEN }}
@@ -95,6 +105,19 @@ jobs:
         run: make -j4 RUST_TARGET_DIR=$GITHUB_WORKSPACE/rust-target
       - name: make distcheck
         run: timeout 30m make distcheck -j4 RUST_TARGET_DIR=$GITHUB_WORKSPACE/rust-target || (test -e lnav-*/_build/sub/src/tailer/test-suite.log && cat lnav-*/_build/sub/src/tailer/test-suite.log && false) || (test -e lnav-*/_build/sub/test/test-suite.log && cat lnav-*/_build/sub/test/test-suite.log && false)
+      - name: collect test failures
+        if: failure()
+        run: |
+          for d in lnav-*/_build/sub; do
+            test -d "$d" && bash test/collect-test-failures.sh "$d" test-failures
+          done
+      - name: upload test failures
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-failures-distcheck
+          path: test-failures
+          if-no-files-found: ignore
       - name: Upload a Build Artifact
         uses: actions/upload-artifact@v7
         with:

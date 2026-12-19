@@ -726,6 +726,7 @@ DISTCLEANFILES = \
 	*.tmpbak \
 	*.xz \
 	*_debug.log \
+	*.failed \
 	capture.btsnoop \
 	ext_access_*.status \
 	ext_access_page.html \

@@ -96,6 +96,44 @@ has_errors=""
 
 ROOT_DIR=`realpath ~root`
 
+# The hashes of the failed run_cap_test() calls, read by
+# test/collect-test-failures.sh to pick the files to keep.
+failed_cap_tests="${test_file_base}.failed"
+rm -f "${failed_cap_tests}"
+
+#
+# Record a failed run_cap_test() call and print the end of its debug log.
+#
+# Usage: report_cap_failure <hash>
+#
+report_cap_failure() {
+    local debug_log="${test_file_base}_$1_debug.log"
+    local lines="${LNAV_FAIL_LOG_LINES:-150}"
+
+    echo "$1" >> "${failed_cap_tests}"
+    if test -f "${debug_log}"; then
+        # Skip the shutdown messages, they bury the interesting part.
+        local cleanup_line
+        cleanup_line=$(grep -n ' performing cleanup$' "${debug_log}" \
+                           | tail -n 1 | cut -d: -f1)
+        if test -z "${cleanup_line}"; then
+            cleanup_line=$(wc -l < "${debug_log}")
+            cleanup_line=$((cleanup_line + 1))
+        fi
+        printf '\033[0;33mBEGIN\033[0m warnings and errors in %s\n' "${debug_log}"
+        # The builtin formats always log warnings while loading.
+        grep -E '^[^ ]+ [WE] ' "${debug_log}" \
+            | grep -v '::load_formats\]' \
+            | tail -n "${lines}"
+        printf '\033[0;33mEND\033[0m   warnings and errors\n'
+        printf '\033[0;33mBEGIN\033[0m last %s lines before cleanup in %s\n' "${lines}" "${debug_log}"
+        head -n $((cleanup_line - 1)) "${debug_log}" | tail -n "${lines}"
+        printf '\033[0;33mEND\033[0m   %s\n' "${debug_log}"
+    else
+        echo "No debug log at ${debug_log} (the test may pass its own -d option)"
+    fi
+}
+
 #
 # Run a test case and capture its standard out and standard err.
 #
@@ -122,6 +160,7 @@ run_cap_test() {
     LNAV_TEST_HASH="${test_hash}"
     export LNAV_TEST_HASH
     echo "${full_cmd}" > ${test_file_base}_${test_hash}.cmd
+    local cap_failed=""
     timeout ${LNAV_CAP_TIMEOUT:-15s} "$@" > ${test_file_base}_${test_hash}.out 2> ${test_file_base}_${test_hash}.err
     printf "Exit code: $?"
 
@@ -155,10 +194,12 @@ run_cap_test() {
            cat ${test_file_base}_${test_hash}.diff
            echo "FAIL! EXPECTED OUT DIFF"
            export has_errors="yes"
+           cap_failed="yes"
        fi
     else
        echo "FAIL! EXPECTED OUT MISSING -- ${srcdir}/expected/${test_file_base}_${test_hash}.out"
        export has_errors="yes"
+       cap_failed="yes"
     fi
 
     sed -ibak -E \
@@ -187,10 +228,16 @@ run_cap_test() {
            cat ${test_file_base}_${test_hash}.err.diff
            echo "FAIL! EXPECTED ERR DIFF"
            export has_errors="yes"
+           cap_failed="yes"
        fi
     else
        echo "FAIL! EXPECTED ERR MISSING"
        export has_errors="yes"
+       cap_failed="yes"
+    fi
+
+    if test -n "${cap_failed}"; then
+        report_cap_failure "${test_hash}"
     fi
 }
 
