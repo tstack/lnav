@@ -115,6 +115,11 @@ main(int argc, char* argv[])
 
         check_cylon(win);
 
+        // Three wide characters occupy six columns but nine UTF-8 bytes.
+        attr_line_t wide{u8"界界界\tX"};
+        const auto result = view_curses::mvwattrline(win, y, 0, wide, lr);
+        assert(result.mr_chars_out == 9);
+
         al.with_string("Plain text");
         view_curses::mvwattrline(win, y++, 0, al, lr);
 

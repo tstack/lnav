@@ -382,7 +382,7 @@ view_curses::mvwattrline(ncplane* window,
                         lr_bytes.lr_end = expanded_line.size();
                         retval.mr_chars_out = char_index;
                     }
-                } while (expanded_line.size() % 8 > 0);
+                } while (char_index % 8 > 0);
                 curr_ch_col_count = tab_size;
                 utf_adjustments.emplace_back(
                     lpc, expanded_line.size() - exp_start_index - 1);
