@@ -2920,7 +2920,14 @@ public:
                         known_field = true;
                     } else if (kvp.first.is_one_of("msg"_frag,
                                                    "message"_frag)) {
-                        sa.emplace_back(value_lr, SA_BODY.value());
+                        auto body_lr = value_lr;
+                        if (kvp.second.is<logfmt::parser::quoted_value>()
+                            && body_lr.length() >= 2)
+                        {
+                            body_lr.lr_start += 1;
+                            body_lr.lr_end -= 1;
+                        }
+                        sa.emplace_back(body_lr, SA_BODY.value());
                         found_body += 1;
                     } else if (kvp.second.is<logfmt::parser::quoted_value>()
                                || kvp.second
@@ -2960,7 +2967,7 @@ public:
                 });
         }
 
-        if (found_body == 1) {
+        if (found_body == 0) {
             sa.emplace_back(line_range::empty_at(sbr.length()),
                             SA_BODY.value());
         }
