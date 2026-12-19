@@ -1600,7 +1600,7 @@ struct StatementChanges final : public ::rust::Opaque {
   // `body`.  Much faster than matching the message.  True
   // when the changes aren't known, or the statements were scanned again
   // since.
-  bool added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const;
+  bool added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const;
 
   ~StatementChanges() = delete;
 
@@ -1703,15 +1703,15 @@ bool lnav_rs_ext$cxxbridge1$206$StatementChanges$nothing_moved(::lnav_rs_ext::St
 
 void lnav_rs_ext$cxxbridge1$206$StatementChanges$renamed(::lnav_rs_ext::StatementChanges const &self, ::rust::Str schema, ::rust::String *return$) noexcept;
 
-::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(::lnav_rs_ext::StatementChanges const &self, ::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool *return$) noexcept;
+::rust::repr::PtrLen lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(::lnav_rs_ext::StatementChanges const &self, ::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, bool *return$) noexcept;
 
-::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$206$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
+::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$206$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept;
 
-void lnav_rs_ext$cxxbridge1$206$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
-void lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
+void lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
 void lnav_rs_ext$cxxbridge1$206$log_statement_src(::rust::Str schema, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::StatementSrc *return$) noexcept;
 
@@ -1819,34 +1819,38 @@ bool StatementChanges::nothing_moved() const noexcept {
   return ::std::move(return$.value);
 }
 
-bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const {
+bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const {
   ::rust::MaybeUninit<bool> return$;
-  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(*this, file, line, level, body, options, &return$.value);
+  ::rust::repr::PtrLen error$ = lnav_rs_ext$cxxbridge1$206$StatementChanges$added_match(*this, file, line, level, text, body, options, &return$.value);
   if (error$.ptr) {
     throw ::rust::impl<::rust::Error>::error(error$);
   }
   return ::std::move(return$.value);
 }
 
-::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept {
-  return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$206$find_log_statement(file, line, level, body));
+// `text` is all of the message, which `body` is a part of, so a
+// statement that wrote the message's header too can be found, like a
+// `System.out.printf("%s:INFO:...", Instant.now())`.  Empty for a
+// message whose header isn't text in front of the body, like JSON.
+::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept {
+  return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$206$find_log_statement(file, line, level, text, body));
 }
 
 // The statement that logged the message, with its strings copied into
 // `arena`, so finding one allocates nothing on either side but the
 // arena's blocks.
-::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
+::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$206$find_log_statement_json(file, line, level, body, options, arena, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$find_log_statement_json(file, line, level, text, body, options, arena, &return$.value);
   return ::std::move(return$.value);
 }
 
 // Like find_log_statement_json(), but doesn't wait for a source scan, which
 // holds the matcher for as long as it runs: `busy` is set and nothing is
 // found when one is.
-::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
+::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(file, line, level, body, options, arena, busy, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(file, line, level, text, body, options, arena, busy, &return$.value);
   return ::std::move(return$.value);
 }
 
@@ -1858,9 +1862,9 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // more, since its file changed, or when the statement produced none of `body`;
 // match the message then.  The level is always `unknown`, since whether the
 // statement explains enough of the message takes the match.
-::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
+::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept {
   ::rust::MaybeUninit<::lnav_rs_ext::FindLogResultJson> return$;
-  lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(schema, body, options, arena, &return$.value);
+  lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema_json(schema, text, body, options, arena, &return$.value);
   return ::std::move(return$.value);
 }
 

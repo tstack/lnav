@@ -1487,7 +1487,7 @@ struct StatementChanges final : public ::rust::Opaque {
   // `body`.  Much faster than matching the message.  True
   // when the changes aren't known, or the statements were scanned again
   // since.
-  bool added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const;
+  bool added_match(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options) const;
 
   ~StatementChanges() = delete;
 
@@ -1519,17 +1519,21 @@ void discover_srcs() noexcept;
 // Fails if the matcher is broken.  Waits for a source scan.
 ::rust::Box<::lnav_rs_ext::StatementChanges> statement_changes_since(::std::uint64_t version);
 
-::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body) noexcept;
+// `text` is all of the message, which `body` is a part of, so a
+// statement that wrote the message's header too can be found, like a
+// `System.out.printf("%s:INFO:...", Instant.now())`.  Empty for a
+// message whose header isn't text in front of the body, like JSON.
+::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept;
 
 // The statement that logged the message, with its strings copied into
 // `arena`, so finding one allocates nothing on either side but the
 // arena's blocks.
-::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
+::lnav_rs_ext::FindLogResultJson find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
 
 // Like find_log_statement_json(), but doesn't wait for a source scan, which
 // holds the matcher for as long as it runs: `busy` is set and nothing is
 // found when one is.
-::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
+::lnav_rs_ext::FindLogResultJson try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy) noexcept;
 
 // The statement whose messages have `schema`, from an earlier
 // find_log_statement_json(), and, with `options.extract_variables`, the values
@@ -1539,7 +1543,7 @@ void discover_srcs() noexcept;
 // more, since its file changed, or when the statement produced none of `body`;
 // match the message then.  The level is always `unknown`, since whether the
 // statement explains enough of the message takes the match.
-::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
+::lnav_rs_ext::FindLogResultJson find_log_statement_by_schema_json(::rust::Str schema, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena) noexcept;
 
 // The source details of the statement whose messages have `schema`, from
 // an earlier find_log_statement_json(), copied into `arena`.  Nothing is

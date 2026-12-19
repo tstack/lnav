@@ -266,11 +266,15 @@ log_data_helper::parse_body()
     }
     this->ldh_src_ref = std::nullopt;
     this->ldh_src_vars.clear();
-    auto find_res = lnav_rs_ext::find_log_statement(
-        file_rust_str,
-        lineno,
-        all_logs_vtab::to_stmt_level(this->ldh_line->get_msg_level()),
-        body_rust_str);
+    std::unique_ptr<lnav_rs_ext::FindLogResult> find_res;
+    if (!body_sf.empty()) {
+        find_res = lnav_rs_ext::find_log_statement(
+            file_rust_str,
+            lineno,
+            all_logs_vtab::to_stmt_level(this->ldh_line->get_msg_level()),
+            lnav_rs_ext::to_rust_str(sbr.to_string_fragment()),
+            body_rust_str);
+    }
     if (find_res != nullptr) {
         this->ldh_src_ref = lnav::src_ref{
             std::filesystem::path((std::string) find_res->src.file),

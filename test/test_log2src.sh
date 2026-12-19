@@ -50,6 +50,15 @@ run_cap_test ${lnav_test} -nN \
     -c ";SELECT begin_line, end_line, language, function_name, qualified_name, block_id, level, pattern, path FROM source_log_stmt('Server.java')" \
     -c ":write-jsonlines-to -"
 
+# A printf() that writes the timestamp and level that the format reads as the
+# header, so its message is matched with the header and the body, and not to
+# the logging call that matches the body by itself with less text.
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java-header" \
+    -c ";SELECT log_line, log_stmt_src, log_stmt_format, log_stmt_values FROM all_logs" \
+    -c ":write-jsonlines-to -" \
+    ${test_dir}/log2src/java-header/java-header.0
+
 # Once the statement map has the messages, all_logs reads a statement's
 # pattern and the values in a message with log2src's id for the statement,
 # instead of matching the message again, and gives the same rows as above.

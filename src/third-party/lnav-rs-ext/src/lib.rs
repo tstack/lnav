@@ -604,14 +604,20 @@ mod ffi {
             file: &str,
             line: usize,
             level: StmtLevel,
+            text: &str,
             body: &str,
             options: &FindLogOptions,
         ) -> Result<bool>;
 
+        /// `text` is all of the message, which `body` is a part of, so a
+        /// statement that wrote the message's header too can be found, like a
+        /// `System.out.printf("%s:INFO:...", Instant.now())`.  Empty for a
+        /// message whose header isn't text in front of the body, like JSON.
         fn find_log_statement(
             file: &str,
             line: usize,
             level: StmtLevel,
+            text: &str,
             body: &str,
         ) -> UniquePtr<FindLogResult>;
         /// The statement that logged the message, with its strings copied into
@@ -621,6 +627,7 @@ mod ffi {
             file: &str,
             line: usize,
             level: StmtLevel,
+            text: &str,
             body: &str,
             options: &FindLogOptions,
             arena: Pin<&mut char_arena>,
@@ -633,6 +640,7 @@ mod ffi {
             file: &str,
             line: usize,
             level: StmtLevel,
+            text: &str,
             body: &str,
             options: &FindLogOptions,
             arena: Pin<&mut char_arena>,
@@ -649,6 +657,7 @@ mod ffi {
         /// statement explains enough of the message takes the match.
         fn find_log_statement_by_schema_json(
             schema: &str,
+            text: &str,
             body: &str,
             options: &FindLogOptions,
             arena: Pin<&mut char_arena>,
@@ -1004,6 +1013,7 @@ impl StatementChanges {
         file: &str,
         lineno: usize,
         level: StmtLevel,
+        text: &str,
         body: &str,
         options: &FindLogOptions,
     ) -> Result<bool, String> {
@@ -1018,21 +1028,42 @@ impl StatementChanges {
         let Some(changes) = log_matcher.attach_changes(detached) else {
             return Ok(true);
         };
-        let log_ref = log_ref_for(file, lineno, level, body);
+        let log_ref = log_ref_for(file, lineno, level, text, body);
         // Only the added and moved statements: the caller already checked
         // the removed ones, and the message's own, with statement_changes().
         Ok(changes.recheck(&log_ref, options.fallback, None) == Recheck::Rematch)
     }
 }
 
-/// The message to match, as find_log_statement_json() gets it.
-fn log_ref_for<'a>(file: &'a str, lineno: usize, level: StmtLevel, body: &'a str) -> LogRef<'a> {
+/// The message to match, as find_log_statement_json() gets it.  `text` is all
+/// of the message, and the part of it before `body` is the header that the log
+/// format read, which a statement could have written too, see
+/// LogRefBuilder::with_header().
+fn log_ref_for<'a>(
+    file: &'a str,
+    lineno: usize,
+    level: StmtLevel,
+    text: &'a str,
+    body: &'a str,
+) -> LogRef<'a> {
+    let header = header_of(text, body);
     LogRefBuilder::new()
         .with_file(if file.is_empty() { None } else { Some(file) })
         .with_lineno(if file.is_empty() { None } else { Some(lineno) })
         .with_log_level(Some(level.into()))
+        .with_header(header)
         .with_body(Some(body))
-        .build(body)
+        .build(if header.is_some() { text } else { body })
+}
+
+/// The part of `text` in front of `body`, if `body` is a part of `text`, as it
+/// is when both are from the same buffer.
+fn header_of<'a>(text: &'a str, body: &str) -> Option<&'a str> {
+    let start = (body.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
+    if start.checked_add(body.len())? > text.len() {
+        return None;
+    }
+    text.get(..start).filter(|header| !header.is_empty())
 }
 
 fn get_status() -> ExtProgress {
@@ -1107,15 +1138,11 @@ fn find_log_statement(
     file: &str,
     lineno: usize,
     level: StmtLevel,
+    text: &str,
     body: &str,
 ) -> UniquePtr<FindLogResult> {
     let log_matcher = LOG_MATCHER.read().unwrap();
-    let log_ref = LogRefBuilder::new()
-        .with_file(if file.is_empty() { None } else { Some(file) })
-        .with_lineno(if file.is_empty() { None } else { Some(lineno) })
-        .with_log_level(Some(level.into()))
-        .with_body(Some(body))
-        .build(body);
+    let log_ref = log_ref_for(file, lineno, level, text, body);
 
     if let Some(LogMapping {
         variables,
@@ -1170,18 +1197,21 @@ fn find_log_statement_json(
     file: &str,
     lineno: usize,
     level: StmtLevel,
+    text: &str,
     body: &str,
     options: &FindLogOptions,
     arena: Pin<&mut ffi::char_arena>,
 ) -> FindLogResultJson {
     let log_matcher = LOG_MATCHER.read().unwrap();
-    match_log_statement_json(&log_matcher, file, lineno, level, body, options, arena)
+    let log_ref = log_ref_for(file, lineno, level, text, body);
+    match_log_statement_json(&log_matcher, &log_ref, options, arena)
 }
 
 fn try_find_log_statement_json(
     file: &str,
     lineno: usize,
     level: StmtLevel,
+    text: &str,
     body: &str,
     options: &FindLogOptions,
     arena: Pin<&mut ffi::char_arena>,
@@ -1192,7 +1222,8 @@ fn try_find_log_statement_json(
         return FindLogResultJson::not_found();
     };
     *busy = false;
-    match_log_statement_json(&log_matcher, file, lineno, level, body, options, arena)
+    let log_ref = log_ref_for(file, lineno, level, text, body);
+    match_log_statement_json(&log_matcher, &log_ref, options, arena)
 }
 
 impl FindLogResultJson {
@@ -1238,27 +1269,22 @@ impl FindLogResultJson {
 
 fn match_log_statement_json(
     log_matcher: &LogMatcher,
-    file: &str,
-    lineno: usize,
-    level: StmtLevel,
-    body: &str,
+    log_ref: &LogRef,
     options: &FindLogOptions,
     arena: Pin<&mut ffi::char_arena>,
 ) -> FindLogResultJson {
-    let log_ref = log_ref_for(file, lineno, level, body);
-
     // Only the statement is found here; its values are extracted after, and
     // only when asked for, from the message and the statement's id.
-    let Some(found) = log_matcher.match_statement(&log_ref, options.fallback) else {
+    let Some(found) = log_matcher.match_statement(log_ref, options.fallback) else {
         return FindLogResultJson::not_found();
     };
     let Some(src_ref) = log_matcher.statement(found.id) else {
         return FindLogResultJson::not_found();
     };
     let variables = options.extract_variables.then(|| {
-        // The statement just matched the body, so it produced some of it.
+        // The statement just matched the message, so it produced some of it.
         log_matcher
-            .extract_variables(found.id, log_ref.body())
+            .extract_variables_in(&found, log_ref)
             .unwrap_or_default()
     });
     let level = if found.explains_message {
@@ -1279,6 +1305,7 @@ fn match_log_statement_json(
 
 fn find_log_statement_by_schema_json(
     schema: &str,
+    text: &str,
     body: &str,
     options: &FindLogOptions,
     arena: Pin<&mut ffi::char_arena>,
@@ -1292,7 +1319,8 @@ fn find_log_statement_by_schema_json(
         return FindLogResultJson::not_found();
     };
     let variables = if options.extract_variables {
-        let Some(variables) = log_matcher.extract_variables(id, body) else {
+        let log_ref = log_ref_for("", 0, StmtLevel::unknown, text, body);
+        let Some(variables) = log_matcher.extract_variables_by_id(id, &log_ref) else {
             return FindLogResultJson::not_found();
         };
         Some(variables)

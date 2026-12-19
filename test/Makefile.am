@@ -347,6 +347,8 @@ dist_noinst_DATA = \
 	log2src/java/com/example/net/Server.java \
 	log2src/java/java-example.0 \
 	log2src/java/java-spread.0 \
+	log2src/java-header/com/example/Boot.java \
+	log2src/java-header/java-header.0 \
 	frame-src/com/foo/H.java \
 	frame-src/com/foo/Rec.java \
 	log2src/java-multiline/com/example/Job.java \

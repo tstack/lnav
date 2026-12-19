@@ -365,6 +365,7 @@ all_logs_vtab::added_statements_match(
             lnav_rs_ext::to_rust_str(values.lvv_src_file_value),
             src_lineno(values),
             to_stmt_level(level),
+            lnav_rs_ext::to_rust_str(sbr.to_string_fragment()),
             lnav_rs_ext::to_rust_str(body_sf),
             parts);
     } catch (const rust::Error& e) {
@@ -396,12 +397,17 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
     try {
         auto file_rust_str
             = lnav_rs_ext::to_rust_str(values.lvv_src_file_value);
+        // All of the message too, since a statement can have written the
+        // header that the format read along with the body, like a
+        // printf("%s:INFO:...", now).
+        auto text_str = lnav_rs_ext::to_rust_str(sbr.to_string_fragment());
         auto body_str = lnav_rs_ext::to_rust_str(body_sf);
 
         auto res = busy != nullptr
             ? lnav_rs_ext::try_find_log_statement_json(file_rust_str,
                                                        lineno,
                                                        to_stmt_level(level),
+                                                       text_str,
                                                        body_str,
                                                        parts,
                                                        arena,
@@ -409,6 +415,7 @@ all_logs_vtab::find_statement(const shared_buffer_ref& sbr,
             : lnav_rs_ext::find_log_statement_json(file_rust_str,
                                                    lineno,
                                                    to_stmt_level(level),
+                                                   text_str,
                                                    body_str,
                                                    parts,
                                                    arena);
@@ -456,6 +463,7 @@ all_logs_vtab::find_statement_by_schema(
     try {
         auto res = lnav_rs_ext::find_log_statement_by_schema_json(
             lnav_rs_ext::to_rust_str(schema),
+            lnav_rs_ext::to_rust_str(sbr.to_string_fragment()),
             lnav_rs_ext::to_rust_str(body_sf),
             parts,
             arena);
