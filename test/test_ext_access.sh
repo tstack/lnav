@@ -101,7 +101,7 @@ exec_with_effects() {
 }
 
 rm -f ext_access_effects.out ext_access_effects.csv ext_access_effects.sql \
-    ext_access_attach.db ext_access_late.db
+    ext_access_attach.db ext_access_late.db ext_access_tmp_late.db
 # commands are checked against the allowed effects, also when run by :eval
 exec_with_effects "read, output" $';SELECT count(*) AS n FROM lnav_view_filters\n:write-csv-to -\n'
 exec_with_effects "read, output" $':filter-out GET\n'
@@ -143,7 +143,10 @@ exec_with_effects "none" $';SELECT count(*) AS n FROM lnav_view_filters\n:write-
 # a database file that lnav finds while a limited request runs is still
 # attached, since lnav does that itself
 exec_with_effects "none" $':open ext_access_late*.db\n'
-sqlite3 ext_access_late.db 'CREATE TABLE late_tbl (a)'
+# build the database under a name the glob does not match and move it into
+# place, so lnav never sees it while it is still empty
+sqlite3 ext_access_tmp_late.db 'CREATE TABLE late_tbl (a)'
+mv ext_access_tmp_late.db ext_access_late.db
 exec_with_effects "read,output,view" $':rebuild\n;SELECT name FROM pragma_database_list\n:write-csv-to -\n'
 
 # An X-Lnav- header lnav doesn't know (from a later version, or misspelled), or a value it
