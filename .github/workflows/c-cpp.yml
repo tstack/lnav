@@ -93,6 +93,17 @@ jobs:
           tshark
           tzdata-legacy
           zlib1g-dev
+      - name: unconfine tshark
+        # The AppArmor profile for tshark blocks reading the test captures.
+        run: |
+          sudo aa-status | grep -i tshark || echo "no tshark profile loaded"
+          for p in /etc/apparmor.d/*tshark*; do
+            if test -f "$p"; then
+              echo "unloading $p"
+              sudo apparmor_parser -R "$p" || true
+            fi
+          done
+          sudo aa-status | grep -i tshark || echo "no tshark profile loaded"
       - name: Install python packages
         run: pipx install check-jsonschema
       - name: ulimit
