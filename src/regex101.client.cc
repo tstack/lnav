@@ -55,23 +55,37 @@ get_entry_handlers()
             .for_field(&unit_test::ut_description),
         yajlpp::property_handler("testString")
             .for_field(&unit_test::ut_test_string),
+        yajlpp::property_handler("compareString")
+            .for_field(&unit_test::ut_compare_string),
         yajlpp::property_handler("target").for_field(&unit_test::ut_target),
         yajlpp::property_handler("criteria")
             .with_enum_values(CRITERIA_ENUM)
             .for_field(&unit_test::ut_criteria),
     };
 
+    static const json_path_container TEST_STRING_HANDLERS = {
+        yajlpp::property_handler("name").for_field(&test_string::ts_name),
+        yajlpp::property_handler("value").for_field(&test_string::ts_value),
+        yajlpp::property_handler("disabled")
+            .for_field(&test_string::ts_disabled),
+    };
+
     static const typed_json_path_container<entry> retval = {
-        yajlpp::property_handler("dateCreated")
-            .for_field(&entry::e_date_created),
+        yajlpp::property_handler("preferredEditorMode")
+            .for_field(&entry::e_editor_mode),
         yajlpp::property_handler("regex").for_field(&entry::e_regex),
-        yajlpp::property_handler("testString").for_field(&entry::e_test_string),
+        yajlpp::property_handler("testStrings#")
+            .for_field(&entry::e_test_strings)
+            .with_children(TEST_STRING_HANDLERS),
         yajlpp::property_handler("flags").for_field(&entry::e_flags),
         yajlpp::property_handler("delimiter").for_field(&entry::e_delimiter),
         yajlpp::property_handler("flavor").for_field(&entry::e_flavor),
         yajlpp::property_handler("unitTests#")
             .for_field(&entry::e_unit_tests)
             .with_children(UNIT_TEST_HANDLERS),
+        yajlpp::property_handler("substitution")
+            .for_field(&entry::e_substitution),
+        yajlpp::property_handler("extraction").for_field(&entry::e_extraction),
         yajlpp::property_handler("permalinkFragment")
             .for_field(&entry::e_permalink_fragment),
     };
@@ -83,7 +97,7 @@ static const typed_json_path_container<upsert_response>&
 get_response_handlers()
 {
     static const typed_json_path_container<upsert_response> retval = {
-        yajlpp::property_handler("deleteCode")
+        yajlpp::property_handler("permalinkDeleteCode")
             .for_field(&upsert_response::cr_delete_code),
         yajlpp::property_handler("permalinkFragment")
             .for_field(&upsert_response::cr_permalink_fragment),
@@ -95,7 +109,7 @@ get_response_handlers()
 }
 
 static const std::filesystem::path REGEX101_BASE_URL
-    = "https://regex101.com/api/regex";
+    = "https://regex101.com/api/workspace";
 static const char* USER_AGENT = "lnav/" PACKAGE_VERSION;
 
 Result<upsert_response, lnav::console::user_message>
@@ -127,7 +141,7 @@ upsert(entry& en)
 
     auto response = perform_res.unwrap();
     auto resp_code = cr.get_response_code();
-    if (resp_code != 200) {
+    if (resp_code != 200 && resp_code != 201) {
         return Err(lnav::console::user_message::error(
                        "unable to create entry on regex101.com")
                        .with_reason(attr_line_t()
@@ -180,7 +194,7 @@ static const typed_json_path_container<retrieve_entity> RETRIEVE_ENTITY_HANDLERS
 };
 
 retrieve_result_t
-retrieve(const std::string& permalink)
+retrieve(const std::string& permalink, std::optional<int32_t> version)
 {
     auto entry_url = REGEX101_BASE_URL / permalink;
     curl_request entry_req(entry_url.string());
@@ -237,14 +251,22 @@ retrieve(const std::string& permalink)
 
     auto entry_value = parse_res.unwrap();
 
-    auto latest_version = entry_value.re_versions
-        | lnav::itertools::map(&retrieve_version::rv_version)
-        | lnav::itertools::max();
-    if (!latest_version) {
-        return no_entry{};
+    auto versions = entry_value.re_versions
+        | lnav::itertools::map(&retrieve_version::rv_version);
+    if (version) {
+        if (std::find(versions.begin(), versions.end(), version.value())
+            == versions.end())
+        {
+            return no_entry{};
+        }
+    } else {
+        version = versions | lnav::itertools::max();
+        if (!version) {
+            return no_entry{};
+        }
     }
 
-    auto version_url = entry_url / fmt::to_string(latest_version.value());
+    auto version_url = entry_url / fmt::to_string(version.value());
     curl_request version_req(version_url.string());
 
     curl_easy_setopt(version_req, CURLOPT_URL, version_req.get_name().c_str());
@@ -295,7 +317,7 @@ static const typed_json_path_container<delete_entity> DELETE_ENTITY_HANDLERS = {
 Result<void, lnav::console::user_message>
 delete_entry(const std::string& delete_code)
 {
-    curl_request cr(REGEX101_BASE_URL.string());
+    curl_request cr((REGEX101_BASE_URL / "").string());
     delete_entity entity{delete_code};
     auto entity_json = DELETE_ENTITY_HANDLERS.to_string(entity);
 
@@ -321,7 +343,7 @@ delete_entry(const std::string& delete_code)
 
     auto response = perform_res.unwrap();
     auto resp_code = cr.get_response_code();
-    if (resp_code != 200) {
+    if (resp_code != 200 && resp_code != 204) {
         return Err(lnav::console::user_message::error(
                        "unable to delete entry on regex101.com")
                        .with_reason(attr_line_t()
@@ -345,7 +367,9 @@ bool
 unit_test::operator==(const unit_test& rhs) const
 {
     return ut_description == rhs.ut_description
-        && ut_test_string == rhs.ut_test_string && ut_target == rhs.ut_target
+        && ut_test_string == rhs.ut_test_string
+        && ut_compare_string == rhs.ut_compare_string
+        && ut_target == rhs.ut_target
         && ut_criteria == rhs.ut_criteria;
 }
 
@@ -356,9 +380,22 @@ unit_test::operator!=(const unit_test& rhs) const
 }
 
 bool
+test_string::operator==(const test_string& rhs) const
+{
+    return ts_name == rhs.ts_name && ts_value == rhs.ts_value
+        && ts_disabled == rhs.ts_disabled;
+}
+
+bool
+test_string::operator!=(const test_string& rhs) const
+{
+    return !(rhs == *this);
+}
+
+bool
 entry::operator==(const entry& rhs) const
 {
-    return e_regex == rhs.e_regex && e_test_string == rhs.e_test_string
+    return e_regex == rhs.e_regex && e_test_strings == rhs.e_test_strings
         && e_flavor == rhs.e_flavor && e_unit_tests == rhs.e_unit_tests;
 }
 

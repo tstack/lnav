@@ -964,6 +964,9 @@ struct subcmd_format_t {
         }
 
         auto upsert_res = regex101::client::upsert(entry);
+        if (upsert_res.isErr()) {
+            return {upsert_res.unwrapErr()};
+        }
         auto upsert_info = upsert_res.unwrap();
 
         if (get_meta_res.is<lnav::session::regex101::no_entry>()) {

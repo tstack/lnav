@@ -37,6 +37,7 @@
 #include "log_format_ext.hh"
 #include "pcrepp/pcre2pp.hh"
 #include "regex101.client.hh"
+#include "scn/scan.h"
 #include "session_data.hh"
 #include "yajlpp/yajlpp.hh"
 
@@ -117,6 +118,16 @@ regex101::import(const std::string& url,
     }
 
     auto permalink = md[1]->to_string();
+    std::optional<int32_t> version;
+    if (md[2]) {
+        auto scan_res = scn::scan_value<int32_t>(md[2]->to_string_view());
+        if (!scan_res) {
+            return Err(lnav::console::user_message::error(
+                attr_line_t("invalid version in regex101.com URL: ")
+                    .append(lnav::roles::file(url))));
+        }
+        version = scan_res->value();
+    }
 
     auto format_filename = existing_format
         ? fmt::format(FMT_STRING("{}.regex101-{}.json"), name, permalink)
@@ -134,7 +145,7 @@ regex101::import(const std::string& url,
                        .with_help("delete the existing file to continue"));
     }
 
-    auto retrieve_res = regex101::client::retrieve(permalink);
+    auto retrieve_res = regex101::client::retrieve(permalink, version);
     if (retrieve_res.is<lnav::console::user_message>()) {
         return Err(retrieve_res.get<lnav::console::user_message>());
     }
@@ -231,15 +242,34 @@ regex101::import(const std::string& url,
             format_map.gen("sample");
             {
                 yajlpp_array sample_array(gen);
+                std::set<std::string> seen_lines;
 
-                if (!entry.e_test_string.empty()) {
+                // Unit tests can carry a description, so a test string that
+                // is also a unit test is left to the unit test loop below.
+                for (const auto& ut : entry.e_unit_tests) {
+                    seen_lines.insert(rtrim(ut.ut_test_string));
+                }
+                for (const auto& ts : entry.e_test_strings) {
+                    if (ts.ts_disabled || ts.ts_value.empty()) {
+                        continue;
+                    }
+                    if (!seen_lines.insert(rtrim(ts.ts_value)).second) {
+                        continue;
+                    }
+
                     yajlpp_map elem_map(gen);
 
                     elem_map.gen("line");
-                    elem_map.gen(rtrim(entry.e_test_string));
+                    elem_map.gen(rtrim(ts.ts_value));
                 }
+                std::set<std::string> emitted_unit_tests;
                 for (const auto& ut : entry.e_unit_tests) {
                     if (ut.ut_test_string.empty()) {
+                        continue;
+                    }
+                    if (!emitted_unit_tests.insert(rtrim(ut.ut_test_string))
+                             .second)
+                    {
                         continue;
                     }
 
@@ -318,12 +348,23 @@ regex101::patch(const external_log_format* format,
                 }
             }
 
+            auto candidates = entry.e_test_strings
+                | lnav::itertools::filter_out(
+                                  [](const regex101::client::test_string& ts) {
+                                      return ts.ts_disabled;
+                                  })
+                | lnav::itertools::map(
+                                  [](const regex101::client::test_string& ts) {
+                                      regex101::client::unit_test retval;
+
+                                      retval.ut_test_string = ts.ts_value;
+                                      return retval;
+                                  });
+            candidates.insert(candidates.end(),
+                              entry.e_unit_tests.begin(),
+                              entry.e_unit_tests.end());
             auto new_samples
-                = entry.e_unit_tests
-                | lnav::itertools::prepend(regex101::client::unit_test{
-                    "",
-                    entry.e_test_string,
-                })
+                = candidates
                 | lnav::itertools::filter_out([&format](const auto& ut) {
                       if (ut.ut_test_string.empty()) {
                           return true;
@@ -380,8 +421,11 @@ regex101::convert_format_pattern(
 
     en.e_regex = pattern->p_pcre.pp_value->get_pattern();
     for (const auto& sample : format->elf_samples) {
-        if (en.e_test_string.empty()) {
-            en.e_test_string = sample.s_line.pp_value;
+        if (en.e_test_strings.empty()) {
+            regex101::client::test_string ts;
+
+            ts.ts_value = sample.s_line.pp_value;
+            en.e_test_strings.emplace_back(ts);
         } else {
             regex101::client::unit_test ut;
 

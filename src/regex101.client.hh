@@ -30,6 +30,8 @@
 #ifndef regex101_client_hh
 #define regex101_client_hh
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,21 +50,33 @@ struct unit_test {
 
     std::string ut_description;
     std::string ut_test_string;
-    std::string ut_target{"REGEX"};
+    std::string ut_compare_string;
+    std::string ut_target{"regex"};
     criteria ut_criteria{criteria::DOES_MATCH};
 
     bool operator==(const unit_test& rhs) const;
     bool operator!=(const unit_test& rhs) const;
 };
 
+struct test_string {
+    std::string ts_name;
+    std::string ts_value;
+    bool ts_disabled{false};
+
+    bool operator==(const test_string& rhs) const;
+    bool operator!=(const test_string& rhs) const;
+};
+
 struct entry {
-    std::string e_date_created;
+    std::string e_editor_mode{"match"};
     std::string e_regex;
-    std::string e_test_string;
+    std::vector<test_string> e_test_strings;
     std::string e_flags{"gs"};
     std::string e_delimiter{"/"};
     std::string e_flavor{"pcre"};
     std::vector<unit_test> e_unit_tests;
+    std::string e_substitution;
+    std::string e_extraction;
     std::optional<std::string> e_permalink_fragment;
 
     bool operator==(const entry& rhs) const;
@@ -82,7 +96,14 @@ struct no_entry {};
 using retrieve_result_t
     = mapbox::util::variant<entry, no_entry, lnav::console::user_message>;
 
-retrieve_result_t retrieve(const std::string& permalink);
+/**
+ * Retrieve an entry from regex101.com.
+ *
+ * @param permalink The permalink fragment of the entry.
+ * @param version The version to retrieve or nullopt for the latest version.
+ */
+retrieve_result_t retrieve(const std::string& permalink,
+                           std::optional<int32_t> version = std::nullopt);
 
 Result<void, lnav::console::user_message> delete_entry(
     const std::string& delete_code);
