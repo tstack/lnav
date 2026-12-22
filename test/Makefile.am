@@ -444,6 +444,8 @@ dist_noinst_DATA = \
 	logfile_metrics_quoted.csv \
 	logfile_metrics_textonly.csv \
 	logfile_metrics_unordered.csv \
+	logfile_mixed_times_json2.json \
+	logfile_mixed_times_json3.json \
 	logfile_json_metrics.json \
 	logfile_json_metrics_auto.json \
 	logfile_json_metrics_duration.json \
@@ -522,6 +524,7 @@ dist_noinst_DATA = \
 	logfile_w3c.6 \
 	logfile_w3c_big.0 \
 	logfile_win_events_ansi.csv \
+	logfile_win_events_mixed_times.csv \
 	logfile_win_events_csv.0 \
 	logfile_win_events_extras.csv \
 	logfile_win_events_extras_quotes.csv \
@@ -779,6 +782,7 @@ distclean-local:
 	$(RM_V)rm -rf sessions
 	$(RM_V)rm -rf cfg
 	$(RM_V)rm -rf file-tz
+	$(RM_V)rm -rf sql-file-tz
 	$(RM_V)rm -rf tmp
 	$(RM_V)rm -rf piper-tmp
 	$(RM_V)rm -rf rotmp

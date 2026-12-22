@@ -1,0 +1,4 @@
+{"ts": "2026-04-20T10:04:03", "lvl": 0, "msg": "message 0", "cl": "com.example.foo"}
+{"ts": "2026-04-20T10:04:02", "lvl": 0, "msg": "message 1", "cl": "com.example.foo"}
+{"ts": "2026-04-20T10:04:01", "lvl": 0, "msg": "message 2", "cl": "com.example.foo"}
+{"ts": "2026-04-20T10:05:00", "lvl": 0, "msg": "message 3", "cl": "com.example.foo"}

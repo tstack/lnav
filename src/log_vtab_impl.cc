@@ -1288,23 +1288,50 @@ vt_column(sqlite3_vtab_cursor* cur, sqlite3_context* ctx, int col)
                         if (ll->is_time_skewed()) {
                             vc->extract_msg(vt, lf, ll, line_number);
 
-                            // The format might not have marked where the
-                            // timestamp is, so check before reading from it.
-                            const auto& sbr = vc->line_values.lvv_sbr;
-                            const auto time_range = find_string_attr_range(
-                                vc->attrs, &L_TIMESTAMP);
-                            const auto time_end = time_range.lr_end == -1
-                                ? (int) sbr.length()
-                                : time_range.lr_end;
+                            // The message can be a rendering of the original
+                            // line, with a timestamp that is already in local
+                            // time, so prefer the timestamp from the file.
+                            const auto& values = vc->line_values;
+                            const auto& sbr = values.lvv_sbr;
+                            auto ts_sf = values.lvv_time_value;
                             struct timeval actual_tv;
                             struct exttm tm;
 
-                            if (time_range.is_valid()
-                                && time_range.lr_start <= time_end
-                                && time_end <= (int) sbr.length()
+                            if (!ts_sf && values.lvv_time_exttm
+                                && values.lvv_time_exttm->et_flags
+                                    & ETF_MACHINE_ORIENTED)
+                            {
+                                // A numeric timestamp, converted to local time
+                                // when the message was parsed.
+                                const auto& et = *values.lvv_time_exttm;
+
+                                actual_tv.tv_sec = tm2sec(&et.et_tm);
+                                actual_tv.tv_usec = et.et_nsec / 1000;
+                                sql_strftime(buffer, sizeof(buffer), actual_tv);
+                            } else if (!ts_sf) {
+                                // The format might not have marked where the
+                                // timestamp is, so check before reading from
+                                // it.
+                                const auto time_range = find_string_attr_range(
+                                    vc->attrs, &L_TIMESTAMP);
+                                const auto time_end = time_range.lr_end == -1
+                                    ? (int) sbr.length()
+                                    : time_range.lr_end;
+
+                                if (time_range.is_valid()
+                                    && time_range.lr_start <= time_end
+                                    && time_end <= (int) sbr.length())
+                                {
+                                    ts_sf = string_fragment::from_byte_range(
+                                        sbr.get_data(),
+                                        time_range.lr_start,
+                                        time_end);
+                                }
+                            }
+                            if (ts_sf
                                 && lf->get_time_scanner().scan(
-                                    sbr.get_data() + time_range.lr_start,
-                                    time_end - time_range.lr_start,
+                                    ts_sf->data(),
+                                    ts_sf->length(),
                                     lf->get_format_ptr()
                                         ->get_timestamp_formats(),
                                     &tm,
