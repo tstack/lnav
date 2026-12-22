@@ -1402,6 +1402,8 @@ public:
 
     uint32_t length() const { return this->sk_length; }
 
+    bool empty() const { return this->sk_length == 0; }
+
 private:
     static constexpr uint32_t INVALID_LENGTH = UINT32_MAX;
 

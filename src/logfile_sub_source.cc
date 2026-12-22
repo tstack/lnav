@@ -2499,7 +2499,7 @@ logfile_sub_source::rebuild_index(std::optional<ui_clock::time_point> deadline)
             || retval.rr_change == rebuild_change::partial_rebuild
             || this->lss_filtered_index.size() != filt_start_rows)
         {
-            this->record_index_change(filt_start_rows);
+            this->record_index_change(vis_line_t(filt_start_rows));
         }
 
         this->lss_indexing_in_progress = false;
@@ -3015,7 +3015,7 @@ logfile_sub_source::text_filters_changed()
         log_debug("skipping update since in the middle of force rebuild");
         // The generation changed, so record it: anything keyed by the change
         // log must not assume the old rows are still valid.
-        this->record_index_change(0);
+        this->record_index_change(0_vl);
         return;
     }
 
@@ -3124,7 +3124,7 @@ logfile_sub_source::text_filters_changed()
     }
 
     this->update_regions(0);
-    this->record_index_change(0);
+    this->record_index_change(0_vl);
 
     if (this->lss_index_delegate != nullptr) {
         this->lss_index_delegate->index_complete(*this);
@@ -3153,7 +3153,7 @@ logfile_sub_source::text_view_details() const
 }
 
 void
-logfile_sub_source::record_index_change(size_t from_row)
+logfile_sub_source::record_index_change(vis_line_t from_row)
 {
     this->lss_index_change_seq += 1;
     this->lss_index_changes.push_back(index_change{

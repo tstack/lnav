@@ -412,6 +412,15 @@ run_cap_test ${lnav_test} -n \
     -c ':write-csv-to -' \
     ${test_dir}/logfile_json_metrics.json
 
+# The samples at the same time are one message, in the LOG view and all_logs,
+# so the thread tables count them once; a format without a thread field has
+# them under a NULL thread_id, as in all_logs.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT (SELECT count(*) FROM all_logs) AS messages, (SELECT group_concat(quote(thread_id) || '=' || total) FROM all_thread_ids) AS threads, (SELECT group_concat(quote(thread_id) || '=' || total) FROM all_thread_opids) AS thread_opids, (SELECT count(*) FROM all_thread_ids WHERE thread_id = '') AS empty_eq" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_json_metrics.json
+
 run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     -c ";SELECT * FROM lnav_format_metrics WHERE format LIKE 'test_json_metrics%'" \

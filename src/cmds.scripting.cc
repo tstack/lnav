@@ -38,6 +38,8 @@
 #include <string_view>
 #include <vector>
 
+#include <sys/stat.h>
+
 #include "cmds.hh"
 
 #include "apps.cfg.hh"
@@ -1280,8 +1282,15 @@ execute_external_command(::rust::String rs_src,
          scope_id,
          &id_note,
          &ms_since](auto& mlooper) {
+            // Everything the script logs is one operation, so its lines
+            // (the commands, the SQL and their times, the output's size)
+            // can be told from the user's and from other requests'.
+            static auto op = lnav_operation{"external_request"};
+            auto op_guard = lnav_opid_guard::internal(op);
             req->er_started.store(true);
-            log_debug("executing remote command from: %s", src.c_str());
+            log_info("executing external request%s from: %s",
+                     id_note.c_str(),
+                     src.c_str());
             // What lnav reports to pollers while the script runs (the bottom
             // status bar's progress) names the request.
             auto rsg = lnav::foreground_progress::request_scope{scope_id};
@@ -1421,8 +1430,24 @@ execute_external_command(::rust::String rs_src,
             } else {
                 fseek(ec_out.first, 0, SEEK_SET);
                 retval->status = me.me_last_result;
-                retval->content_type = fmt::to_string(ec.get_output_format());
+                auto content_type = fmt::to_string(ec.get_output_format());
+                retval->content_type = content_type;
                 retval->content_fd = dup(fileno(ec_out.first));
+                // The output's size, for telling which requests are large
+                // and frequent: nothing else records it, the file is sent
+                // as it is.
+                struct stat st;
+                fflush(ec_out.first);
+                auto out_size = fstat(fileno(ec_out.first), &st) == 0
+                    ? static_cast<long long>(st.st_size)
+                    : -1LL;
+                log_info("external request%s: %lld bytes of %s in %lld ms "
+                         "(waited %lld ms)",
+                         id_note.c_str(),
+                         out_size,
+                         content_type.c_str(),
+                         static_cast<long long>(ms_since(started)),
+                         static_cast<long long>(waited_ms));
             }
             ec.ec_local_vars.pop();
         });

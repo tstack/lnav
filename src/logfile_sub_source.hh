@@ -861,7 +861,7 @@ public:
     struct index_change {
         uint64_t ic_seq;
         uint32_t ic_generation;
-        size_t ic_from_row;
+        vis_line_t ic_from_row;
         size_t ic_row_count;
     };
 
@@ -885,7 +885,7 @@ public:
     uint64_t lss_notes_seq{0};
     std::deque<index_change> lss_index_changes;
 
-    void record_index_change(size_t from_row);
+    void record_index_change(vis_line_t from_row);
 
     void quiesce();
 

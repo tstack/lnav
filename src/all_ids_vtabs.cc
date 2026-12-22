@@ -651,8 +651,12 @@ CREATE TABLE lnav_db.all_thread_ids (
             {
                 std::vector<std::string> keys;
                 auto add_key = [&keys](sqlite3_value* val) {
+                    // The messages without a thread are filed under the
+                    // empty key, but their row's thread_id is NULL, which
+                    // neither `= NULL` nor `= ''` matches.
                     if (val == nullptr
-                        || sqlite3_value_type(val) == SQLITE_NULL)
+                        || sqlite3_value_type(val) == SQLITE_NULL
+                        || sqlite3_value_bytes(val) == 0)
                     {
                         return;
                     }
@@ -773,7 +777,13 @@ CREATE TABLE lnav_db.all_thread_ids (
         const auto& row = *vc.c_iter;
         switch (col) {
             case 0: {
-                to_sqlite(ctx, row.titp_thread_id);
+                // The messages without a thread have NULL, as in all_logs
+                // and all_thread_opids.
+                if (row.titp_thread_id.empty()) {
+                    sqlite3_result_null(ctx);
+                } else {
+                    to_sqlite(ctx, row.titp_thread_id);
+                }
                 break;
             }
             case 1: {
@@ -949,8 +959,18 @@ CREATE TABLE lnav_db.all_thread_opids (
                     }
                 }
 
+                const auto same_row
+                    = last_row && tid == last_tid && opid == last_opid;
+                // A metrics log's samples at the same time and in the same
+                // thread are one message, as in all_thread_ids.
+                if (same_row && format->lf_is_metric && line > 0
+                    && is_metric_sibling(*(ll - 1), *ll))
+                {
+                    continue;
+                }
+
                 uint32_t row_index;
-                if (last_row && tid == last_tid && opid == last_opid) {
+                if (same_row) {
                     row_index = last_row.value();
                 } else {
                     auto tid_sk = string_key::from(tid);

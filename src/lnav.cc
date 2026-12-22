@@ -1237,12 +1237,14 @@ struct refresh_status_bars {
         // the same thing as the view.
         update_compact_status(*this->rsb_top_source, can_draw_views);
         for (auto& sc : lnav_data.ld_status) {
-            sc.do_update();
+            if (sc.do_update()) {
+                prompt.p_editor.set_needs_update();
+            }
         }
         if (!workers_own_files) {
             breadcrumb_view->do_update();
         }
-        lnav::prompt::get().p_editor.do_update();
+        prompt.p_editor.do_update();
         if (handle_winch(this->rsb_screen)) {
             layout_views();
             if (!workers_own_files) {
@@ -2391,27 +2393,35 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
         }
         if (lnav_data.ld_doc_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_doc_view);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_example_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_example_view);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_preview_view[0].do_update()) {
             updated_views.emplace_back(&lnav_data.ld_preview_view[0]);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_preview_view[1].do_update()) {
             updated_views.emplace_back(&lnav_data.ld_preview_view[1]);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_spectro_details_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_spectro_details_view);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_timeline_details_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_timeline_details_view);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_progress_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_progress_view);
+            prompt.p_editor.set_needs_update();
         }
         if (lnav_data.ld_user_message_view.do_update()) {
             updated_views.emplace_back(&lnav_data.ld_user_message_view);
+            prompt.p_editor.set_needs_update();
         }
         if (ui_now >= next_status_update_time
             || lnav_data.ld_status[LNS_FILTER].get_needs_update())
@@ -2487,7 +2497,7 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                             lnav::ext::log_index_change{
                                 ic.ic_seq,
                                 ic.ic_generation,
-                                ic.ic_from_row,
+                                static_cast<uint64_t>(ic.ic_from_row),
                                 ic.ic_row_count,
                             });
                     }

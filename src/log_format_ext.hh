@@ -713,6 +713,12 @@ public:
         // must outlive the iter returned by `finalize_line`.
         char lfi_synth_opid_buf[hasher::STRING_SIZE];
         bool lfi_terminated{true};
+        /**
+         * False for a metrics log's sample at the same time, and in the
+         * same thread, as the line before it (count_metric_line()): the
+         * thread maps count them once.
+         */
+        bool lfi_counted{true};
     };
 
     /**

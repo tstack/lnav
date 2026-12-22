@@ -1,0 +1,10 @@
+                 SELECT foo IS NOT NULL
+     sql_keyword ------
+       sql_ident        ---
+     sql_keyword            --
+     sql_keyword               ---
+     sql_keyword                   ----
+Formatted:
+SELECT
+    foo IS NOT NULL
+Cursor offset: 26

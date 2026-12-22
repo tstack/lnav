@@ -731,9 +731,23 @@ DISTCLEANFILES = \
 	ext_access_*.status \
 	ext_access_page.html \
 	ext_access_theme.css \
+	ext_access_hide.lnav \
+	ext_access_echo_file.lnav \
 	exported-session.0.lnav \
 	exported-sh-session.0.lnav \
 	exported-stdin-session.0.lnav \
+	exported-zoned-session.0.lnav \
+	exported-format-tags-session.0.lnav \
+	breakpoint-src.log \
+	fingerprint-java.log \
+	hide-stmt-orig.java \
+	hide-stmt-moved.java \
+	hide-stmt-changed.java \
+	scripts-fail.lnav \
+	log2src-tail.0 \
+	log2src-tail.0.more \
+	log2src-tail.1 \
+	log2src-tail.1.more \
 	hw.txt \
 	hw2.txt \
 	reload_test.0 \
@@ -800,6 +814,7 @@ distclean-local:
 	$(RM_V)rm -rf piper-config
 	$(RM_V)rm -rf nested
 	$(RM_V)rm -rf test-config
+	$(RM_V)rm -rf hide-stmt-src wrap-stmt-src tail-stmt-src
 	$(RM_V)rm -rf .lnav
 	$(RM_V)rm -rf regex101-home
 	$(RM_V)rm -rf events-home

@@ -406,11 +406,60 @@ fn do_static(request: &Request) -> Response {
     }
 }
 
+/// Headers whose values are credentials: the API key, the session cookie.
+const SECRET_HEADERS: [&str; 3] = ["x-api-key", "cookie", "authorization"];
+
+/// Query parameters whose values are credentials: the login's one-time password.
+const SECRET_PARAMS: [&str; 1] = ["otp"];
+
+/// What the log shows in place of a credential.
+const REDACTED: &str = "<redacted>";
+
+/// The URL with the values of its credential parameters ([SECRET_PARAMS]) replaced.
+fn loggable_url(raw_url: &str) -> String {
+    let Some((path, query)) = raw_url.split_once('?') else {
+        return raw_url.to_string();
+    };
+    let params: Vec<String> = query
+        .split('&')
+        .map(|param| match param.split_once('=') {
+            Some((name, _)) if SECRET_PARAMS.contains(&name.to_ascii_lowercase().as_str()) => {
+                format!("{}={}", name, REDACTED)
+            }
+            _ => param.to_string(),
+        })
+        .collect();
+    format!("{}?{}", path, params.join("&"))
+}
+
+/// A request as the log shows it, without its credentials ([SECRET_HEADERS], [SECRET_PARAMS]):
+/// the debug log is shared in bug reports, and a header's value is only base64.
+fn loggable_request(request: &Request) -> String {
+    let headers: Vec<String> = request
+        .headers()
+        .map(|(name, value)| {
+            let shown = if SECRET_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+                REDACTED
+            } else {
+                value
+            };
+            format!("({:?}, {:?})", name, shown)
+        })
+        .collect();
+    format!(
+        "{} {} from {} headers: [{}]",
+        request.method(),
+        loggable_url(request.raw_url()),
+        request.remote_addr(),
+        headers.join(", ")
+    )
+}
+
 pub fn start_server(port: u16, api_key: String) -> Result<u16, Box<dyn Error + Send + Sync>> {
     let (tx, rx) = mpsc::channel();
 
     let server = Server::new((Ipv4Addr::LOCALHOST, port), move |request| {
-        log::info!("request: {:?}", request);
+        log::info!("request: {}", loggable_request(request));
         if request.method() == "GET" && request.url() == "/login" {
             return do_login(request);
         }
@@ -419,12 +468,12 @@ pub fn start_server(port: u16, api_key: String) -> Result<u16, Box<dyn Error + S
             .filter(|&(name, _)| name == "lnav_session_id")
             .next()
         {
-            log::info!("session cookie found: {:?}", session_id);
+            log::info!("session cookie found");
             if !SESSIONS.lock().unwrap().contains(session_id) {
-                log::info!("session cookie not found");
+                log::info!("session cookie unknown");
                 return Response::empty_400().with_status_code(401);
             }
-            log::info!("session cookie found");
+            log::info!("session cookie accepted");
         } else {
             let req_api_key = if let Some(hdr) = request.header("X-Api-Key") {
                 hdr

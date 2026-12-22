@@ -243,7 +243,7 @@ cancel_req() {
 # What lnav logs once a request with an ID is registered, so a cancel finds
 # it, and once the request starts running.
 ARRIVED_MSG="sending remote command to main looper"
-STARTED_MSG="executing remote command from"
+STARTED_MSG="executing external request"
 
 # Prints how many lines of lnav's debug log contain the given text.
 count_log() {

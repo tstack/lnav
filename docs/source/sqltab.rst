@@ -865,6 +865,8 @@ all_thread_ids
 The :code:`all_thread_ids` table contains information about all the thread
 identifiers that were found in logs.  Log formats can specify which field
 is a thread identifier with the :code:`thread-id-field` property.
+The messages without a thread have a row with a :code:`NULL`
+:code:`thread_id`, as in :code:`all_logs`.
 The hidden :code:`stmt_fingerprint` column identifies the statements
 logged by this thread across all operations.  See `log_stmt_fingerprints`_.
 

@@ -1262,6 +1262,31 @@ time_rollover::apply(std::chrono::microseconds adjusted,
         + offset;
 }
 
+bool
+log_format::count_metric_line(const std::vector<logline>& dst,
+                              std::optional<string_fragment> tid)
+{
+    if (!this->lf_is_metric) {
+        return true;
+    }
+
+    const auto same_tid = this->lf_metric_tid_line_count == dst.size() - 1
+        && this->lf_metric_tid.has_value() == tid.has_value()
+        && (!tid || tid.value() == this->lf_metric_tid.value());
+    const auto retval = dst.size() < 2 || !same_tid
+        || !is_metric_sibling(dst[dst.size() - 2], dst.back());
+
+    this->lf_metric_tid_line_count = dst.size();
+    if (tid) {
+        this->lf_metric_tid = tid->to_string();
+    } else {
+        this->lf_metric_tid.reset();
+    }
+
+    return retval;
+}
+
+
 void
 log_format::check_for_new_year(std::vector<logline>& dst,
                                exttm etm,
@@ -2232,15 +2257,23 @@ external_log_format::scan_json(std::vector<logline>& dst,
             }
         }
 
+        // A metrics log's samples at the same time are one message.
+        const auto counted = this->count_metric_line(
+            dst,
+            jlu.jlu_tid_frag
+                ? std::make_optional(jlu.jlu_tid_frag->to_frag())
+                : std::nullopt);
         if (jlu.jlu_tid_frag) {
             line_values.lvv_thread_id_value
                 = jlu.jlu_tid_frag->to_frag().to_owned(
                     line_values.lvv_allocator);
             auto tid_iter = sbc.sbc_tids.insert_tid(
                 sbc.sbc_allocator, jlu.jlu_tid_frag.value(), ll.get_time<>());
-            tid_iter->second.titr_level_stats.update_msg_count(
-                ll.get_msg_level());
-        } else {
+            if (counted) {
+                tid_iter->second.titr_level_stats.update_msg_count(
+                    ll.get_msg_level());
+            }
+        } else if (counted) {
             sbc.sbc_tids.add_no_tid(ll.get_time<>(), ll.get_msg_level());
         }
 
@@ -2554,14 +2587,16 @@ external_log_format::finalize_line(logline& new_line,
     sbc.sbc_line_tid = std::nullopt;
     sbc.sbc_line_opid = line_opid;
     if (this->elf_thread_id_field.empty()) {
-        if (in.lfi_terminated) {
+        if (in.lfi_terminated && in.lfi_counted) {
             sbc.sbc_tids.add_no_tid(log_us, level);
         }
     } else if (in.lfi_tid_cap) {
         const auto tid_hf = string_key::from(in.lfi_tid_cap.value());
         auto tid_iter
             = sbc.sbc_tids.insert_tid(sbc.sbc_allocator, tid_hf, log_us);
-        tid_iter->second.titr_level_stats.update_msg_count(level);
+        if (in.lfi_counted) {
+            tid_iter->second.titr_level_stats.update_msg_count(level);
+        }
         sbc.sbc_line_tid = tid_iter->first;
     }
 
@@ -2812,6 +2847,7 @@ external_log_format::scan_tabular(logfile& lf,
         if (last_value_index >= this->elf_value_def_read_order.size()
             || this->tlf_suspended_state.has_value())
         {
+            lfi.lfi_counted = this->count_metric_line(dst, lfi.lfi_tid_cap);
             auto opid_iter_opt = this->finalize_line(dst.back(), lfi, sbc);
 
             if (opid_iter_opt) {
@@ -3153,6 +3189,7 @@ external_log_format::scan(logfile& lf,
                 lfi.lfi_has_opid_desc = true;
             }
         }
+        lfi.lfi_counted = this->count_metric_line(dst, lfi.lfi_tid_cap);
         auto opid_iter_opt = this->finalize_line(new_line, lfi, sbc);
         if (opid_iter_opt) {
             auto opid_iter = *opid_iter_opt;

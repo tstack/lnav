@@ -2188,7 +2188,7 @@ json_group_array(*value*)
     .. code-block::  custsqlite
 
       ;SELECT json_group_array('one', 2, 3.4)
-      ["one",2,3.3999999999999999112]
+      ["one",2,3.4]
 
     To create an array from a column of values:
 

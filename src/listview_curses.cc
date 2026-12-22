@@ -577,11 +577,29 @@ listview_curses::do_update()
             border_channels = vc.to_channels(
                 vc.attrs_for_role(this->lv_border_left_role.value()));
 
-            auto al = attr_line_t("  ");
+            auto al = attr_line_t();
+            auto bar_width = width;
             if (!this->vc_title.empty()) {
+                al.append(" ", VC_STYLE.value(text_attrs::with_reverse()));
                 al.append(this->vc_title,
-                          VC_STYLE.value(text_attrs::with_bold()));
+                          VC_STYLE.value(text_attrs::with_bold()
+                                         | text_attrs::style::reverse));
+                al.append(" ",
+                          VC_STYLE.value(text_attrs::with_bold()
+                                         | text_attrs::style::reverse));
+            } else {
+                al.append("    ", VC_STYLE.value(text_attrs::with_reverse()));
             }
+            const auto consumed = al.column_width();
+            if (consumed < bar_width) {
+                bar_width -= consumed;
+            } else {
+                bar_width = 0;
+            }
+
+            auto bar = repeat("\u2584", bar_width);
+            al.append(bar);
+#if 0
             al.al_attrs.emplace_back(line_range{0, 1},
                                      VC_GRAPHIC.value(NCACS_ULCORNER));
             auto hline_lr = line_range{1, (int) width - 1};
@@ -599,6 +617,8 @@ listview_curses::do_update()
             al.al_attrs.emplace_back(hline_lr, VC_GRAPHIC.value(NCACS_HLINE));
             al.al_attrs.emplace_back(line_range{(int) width - 1, (int) width},
                                      VC_GRAPHIC.value(NCACS_URCORNER));
+#endif
+
             mvwattrline(this->vc_window,
                         y,
                         x,

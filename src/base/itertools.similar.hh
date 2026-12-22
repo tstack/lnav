@@ -30,8 +30,11 @@
 #ifndef lnav_itertools_similar_hh
 #define lnav_itertools_similar_hh
 
+#include <limits>
+#include <optional>
 #include <queue>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "base/fts_fuzzy_match.hh"
@@ -123,8 +126,9 @@ operator|(const T& in, const lnav::itertools::details::similar_to<F>& st)
         if (score <= 0) {
             continue;
         }
-        if (st.st_pattern == estr) {
+        if (strcasecmp(st.st_pattern.c_str(), estr) == 0) {
             exact_match = true;
+            score = std::numeric_limits<decltype(score)>::max();
         }
         pq.push(std::make_pair(score, elem));
 

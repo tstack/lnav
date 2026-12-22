@@ -231,11 +231,11 @@ execute_command(exec_context& ec, const std::string& cmdline)
 {
     static auto op = lnav_operation{__FUNCTION__};
 
-    auto op_guard = lnav_opid_guard::internal(op);
     std::vector<std::string> args;
 
     log_info("Executing command: %s", cmdline.c_str());
 
+    auto op_guard = lnav_opid_guard::internal(op);
     split_ws(cmdline, args);
 
     if (!args.empty()) {
@@ -540,7 +540,6 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
 {
     static auto op = lnav_operation{__FUNCTION__};
 
-    auto op_guard = lnav_opid_guard::internal(op);
     auto_mem<sqlite3_stmt> stmt(sqlite3_finalize);
     timeval start_tv, end_tv;
     std::string stmt_str = trim(sql);
@@ -558,6 +557,8 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
     }
 
     log_info("Executing SQL: %s", stmt_str.c_str());
+
+    auto op_guard = lnav_opid_guard::internal(op);
 
     auto old_mode = lnav_data.ld_mode;
     lnav_data.ld_mode = ln_mode_t::BUSY;

@@ -868,13 +868,13 @@ sync_column_index(log_vtab_impl::column_index& coli,
         return;
     }
 
-    std::optional<size_t> trim_from;
+    std::optional<vis_line_t> trim_from;
     const auto& changes = lss.lss_index_changes;
     if (coli.ci_index_change_seq != lss.lss_index_change_seq) {
         if (changes.empty()
             || changes.front().ic_seq > coli.ci_index_change_seq + 1)
         {
-            trim_from = 0;
+            trim_from = 0_vl;
         } else {
             for (const auto& ic : changes) {
                 if (ic.ic_seq <= coli.ci_index_change_seq) {
@@ -887,11 +887,11 @@ sync_column_index(log_vtab_impl::column_index& coli,
     }
     if (!trim_from && coli.ci_index_generation != lss.lss_index_generation) {
         // A generation change is always recorded, but don't trust that.
-        trim_from = 0;
+        trim_from = 0_vl;
     }
 
     if (trim_from) {
-        const auto end = vis_line_t(trim_from.value());
+        const auto end = trim_from.value();
         size_t dropped = 0;
         if (end <= 0_vl) {
             for (const auto& [value, lines] : coli.ci_value_to_lines) {

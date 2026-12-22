@@ -2446,9 +2446,11 @@ textinput_curses::open_popup_for_completion(
     auto dim = this->get_visible_dimensions();
     auto max_width = possibilities
         | lnav::itertools::map(&attr_line_t::column_width)
-        | lnav::itertools::max();
+        | lnav::itertools::max(
+                         string_fragment::from_str(this->tc_popup.get_title())
+                             .column_width());
 
-    auto full_width = std::min((int) max_width.value_or(1) + 3, dim.dr_width);
+    auto full_width = std::min((int) max_width + 2, dim.dr_width);
     auto new_sel = 0_vl;
     auto popup_height = vis_line_t(
         std::min(this->tc_max_popup_height, possibilities.size() + 1));

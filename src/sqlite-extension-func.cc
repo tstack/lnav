@@ -1638,6 +1638,7 @@ register_sqlite_funcs(sqlite3* db, sqlite_registration_func_t* reg_funcs)
             .sql_infix()
             .with_parameter(help_text("nullness")
                                 .with_enum_values({
+                                    "NULL"_frag,
                                     "ISNULL"_frag,
                                     "NOTNULL"_frag,
                                     "NOT NULL"_frag,

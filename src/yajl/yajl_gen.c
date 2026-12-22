@@ -230,7 +230,30 @@ yajl_gen_double(yajl_gen g, double number)
     ENSURE_VALID_STATE; ENSURE_NOT_KEY;
     if (isnan(number) || isinf(number)) return yajl_gen_invalid_number;
     INSERT_SEP; INSERT_WHITESPACE;
-    sprintf(i, "%.20g", number);
+    /* The fewest digits that read back as the same double: "%.20g" wrote
+     * digits past a double's precision, like 183.1 as
+     * 183.09999999999999432, and 17 always read back the same. */
+    int prec;
+    for (prec = 15; prec < 17; prec++) {
+        snprintf(i, sizeof(i), "%.*g", prec, number);
+        if (strtod(i, NULL) == number) {
+            break;
+        }
+    }
+    if (prec == 17) {
+        snprintf(i, sizeof(i), "%.*g", prec, number);
+    }
+    /* "%g" writes an exponent once it reaches the precision, so a value
+     * like 1727384400000000 would come out as 1.7273844e+15.  Below 1e20,
+     * write the same digits without one. */
+    {
+        const char* e = strchr(i, 'e');
+        if (e != NULL && e[1] == '+' && fabs(number) < 1e20) {
+            int decimals = prec - 1 - atoi(e + 2);
+            snprintf(i, sizeof(i), "%.*f", decimals > 0 ? decimals : 0,
+                     number);
+        }
+    }
     if (strspn(i, "0123456789-") == strlen(i)) {
         strcat(i, ".0");
     }

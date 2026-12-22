@@ -124,3 +124,5 @@ take 10
 run_cap_test ./drive_sql_anno "SELECT * FROM customers LIMIT 1"
 
 run_cap_test ./drive_sql_anno "SELECT * FROM customers FULL JOIN all_logs pg_stmt_log ON (pg_stmt_log.log_text LIKE '%STATEMENT:%') LIMIT 1"
+
+run_cap_test ./drive_sql_anno "SELECT foo IS NOT NULL"

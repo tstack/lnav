@@ -414,7 +414,11 @@ SQLite Changes:
   column of `log_stmt_stats` says which format a statement's
   messages are in (`NULL` when they are in more than one).
   These names are now reserved, so a format can't define
-  values with them.
+  values with them.  The hidden `src_path` column of
+  `log_stmt_stats` has the statement's file under the source
+  roots, as `log_stack_frames`' `src_path` does, so the
+  statements of some files can be read without reading `src`,
+  e.g. `SELECT * FROM log_stmt_stats WHERE src_path IN (...)`.
 * Added the `percentile_disc(value, p)` SQL aggregate function,
   which returns the value at the p-th percentile by the
   nearest-rank method, so the result is always one of the
@@ -488,7 +492,9 @@ SQLite Changes:
   that maps every message to its statement once; after that,
   the counts follow the LOG view's filters and new lines
   without matching the messages again, which makes them fast
-  enough for logs with millions of messages.  The `var_schema`
+  enough for logs with millions of messages.  After lines are
+  appended, only the last rows of the LOG view are counted again,
+  so reading the table stays fast while a log grows.  The `var_schema`
   column is a JSON Schema for each statement's argument values,
   derived from a sample of its messages: the source expression,
   the narrowest type that covers the values (`number` or
@@ -600,6 +606,19 @@ Bug Fixes:
   at the limit and a warning is shown for the file.
   The limit can be lowered with the
   `/tuning/logfile/max-lines` configuration setting.
+* The `all_thread_ids` table had an empty-string `thread_id`
+  for the messages without a thread, where `all_logs` and
+  `all_thread_opids` have `NULL`; it now has `NULL` too, so
+  `thread_id IS NULL` finds that row and `= ''` doesn't.  In
+  a metrics log with a sample per line, `all_thread_ids` and
+  `all_thread_opids` counted each sample as a message, while the LOG view and
+  `all_logs` fold the samples at the same time into one.  The
+  thread tables now count them once.
+* Numbers in JSON output, like `:write-json-to` and
+  `:write-jsonlines-to`, were written with 20 significant
+  digits, past what a double holds, so 183.1 came out as
+  183.09999999999999432.  They're now written with the fewest
+  digits that read back as the same number.
 
 
 ## lnav v0.14.1

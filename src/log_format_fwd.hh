@@ -941,6 +941,18 @@ private:
     uint8_t ll_filter_bits : FILTER_BITS;
 };
 
+/**
+ * Whether [line] is a sample in a metrics log at the same time as [prev], the
+ * line before it in the same file.  The LOG view folds those samples into one
+ * row, so the thread tables count them as one message, as all_logs does.
+ */
+inline bool
+is_metric_sibling(const logline& prev, const logline& line)
+{
+    return !prev.is_ignored() && !prev.is_continued()
+        && prev.get_time<>() == line.get_time<>();
+}
+
 static_assert(LEVEL__MAX <= 16, "log_level_t must fit in logline::ll_level");
 
 static_assert(sizeof(logline) == 16);

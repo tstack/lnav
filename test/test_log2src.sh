@@ -224,6 +224,17 @@ run_cap_test ${lnav_test} -n \
     ${test_dir}/log2src/java/java-example.0 \
     ${test_dir}/log2src/python/python-example.0
 
+# log_stmt_stats' hidden src_path column is the file in src, so the statements
+# of some files can be selected without reading src.
+STMT_FILE_CHECK=";SELECT count(*) AS stmts, sum(src_path = jget(src, '/file')) AS same_file, (SELECT count(*) FROM log_stmt_stats WHERE src_path LIKE '%.py') AS python, (SELECT count(*) FROM log_stmt_stats WHERE src_path IN (SELECT src_path FROM log_stmt_stats WHERE src_path LIKE '%.java')) AS java FROM log_stmt_stats"
+run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    -c ":add-source-path ${test_dir}/log2src/python" \
+    -c "${STMT_FILE_CHECK}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/log2src/java/java-example.0 \
+    ${test_dir}/log2src/python/python-example.0
+
 # log_stmt_stats' times are log_time_usecs, to the microsecond: first_time and
 # last_time are the statement's first and last messages', and each bucket key is
 # a message's log_time_usecs >> 22, merged (aligned to 1 << bucket_shift) so
@@ -680,6 +691,61 @@ run_cap_test ${lnav_test} -n \
     -c "${FRAME_TIMES_CHECK}" \
     -c ":write-csv-to -" \
     stack-frame-loc.log
+
+# log_stmt_stats and log_stack_frames keep the totals of the LOG view's rows
+# before the last 65536, so a walk after lines are appended, or after a partial
+# rebuild of the last rows, starts there instead of at the first row.  The
+# counts are the same as a walk over every row: after an append, after a line
+# from another file lands among the last rows, and after a filter change, which
+# counts from the first row again.  Every 500th message has a stack trace.
+gen_tail_log() {
+    awk -v from="$1" -v to="$2" 'BEGIN {
+        split("constructing server on port 8080|handling request from 10.0.0.1|client 10.0.0.1 is slow", msgs, "|");
+        for (i = from; i < to; i++) {
+            s = int(i / 1000);
+            ts = sprintf("2025-09-26 21:%02d:%02d,%03d", int(s / 60), s % 60, i % 1000);
+            if (i % 500 == 0) {
+                printf "%s [main] ERROR com.example.net.Server - inner worker failed\n", ts;
+                printf "java.lang.IllegalStateException: boom\n\tat com.example.net.Server.handle(Server.java:14)\n";
+            } else {
+                printf "%s [main] INFO  com.example.net.Server - %s\n", ts, msgs[i % 3 + 1];
+            }
+        }
+    }'
+}
+gen_tail_log 0 70000 > log2src-tail.0
+gen_tail_log 70000 71000 > log2src-tail.0.more
+printf '2025-09-26 21:00:00,000 [worker-2] WARN  com.example.net.Server - client 10.0.0.1 is slow\n' \
+    > log2src-tail.1
+printf '2025-09-26 21:01:10,500 [worker-2] WARN  com.example.net.Server - client 10.0.0.1 is slow\n' \
+    > log2src-tail.1.more
+FRAME_HITS_CHECK=";SELECT count(*) AS frames, sum(f.hits) AS hits, sum(f.hits = (SELECT count(DISTINCT r.log_line) FROM log_stack_frame_rows(f.src_path) r WHERE r.line = f.line)) AS same_hits FROM log_stack_frames f WHERE f.src_path IS NOT NULL"
+TAIL_CHECKS=(
+    -c ";SELECT sum(hits) AS hits FROM log_stmt_stats"
+    -c ":write-csv-to -"
+    -c "${STMT_STATS_CHECK}"
+    -c ":write-csv-to -"
+    -c "${STMT_TIMES_CHECK}"
+    -c ":write-csv-to -"
+    -c "${FRAME_HITS_CHECK}"
+    -c ":write-csv-to -"
+    -c "${FRAME_TIMES_CHECK}"
+    -c ":write-csv-to -"
+)
+LNAV_CAP_TIMEOUT=60s run_cap_test ${lnav_test} -n \
+    -c ":add-source-path ${test_dir}/log2src/java" \
+    "${TAIL_CHECKS[@]}" \
+    -c ":sh cat log2src-tail.0.more >> log2src-tail.0" \
+    -c ":rebuild" \
+    "${TAIL_CHECKS[@]}" \
+    -c ":sh cat log2src-tail.1.more >> log2src-tail.1" \
+    -c ":rebuild" \
+    "${TAIL_CHECKS[@]}" \
+    -c ":switch-to-view log" \
+    -c ":filter-out is slow" \
+    "${TAIL_CHECKS[@]}" \
+    log2src-tail.0 \
+    log2src-tail.1
 
 # The message's time, thread id and opid are as all_logs has them, so a
 # thread's messages are found without all_logs.

@@ -3,7 +3,13 @@
 # @description: Open the source file for the focused log message.
 #
 
-;SELECT raise_error('Unable to locate source file: ' || log_src_file,
+;SELECT raise_error('Unable to locate source file',
+                    'There is no focused log message')
+  WHERE NOT EXISTS (SELECT 1 FROM lnav_focused_msg)
+
+# Not all formats have a source file field and raise_error() does nothing
+# when the message is NULL.
+;SELECT raise_error('Unable to locate source file' || coalesce(': ' || log_src_file, ''),
                     'Log message could not be found',
                     'Use :add-source-path to add a path to search for source code.')
    FROM lnav_focused_msg

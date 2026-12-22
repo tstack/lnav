@@ -989,7 +989,7 @@ prompt::get_cmd_parameter_completion(textview_curses& tc,
                 }
                 retval = bm_opt.value()->bm_tags
                     | lnav::itertools::map(
-                          &bookmark_metadata::tag_entry::te_tag)
+                             &bookmark_metadata::tag_entry::te_tag)
                     | lnav::itertools::similar_to(str, 10)
                     | lnav::itertools::sorted()
                     | lnav::itertools::map([](const auto& x) {
@@ -1581,7 +1581,8 @@ prompt::get_cmd_parameter_completion(textview_curses& tc,
 
                 for (const auto& ns : tc.get_named_searches()) {
                     switch (ht->ht_format) {
-                        case help_parameter_format_t::HPF_ENABLED_NAMED_SEARCHES:
+                        case help_parameter_format_t::
+                            HPF_ENABLED_NAMED_SEARCHES:
                             if (!ns.ns_enabled) {
                                 continue;
                             }

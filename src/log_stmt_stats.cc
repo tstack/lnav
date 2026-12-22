@@ -1904,6 +1904,127 @@ stmt_map_progress()
 }
 
 /**
+ * [from], or the start of the message whose row it is, when it continues one
+ * that started before it: rows appended to a message that started before them
+ * (a trace still being written) change that whole message, whose statement and
+ * frames are matched again, but lnav reports the change only from the first
+ * new row.  [row_count] is the view's rows now.
+ */
+static vis_line_t
+message_start_row(logfile_sub_source& lss,
+                  vis_line_t from,
+                  vis_line_t row_count)
+{
+    while (from > 0_vl && from < row_count) {
+        uint64_t line_number;
+        auto ld_iter = lss.find_data(lss.at(from), line_number);
+        const auto* lf = (*ld_iter)->get_file_ptr();
+        if (lf == nullptr || !(lf->begin() + line_number)->is_continued()) {
+            break;
+        }
+        --from;
+    }
+    return from;
+}
+
+/**
+ * The LOG view's last rows, which log_stmt_stats and log_stack_frames count
+ * again on every walk (see walk_checkpoint), since a partial rebuild (lines
+ * from a file whose times are behind the others', or that only have seconds)
+ * rewrites some rows at the end.  Counting this many again costs well under a
+ * millisecond.
+ */
+constexpr auto WALK_TAIL_ROWS = vis_line_t(64 * 1024);
+
+/**
+ * Where a summary's walk over the LOG view's rows can start next time.  The
+ * summary keeps the totals of the rows before wc_row; the walk counts the rest
+ * again, onto a copy of them.  A walk after lines were appended then goes over
+ * the last rows instead of the whole view, which took 407ms for 97M rows.
+ *
+ * wc_row is a message's first row, before the last WALK_TAIL_ROWS rows and
+ * before the first message that wasn't mapped yet, so the rows before it
+ * don't change until the index does there.
+ */
+struct walk_checkpoint {
+    bool wc_valid{false};
+    uint64_t wc_index_change_seq{0};
+    uint32_t wc_index_generation{0};
+    /**
+     * The summary's own counters of changes that make it count everything
+     * again (lines mapped to another statement, frames looked for again),
+     * as they were.
+     */
+    std::pair<size_t, size_t> wc_resets{0, 0};
+    /** The first row the kept totals don't count. */
+    vis_line_t wc_row{0};
+
+    /**
+     * The row to start counting at: wc_row, when the rows before it are the
+     * same messages as at the last walk, mapped the same, else 0, which
+     * means the kept totals have to be thrown away.  The index's change log
+     * says which rows changed, as it does for the column indexes (see
+     * sync_column_index()), even across a partial rebuild, which bumps the
+     * generation.
+     */
+    vis_line_t resume_row(logfile_sub_source& lss,
+                          std::pair<size_t, size_t> resets) const
+    {
+        if (!this->wc_valid || this->wc_row == 0_vl
+            || this->wc_resets != resets)
+        {
+            return 0_vl;
+        }
+        std::optional<vis_line_t> from;
+        if (this->wc_index_change_seq != lss.lss_index_change_seq) {
+            const auto& changes = lss.lss_index_changes;
+            if (changes.empty()
+                || changes.front().ic_seq > this->wc_index_change_seq + 1)
+            {
+                log_debug("walk checkpoint: the change log doesn't go back to "
+                          "seq %llu",
+                          (unsigned long long) this->wc_index_change_seq);
+                return 0_vl;
+            }
+            for (const auto& ic : changes) {
+                if (ic.ic_seq > this->wc_index_change_seq) {
+                    from = std::min(from.value_or(ic.ic_from_row),
+                                    ic.ic_from_row);
+                }
+            }
+        } else if (this->wc_index_generation != lss.lss_index_generation) {
+            // A generation change is always recorded, but don't trust that.
+            return 0_vl;
+        }
+
+        const auto row_count = vis_line_t(lss.text_line_count());
+        auto changed = std::min(from.value_or(row_count), row_count);
+        if (changed >= this->wc_row) {
+            // Rows appended to the message before wc_row change it too.
+            changed = message_start_row(lss, changed, row_count);
+        }
+        if (changed < this->wc_row) {
+            log_debug("walk checkpoint: row %d changed, before row %d",
+                      (int) changed,
+                      (int) this->wc_row);
+            return 0_vl;
+        }
+        return this->wc_row;
+    }
+
+    void save(const logfile_sub_source& lss,
+              std::pair<size_t, size_t> resets,
+              vis_line_t row)
+    {
+        this->wc_valid = true;
+        this->wc_index_change_seq = lss.lss_index_change_seq;
+        this->wc_index_generation = lss.lss_index_generation;
+        this->wc_resets = resets;
+        this->wc_row = row;
+    }
+};
+
+/**
  * One statement's totals over the LOG view, with its message times counted in
  * MAX_BUCKETS buckets whose width grows with the times' span, as the IntelliJ
  * plugin's Histogram does, so the output doesn't grow with the span.
@@ -2009,7 +2130,11 @@ CREATE TABLE lnav_db.log_stmt_stats (
                          -- log_stmt_values, ...); NULL when they are in more
                          -- than one format.
     mapped INTEGER HIDDEN, -- The messages in the LOG view mapped so far.
-    total INTEGER HIDDEN   -- The messages in the LOG view.
+    total INTEGER HIDDEN,  -- The messages in the LOG view.
+    src_path TEXT HIDDEN   -- The statement's file under the source roots (see
+                           -- :add-source-path), as src has it and as
+                           -- log_stack_frames' src_path is, to select the
+                           -- statements of some files without reading src.
 );
 )";
 
@@ -2018,6 +2143,14 @@ CREATE TABLE lnav_db.log_stmt_stats (
     int64_t lss_mapped{0};
     int64_t lss_total{0};
     std::optional<std::tuple<uint64_t, uint32_t, size_t, size_t>> lss_rows_key;
+    /**
+     * The totals of the rows before lss_checkpoint's row, and their mapped
+     * and total messages, for the next walk to start from.
+     */
+    lnav::typed_vector<stmt_totals, stmt_index> lss_kept;
+    int64_t lss_kept_mapped{0};
+    int64_t lss_kept_total{0};
+    walk_checkpoint lss_checkpoint;
 
     iterator begin()
     {
@@ -2065,14 +2198,32 @@ CREATE TABLE lnav_db.log_stmt_stats (
         }
         this->lss_rows_key = key;
 
-        lnav::typed_vector<stmt_totals, stmt_index> totals(
-            sm.sm_statements.size());
-        int64_t mapped = 0;
-        int64_t total = 0;
-        const auto row_count = lss.text_line_count();
-        for (size_t vl = 0; vl < row_count; vl++) {
+        // A message mapped to another statement after a source re-scan may be
+        // in the kept totals.
+        const auto resets = std::make_pair(sm.sm_remaps, size_t{0});
+        const auto row_count = vis_line_t(lss.text_line_count());
+        const auto start = this->lss_checkpoint.resume_row(lss, resets);
+        if (start == 0_vl) {
+            this->lss_kept.clear();
+            this->lss_kept_mapped = 0;
+            this->lss_kept_total = 0;
+        }
+        this->lss_kept.resize(sm.sm_statements.size());
+
+        // The kept totals take the rows up to the last WALK_TAIL_ROWS or the
+        // first message not mapped yet; from there, this walk's copy of them.
+        const auto keep_end
+            = row_count > WALK_TAIL_ROWS ? row_count - WALK_TAIL_ROWS : 0_vl;
+        std::optional<lnav::typed_vector<stmt_totals, stmt_index>> tail;
+        auto* totals = &this->lss_kept;
+        auto* mapped = &this->lss_kept_mapped;
+        auto* total = &this->lss_kept_total;
+        int64_t tail_mapped = 0;
+        int64_t tail_total = 0;
+        auto checkpoint = row_count;
+        for (auto vl = start; vl < row_count; ++vl) {
             uint64_t line_number;
-            auto ld_iter = lss.find_data(lss.at(vis_line_t(vl)), line_number);
+            auto ld_iter = lss.find_data(lss.at(vl), line_number);
             auto* lf = (*ld_iter)->get_file_ptr();
             if (lf == nullptr) {
                 continue;
@@ -2082,21 +2233,29 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 ++ll;
                 while (ll != lf->end() && ll->is_continued()) {
                     ++ll;
-                    vl += 1;
+                    ++vl;
                 }
                 continue;
             }
 
-            total += 1;
             const auto& ids = lf->get_stmt_ids().si_ids;
-            if (line_number >= ids.size()) {
-                continue;
+            const auto id = line_number < ids.size()
+                ? ids[logfile::to_file_line(line_number)].index()
+                : UNMAPPED;
+            if (!tail && (vl >= keep_end || id == UNMAPPED)) {
+                checkpoint = vl;
+                tail = this->lss_kept;
+                tail_mapped = this->lss_kept_mapped;
+                tail_total = this->lss_kept_total;
+                totals = &tail.value();
+                mapped = &tail_mapped;
+                total = &tail_total;
             }
-            auto id = ids[logfile::to_file_line(line_number)].index();
+            *total += 1;
             if (id == UNMAPPED) {
                 continue;
             }
-            mapped += 1;
+            *mapped += 1;
             if (id < FIRST_STATEMENT
                 || sm.sm_statements[id].s_kind
                     != all_logs_vtab::schema_kind::statement)
@@ -2104,26 +2263,34 @@ CREATE TABLE lnav_db.log_stmt_stats (
                 continue;
             }
 
-            totals[id].add(ll->get_time<std::chrono::microseconds>(),
-                           lf->get_format_name());
+            (*totals)[id].add(ll->get_time<std::chrono::microseconds>(),
+                              lf->get_format_name());
         }
+        this->lss_checkpoint.save(lss, resets, checkpoint);
 
-        log_debug("refreshing log_stmt_stats: %zu locations", totals.size());
+        log_debug(
+            "refreshing log_stmt_stats: %zu locations, counted rows %d-%d, "
+            "kept to row %d",
+            totals->size(),
+            (int) start,
+            (int) row_count,
+            (int) checkpoint);
+        const auto& counted = *totals;
 
         this->lss_rows.clear();
         this->lss_buckets.clear();
         size_t buckets_size = 0;
-        const auto end = stmt_index(static_cast<uint32_t>(totals.size()));
+        const auto end = stmt_index(static_cast<uint32_t>(counted.size()));
         for (auto id = FIRST_STATEMENT; id < end; ++id) {
-            if (totals[id].st_hits > 0) {
-                buckets_size += totals[id].buckets_json_size();
+            if (counted[id].st_hits > 0) {
+                buckets_size += counted[id].buckets_json_size();
             }
         }
         this->lss_buckets.expand_to(buckets_size);
-        this->lss_mapped = mapped;
-        this->lss_total = total;
+        this->lss_mapped = *mapped;
+        this->lss_total = *total;
         for (auto id = FIRST_STATEMENT; id < end; ++id) {
-            auto& st = totals[id];
+            const auto& st = counted[id];
             if (st.st_hits == 0) {
                 continue;
             }
@@ -2205,6 +2372,16 @@ CREATE TABLE lnav_db.log_stmt_stats (
             case 10:
                 to_sqlite(ctx, this->lss_total);
                 break;
+            case 11:
+                if (stmt.s_file.empty()) {
+                    sqlite3_result_null(ctx);
+                } else {
+                    sqlite3_result_text(ctx,
+                                        stmt.s_file.data(),
+                                        stmt.s_file.length(),
+                                        SQLITE_STATIC);
+                }
+                break;
         }
 
         return SQLITE_OK;
@@ -2268,6 +2445,22 @@ CREATE TABLE lnav_db.log_stack_frames (
     std::optional<std::tuple<uint64_t, uint32_t, size_t, size_t, size_t>>
         lsf_rows_key;
 
+    /** What a walk counts: each location's totals and its function names'. */
+    struct frame_counts {
+        lnav::typed_vector<stmt_totals, location_id> fc_totals;
+        /** The messages with a (location, function name id) pair. */
+        std::unordered_map<location_function_key,
+                           int64_t,
+                           location_function_hasher>
+            fc_func_hits;
+        int64_t fc_mapped{0};
+        int64_t fc_total{0};
+    };
+
+    /** The counts of the rows before lsf_checkpoint's row. */
+    frame_counts lsf_kept;
+    walk_checkpoint lsf_checkpoint;
+
     iterator begin()
     {
         this->refresh();
@@ -2329,21 +2522,31 @@ CREATE TABLE lnav_db.log_stack_frames (
         log_debug("refreshing log_stack_frames: syncing frame functions");
         sm.sync_frame_funcs();
 
-        lnav::typed_vector<stmt_totals, location_id> totals(
-            sm.sm_locations.size());
+        // Frames looked for again (the trace formats changed) or frames moved
+        // to other locations (a source scan) may be in the kept counts.
+        const auto resets = std::make_pair(sm.sm_frame_resets,
+                                           sm.sm_frame_locations_generation);
+        const auto row_count = vis_line_t(lss.text_line_count());
+        const auto start = this->lsf_checkpoint.resume_row(lss, resets);
+        if (start == 0_vl) {
+            this->lsf_kept = {};
+        }
+        this->lsf_kept.fc_totals.resize(sm.sm_locations.size());
+
+        // As in log_stmt_stats: the kept counts take the rows up to the last
+        // WALK_TAIL_ROWS or the first message whose frames weren't looked for
+        // yet; from there, this walk's copy of them.
+        const auto keep_end
+            = row_count > WALK_TAIL_ROWS ? row_count - WALK_TAIL_ROWS : 0_vl;
+        std::optional<frame_counts> tail;
+        auto* walk_counts = &this->lsf_kept;
+        auto checkpoint = row_count;
         std::vector<location_id> locs;
-        // A message's (location, function name id) pairs, and their counts.
+        // A message's (location, function name id) pairs.
         std::vector<location_function_key> loc_funcs;
-        std::unordered_map<location_function_key,
-                           int64_t,
-                           location_function_hasher>
-            func_hits;
-        int64_t mapped = 0;
-        int64_t total = 0;
-        const auto row_count = lss.text_line_count();
-        for (size_t vl = 0; vl < row_count; vl++) {
+        for (auto vl = start; vl < row_count; ++vl) {
             uint64_t line_number;
-            auto ld_iter = lss.find_data(lss.at(vis_line_t(vl)), line_number);
+            auto ld_iter = lss.find_data(lss.at(vl), line_number);
             auto* lf = (*ld_iter)->get_file_ptr();
             if (lf == nullptr) {
                 continue;
@@ -2353,17 +2556,23 @@ CREATE TABLE lnav_db.log_stack_frames (
                 ++ll;
                 while (ll != lf->end() && ll->is_continued()) {
                     ++ll;
-                    vl += 1;
+                    ++vl;
                 }
                 continue;
             }
 
-            total += 1;
             const auto& si = lf->get_stmt_ids();
-            if (line_number >= si.si_frames_verified) {
+            const auto looked_at = line_number < si.si_frames_verified;
+            if (!tail && (vl >= keep_end || !looked_at)) {
+                checkpoint = vl;
+                tail = this->lsf_kept;
+                walk_counts = &tail.value();
+            }
+            walk_counts->fc_total += 1;
+            if (!looked_at) {
                 continue;
             }
-            mapped += 1;
+            walk_counts->fc_mapped += 1;
             auto [lo, hi] = si.frames_of(logfile::to_file_line(line_number));
             if (lo == hi) {
                 continue;
@@ -2387,15 +2596,23 @@ CREATE TABLE lnav_db.log_stack_frames (
             locs.erase(std::unique(locs.begin(), locs.end()), locs.end());
             auto t = ll->get_time<std::chrono::microseconds>();
             for (auto loc : locs) {
-                totals[loc].add(t);
+                walk_counts->fc_totals[loc].add(t);
             }
             std::sort(loc_funcs.begin(), loc_funcs.end());
             loc_funcs.erase(std::unique(loc_funcs.begin(), loc_funcs.end()),
                             loc_funcs.end());
             for (const auto& key : loc_funcs) {
-                func_hits[key] += 1;
+                walk_counts->fc_func_hits[key] += 1;
             }
         }
+        this->lsf_checkpoint.save(lss, resets, checkpoint);
+        log_debug(
+            "refreshing log_stack_frames: counted rows %d-%d, kept to row %d",
+            (int) start,
+            (int) row_count,
+            (int) checkpoint);
+        const auto& totals = walk_counts->fc_totals;
+        const auto& func_hits = walk_counts->fc_func_hits;
 
         // Each location's function names and counts.
         std::unordered_map<location_id,
@@ -2416,8 +2633,8 @@ CREATE TABLE lnav_db.log_stack_frames (
             }
         }
         this->lsf_buckets.expand_to(buckets_size);
-        this->lsf_mapped = mapped;
-        this->lsf_total = total;
+        this->lsf_mapped = walk_counts->fc_mapped;
+        this->lsf_total = walk_counts->fc_total;
         log_debug("refreshing log_stack_frames: %zu locations", totals.size());
         for (auto iter = totals.begin(), end = totals.end(); iter != end;
              ++iter)
@@ -2641,20 +2858,20 @@ lnav::progress_reporter_t LOG_STMT_MAP_PROG_REP = stmt_map_progress;
  * again: 0 when it isn't [valid] or the view was rebuilt, else the first row
  * the index changes since touched, or nullopt when it's current.
  */
-static std::optional<size_t>
+static std::optional<vis_line_t>
 rows_changed_from(logfile_sub_source& lss,
                   bool valid,
                   uint64_t seq,
                   uint32_t generation,
-                  size_t row_count)
+                  vis_line_t row_count)
 {
-    std::optional<size_t> retval;
+    std::optional<vis_line_t> retval;
     if (!valid || generation != lss.lss_index_generation) {
-        retval = 0;
+        retval = 0_vl;
     } else if (seq != lss.lss_index_change_seq) {
         const auto& changes = lss.lss_index_changes;
         if (changes.empty() || changes.front().ic_seq > seq + 1) {
-            retval = 0;
+            retval = 0_vl;
         } else {
             for (const auto& ic : changes) {
                 if (ic.ic_seq > seq) {
@@ -2664,33 +2881,11 @@ rows_changed_from(logfile_sub_source& lss,
             }
         }
     }
-    const auto now_rows = lss.text_line_count();
+    const auto now_rows = vis_line_t(lss.text_line_count());
     if (now_rows < row_count) {
         retval = std::min(retval.value_or(now_rows), now_rows);
     }
     return retval;
-}
-
-/**
- * [from], or the start of the message whose row it is, when it continues one
- * that started before it: rows appended to a message that started before them
- * (a trace still being written) change that whole message, whose statement and
- * frames are matched again, but lnav reports the change only from the first
- * new row.  [row_count] is the view's rows now.
- */
-static size_t
-message_start_row(logfile_sub_source& lss, size_t from, size_t row_count)
-{
-    while (from > 0 && from < row_count) {
-        uint64_t line_number;
-        auto ld_iter = lss.find_data(lss.at(vis_line_t(from)), line_number);
-        const auto* lf = (*ld_iter)->get_file_ptr();
-        if (lf == nullptr || !(lf->begin() + line_number)->is_continued()) {
-            break;
-        }
-        from -= 1;
-    }
-    return from;
 }
 
 /**
@@ -2734,23 +2929,24 @@ catch_up_schema_rows(logfile_sub_source& lss)
 
     auto& sr = sm.sm_rows;
     const auto row_count = lss.text_line_count();
+    const auto read_rows = vis_line_t(sr.sr_row_count);
     auto trim_from
         = rows_changed_from(lss,
                             sr.sr_valid && sr.sr_remaps == sm.sm_remaps,
                             sr.sr_index_change_seq,
                             sr.sr_index_generation,
-                            sr.sr_row_count);
+                            read_rows);
     {
         auto from = message_start_row(
             lss,
-            std::min(trim_from.value_or(sr.sr_row_count), sr.sr_row_count),
-            row_count);
-        if (from < sr.sr_row_count) {
+            std::min(trim_from.value_or(read_rows), read_rows),
+            vis_line_t(row_count));
+        if (from < read_rows) {
             trim_from = from;
         }
     }
     if (trim_from) {
-        const auto end = vis_line_t(trim_from.value());
+        const auto end = trim_from.value();
         for (auto& rows : sr.sr_rows) {
             if (!rows || rows->empty() || rows->back() < end) {
                 continue;
@@ -2763,7 +2959,8 @@ catch_up_schema_rows(logfile_sub_source& lss)
                     rows->begin(), keep);
             }
         }
-        sr.sr_row_count = std::min(sr.sr_row_count, trim_from.value());
+        sr.sr_row_count
+            = std::min(sr.sr_row_count, static_cast<size_t>(trim_from.value()));
     }
     sr.sr_rows.resize(sm.sm_statements.size());
 
@@ -2904,17 +3101,18 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
     }
 
     const auto row_count = lss.text_line_count();
+    const auto read_rows = vis_line_t(fr.fr_row_count);
     auto trim_from = rows_changed_from(lss,
                                        fr.fr_valid,
                                        fr.fr_index_change_seq,
                                        fr.fr_index_generation,
-                                       fr.fr_row_count);
+                                       read_rows);
     {
         auto from = message_start_row(
             lss,
-            std::min(trim_from.value_or(fr.fr_row_count), fr.fr_row_count),
-            row_count);
-        if (from < fr.fr_row_count) {
+            std::min(trim_from.value_or(read_rows), read_rows),
+            vis_line_t(row_count));
+        if (from < read_rows) {
             trim_from = from;
         }
     }
@@ -2923,11 +3121,12 @@ frame_rows(logfile_sub_source& lss, const frame_query& q)
         rows.erase(std::lower_bound(rows.begin(),
                                     rows.end(),
                                     frame_row{
-                                        vis_line_t(trim_from.value()),
+                                        trim_from.value(),
                                         std::numeric_limits<int64_t>::min(),
                                     }),
                    rows.end());
-        fr.fr_row_count = std::min(fr.fr_row_count, trim_from.value());
+        fr.fr_row_count
+            = std::min(fr.fr_row_count, static_cast<size_t>(trim_from.value()));
     }
 
     auto vl = fr.fr_row_count;

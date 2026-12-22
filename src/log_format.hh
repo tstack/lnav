@@ -690,6 +690,18 @@ public:
     // stem-labeled overlay above the focused row.
     bool lf_is_metric{false};
     /**
+     * Whether the line just added to [dst], with thread ID [tid], counts as a
+     * message of its own in the thread tables.  A metrics log's sample at the
+     * same time as the line before it (is_metric_sibling()) and in the same
+     * thread does not.  Call once for each line the scan adds.
+     */
+    bool count_metric_line(const std::vector<logline>& dst,
+                           std::optional<string_fragment> tid);
+    /** The line count of the scan when the last line's thread ID was kept. */
+    size_t lf_metric_tid_line_count{0};
+    /** The thread ID of the last line count_metric_line() was given. */
+    std::optional<std::string> lf_metric_tid;
+    /**
      * Whether the format declares both a source file and a source line
      * field, which give the log_stmt_schema of a message log2src found no
      * statement for (all_logs_vtab).
