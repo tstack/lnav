@@ -220,6 +220,13 @@ run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     ${test_dir}/logfile_jsonid.json
 
+# issue #1653: highlights without a style should look like identifiers.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, NULL, 'html')" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_jsonid.json
+
 run_cap_test ${lnav_test} -n \
     ${test_dir}/logfile_mongodb.0
 

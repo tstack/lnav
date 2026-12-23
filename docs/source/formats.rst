@@ -626,8 +626,9 @@ object with the following fields:
     following fields:
 
     :pattern: The regular expression to match within the field value.
-    :base-style: The style to apply to the entire matched text.  This is an
-      object with the following fields:
+    :base-style: The style to apply to the entire matched text.  If neither
+      this nor :code:`captures` is specified, the text is colored like an
+      identifier.  This is an object with the following fields:
 
       :color: The foreground color.  Colors can be specified using hexadecimal
         notation (e.g. :code:`#aabbcc`) or using a color name.
@@ -829,10 +830,11 @@ object with the following fields:
 
   :pattern: The regular expression to match in the log message body.
   :color: The foreground color to use when highlighting the part of the
-    message that matched the pattern.  If no color is specified, one will be
-    picked automatically.  Colors can be specified using hexadecimal notation
-    by starting with a hash (e.g. #aabbcc) or using a color name as found
-    at http://jonasjacek.github.io/colors/.
+    message that matched the pattern.  If no color or other style is
+    specified, the text is colored like an identifier.  Colors can be
+    specified using hexadecimal notation by starting with a hash
+    (e.g. #aabbcc) or using a color name as found at
+    http://jonasjacek.github.io/colors/.
   :background-color: The background color to use when highlighting the part
     of the message that matched the pattern.  If no background color is
     specified, black will be used.  The background color is only considered

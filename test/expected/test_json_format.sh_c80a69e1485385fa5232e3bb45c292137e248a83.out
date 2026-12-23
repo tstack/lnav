@@ -1,0 +1,8 @@
+0<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">┌</span>13-09-06 20:00:48.124817</span>
+1<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>logger: <span class="-lnav_styles_identifier" style="color: #5fff00; font-weight: bold">com</span><span style="font-weight: bold">.example.foo.bar</span></span>
+2<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>user: <span class="-lnav_styles_identifier" style="color: #00af00">steve@example.com</span></span>
+3<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>start<span class="-lnav_styles_identifier" style="color: #5fd75f">up</span></span>
+4<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>13-09-06 20:00:49.124817</span>
+5<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>logger: <span class="-lnav_styles_identifier" style="color: #5fff00; font-weight: bold">com</span><span style="font-weight: bold">.example.web.server</span></span>
+6<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>user: <span class="-lnav_styles_identifier" style="color: #d700ff">alice@example.com</span></span>
+7<span title="File: {test_dir}/logfile_jsonid.json&#10;Format: test_jsonid_log"><span style="color: #d75fff">│</span>request handled</span>
