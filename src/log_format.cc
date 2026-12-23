@@ -6373,6 +6373,9 @@ external_log_format::build(std::vector<lnav::console::user_message>& errors)
                     .with_name(hd_pair.first.to_string())
                     .with_attrs(attrs)
                     .with_nestable(hd.hd_base_style.sc_nestable);
+                if (attrs.empty() && hd.hd_capture_styles.empty()) {
+                    hl.with_role(role_t::VCR_IDENTIFIER);
+                }
                 for (const auto& [cap_key, cap_style] : hd.hd_capture_styles) {
                     auto cap_index = hl.h_regex->name_index(cap_key.c_str());
                     if (cap_index < 0) {
@@ -6739,10 +6742,14 @@ external_log_format::build(std::vector<lnav::console::user_message>& errors)
         auto attrs = vc.to_attrs(hd.hd_base_style, errors);
         if (hd.hd_pattern.pp_value != nullptr) {
             this->lf_highlighters.emplace_back(hd.hd_pattern.pp_value);
-            this->lf_highlighters.back()
-                .with_name(hd_pair.first.to_string())
+            auto& hl = this->lf_highlighters.back();
+
+            hl.with_name(hd_pair.first.to_string())
                 .with_attrs(attrs)
                 .with_nestable(hd.hd_base_style.sc_nestable);
+            if (attrs.empty()) {
+                hl.with_role(role_t::VCR_IDENTIFIER);
+            }
         }
     }
 

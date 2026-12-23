@@ -46,6 +46,9 @@
                         "base-style": {
                             "bold": true
                         }
+                    },
+                    "tld": {
+                        "pattern": "^com"
                     }
                 }
             },
@@ -53,6 +56,11 @@
                 "kind": "string",
                 "identifier": true,
                 "hidden": true
+            }
+        },
+        "highlights": {
+            "startup": {
+                "pattern": "start(up)"
             }
         }
     }
