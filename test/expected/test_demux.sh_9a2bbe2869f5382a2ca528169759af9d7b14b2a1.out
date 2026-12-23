@@ -1,0 +1,3 @@
+log_line,log_format,log_level,log_body,name
+0,generic_log,info,web hello,web-1
+1,generic_log,error,db hello,db-1

@@ -31,6 +31,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <string>
 
@@ -64,12 +66,36 @@ const struct itimerval ui_periodic_timer::INTERVAL = {
     {0, std::chrono::duration_cast<std::chrono::microseconds>(100ms).count()},
 };
 
+/**
+ * How long lnav can run in a test before it aborts, so that a hung test leaves
+ * a crash log.  LNAV_CAP_TIMEOUT, the limit the test harness gives timeout(1),
+ * raises it for slow builds and tests; only whole seconds are understood.
+ */
+static std::chrono::seconds
+test_deadline()
+{
+    static constexpr auto DEFAULT_DEADLINE = 5s;
+
+    const auto* value = getenv("LNAV_CAP_TIMEOUT");
+    if (value == nullptr) {
+        return DEFAULT_DEADLINE;
+    }
+    char* end = nullptr;
+    const auto secs = strtol(value, &end, 10);
+    if (end == value || secs <= 0
+        || (strcmp(end, "") != 0 && strcmp(end, "s") != 0))
+    {
+        return DEFAULT_DEADLINE;
+    }
+    return std::chrono::seconds(secs);
+}
+
 ui_periodic_timer::ui_periodic_timer()
 {
     struct sigaction sa;
 
     if (getenv("lnav_test") != nullptr) {
-        this->upt_deadline = std::chrono::steady_clock::now() + 5s;
+        this->upt_deadline = std::chrono::steady_clock::now() + test_deadline();
     }
 
     sa.sa_handler = ui_periodic_timer::sigalrm;

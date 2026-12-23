@@ -29,8 +29,11 @@
 
 #include "piper.match.hh"
 
+#include "base/ansi_scrubber.hh"
 #include "base/injector.hh"
+#include "base/is_utf8.hh"
 #include "base/snippet_highlighters.hh"
+#include "log_format_ext.hh"
 #include "piper.looper.cfg.hh"
 #include "readline_highlighters.hh"
 #include "yajlpp/json_ptr.hh"
@@ -38,6 +41,45 @@
 using namespace lnav::roles::literals;
 
 namespace lnav::piper {
+
+/**
+ * Find a user-provided text format that matches the whole line, including any
+ * prefix that a demuxer would strip off, and the name of the file.
+ */
+static std::optional<intern_string_t>
+find_custom_format_for(const std::string& filename,
+                       const string_fragment& line)
+{
+    auto line_str = line.rtrim("\r\n").to_string();
+    // The formats are matched against lines without escape sequences.
+    if (is_utf8(string_fragment::from_str(line_str)).is_valid()) {
+        line_str.resize(erase_ansi_escapes(line_str));
+    }
+
+    for (const auto& format : log_format::get_root_formats()) {
+        auto* elf = dynamic_cast<external_log_format*>(format.get());
+
+        // Testing a JSON format changes the parser state in the shared format
+        // object, which is not safe to do from a background thread.
+        if (elf == nullptr || elf->elf_builtin_format
+            || elf->lf_file_type != log_format::file_type_t::TEXT)
+        {
+            continue;
+        }
+
+        log_format::sample_t sample;
+        sample.s_line.pp_value = line_str;
+        sample.s_filename = filename;
+        std::vector<lnav::console::user_message> msgs;
+        if (elf->test_line(sample, msgs).is<log_format::scan_match>()
+            && !sample.s_clean_regexes.empty())
+        {
+            return elf->get_name();
+        }
+    }
+
+    return std::nullopt;
+}
 
 multiplex_matcher::match_result
 multiplex_matcher::match(const string_fragment& line)
@@ -133,6 +175,25 @@ multiplex_matcher::match(const string_fragment& line)
                 log_info("  and required captures were found, using demuxer");
 
                 if (df.dd_enabled) {
+                    const auto custom_format
+                        = find_custom_format_for(this->mm_filename, line);
+                    if (custom_format) {
+                        log_info("  line matches custom format %s, not demuxing",
+                                 custom_format->c_str());
+                        this->mm_details.emplace_back(
+                            lnav::console::user_message::info(
+                                attr_line_t("demuxer ")
+                                    .append_quoted(demux_pair.first)
+                                    .append(" matched line ")
+                                    .append(lnav::roles::number(
+                                        fmt::to_string(this->mm_line_count)))
+                                    .append(", however, the line also matches "
+                                            "the custom log format ")
+                                    .append_quoted(lnav::roles::symbol(
+                                        custom_format->to_string()))));
+                        return not_found{};
+                    }
+
                     auto match_um = lnav::console::user_message::ok(
                         attr_line_t("demuxer ")
                             .append_quoted(demux_pair.first)

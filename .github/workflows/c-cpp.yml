@@ -42,6 +42,8 @@ jobs:
         with:
           name: test-failures-coverage
           path: test-failures
+          # Crash logs are under .lnav/
+          include-hidden-files: true
           if-no-files-found: ignore
       - name: upload cover
         env:
@@ -128,6 +130,8 @@ jobs:
         with:
           name: test-failures-distcheck
           path: test-failures
+          # Crash logs are under .lnav/
+          include-hidden-files: true
           if-no-files-found: ignore
       - name: Upload a Build Artifact
         uses: actions/upload-artifact@v7

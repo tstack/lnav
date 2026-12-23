@@ -632,6 +632,11 @@ Bug Fixes:
   digits, past what a double holds, so 183.1 came out as
   183.09999999999999432.  They're now written with the fewest
   digits that read back as the same number.
+* Files with lines like `host | timestamp | ...` were always
+  split up by the `container` demuxer, even if there was a
+  custom log format for them.  Now, the regular-expression
+  demuxers are skipped if a custom text format matches the
+  entire line.
 
 
 ## lnav v0.14.1

@@ -5152,6 +5152,12 @@ log_format::scan_result_t
 external_log_format::test_line(sample_t& sample,
                                std::vector<lnav::console::user_message>& msgs)
 {
+    if (sample.s_filename
+        && this->match_name(sample.s_filename.value()).is<name_mismatched>())
+    {
+        return scan_no_match{"file name does not match the file-pattern"};
+    }
+
     auto lines
         = string_fragment::from_str(sample.s_line.pp_value).split_lines();
 
@@ -5203,6 +5209,7 @@ external_log_format::test_line(sample_t& sample,
         found = true;
 
         sample.s_matched_regexes.insert(pat.p_name.to_string());
+        const auto msgs_before = msgs.size();
 
         const auto ts_cap = md[pat.p_timestamp_field_index];
         const auto level_cap = md[pat.p_level_field_index];
@@ -5212,7 +5219,7 @@ external_log_format::test_line(sample_t& sample,
         exttm tm;
 
         if (ts_cap && ts_cap->sf_begin == 0) {
-            pat.p_timestamp_end = ts_cap->sf_end;
+            sample.s_timestamp_ends[pat.p_name.to_string()] = ts_cap->sf_end;
         }
         const char* dts_scan_res = nullptr;
 
@@ -5441,6 +5448,10 @@ external_log_format::test_line(sample_t& sample,
                         .with_help("update the regular expression to fully "
                                    "capture the sample message"));
             }
+        }
+
+        if (msgs.size() == msgs_before) {
+            sample.s_clean_regexes.insert(pat.p_name);
         }
     }
 
@@ -6564,6 +6575,9 @@ external_log_format::build(std::vector<lnav::console::user_message>& errors)
             for (const auto& pat_name : elf_sample.s_matched_regexes) {
                 this->elf_patterns[pat_name]->p_matched_samples.emplace(
                     sample_index);
+            }
+            for (const auto& [pat_name, ts_end] : elf_sample.s_timestamp_ends) {
+                this->elf_patterns[pat_name]->p_timestamp_end = ts_end;
             }
         }
     }

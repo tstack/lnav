@@ -38,6 +38,8 @@
 #define __STDC_FORMAT_MACROS
 #include <limits>
 #include <memory>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -198,7 +200,22 @@ public:
         positioned_property<std::string> s_line;
         std::string s_description;
         log_level_t s_level{LEVEL_UNKNOWN};
+        /**
+         * The name of the file the line is from.  If set, the format's
+         * file-pattern has to match it.
+         */
+        std::optional<std::string> s_filename;
         std::set<std::string> s_matched_regexes;
+        /**
+         * The matched regexes that had no problems, like a timestamp that
+         * isn't recognized or text left over at the end of the line.
+         */
+        std::set<intern_string_t> s_clean_regexes;
+        /**
+         * The end offset of the timestamp for each matched regex where the
+         * timestamp is at the start of the line.
+         */
+        std::map<std::string, int> s_timestamp_ends;
     };
 
     struct action_def {

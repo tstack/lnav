@@ -150,7 +150,7 @@ detect_file_format(const std::filesystem::path& filename, int fd)
                     }
                 }
 
-                lnav::piper::multiplex_matcher mm;
+                lnav::piper::multiplex_matcher mm{filename.string()};
                 file_range next_range;
                 line_buffer lb;
 

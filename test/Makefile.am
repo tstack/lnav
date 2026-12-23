@@ -374,6 +374,11 @@ dist_noinst_DATA = \
 	logfile_cloudflare.json \
 	logfile_cloudflare.1 \
 	logfile_cxx.0 \
+	logfile_demux_custom.0 \
+	logfile_demux_custom_ansi.0 \
+	logfile_demux_custom_body.0 \
+	logfile_demux_custom_loose.0 \
+	logfile_demux_custom_name.0 \
 	logfile_dmesg.0 \
 	logfile_docker_compose.0 \
 	logfile_docker_compose_empty_body.0 \
@@ -586,6 +591,7 @@ dist_noinst_DATA = \
 	formats/nestedjson/format.json \
 	formats/partitions/format.json \
 	formats/relock/format.json \
+	demux-custom/formats/demuxcustom/format.json \
 	formats/scripts/multiline-echo.lnav \
 	formats/scripts/redirecting.lnav \
 	formats/scripts/nested-redirecting.lnav \

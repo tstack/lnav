@@ -90,6 +90,22 @@ collect_suite() {
                     cp -p "${suite_dir}/cfg/${f}" "${dest}/cfg/${f}"
                 done
         fi
+
+        # test_tui.sh has its own HOME and runs lnav under scripty, whose log
+        # has every byte sent, so only take the lines about the outcome.
+        if test "${base}" = "test_tui.sh"; then
+            for f in "${suite_dir}"/tui-home/*.err \
+                     "${suite_dir}"/tui-home/.lnav/crash/crash-*.log; do
+                if test -f "${f}"; then
+                    mkdir -p "${dest}/tui-home"
+                    cp -p "${f}" "${dest}/tui-home/"
+                fi
+            done
+            if test -f /tmp/scripty.err; then
+                grep -aE ':(startup|child [0-9]+ |replay timed out|error: )' \
+                    /tmp/scripty.err > "${dest}/scripty-summary.err"
+            fi
+        fi
     done
 }
 

@@ -456,6 +456,12 @@ Demuxing Process:
 
 * For each non-control line, lnav checks against all defined demultiplexers.
 * The first demultiplexer whose pattern matches the line is applied.
+* If the line also matches a custom text log format that you have installed,
+  the regular-expression demultiplexers are not applied and the file is
+  opened as-is.  The format must match the entire line, including the part
+  that would be captured as the `mux_id`, and its `file-pattern`, if any,
+  must match the file name.  The log formats built into lnav are not
+  considered. (v0.15.0+)
 * If a match occurs, the captured `mux_id` and `body` fields are required.
   If either is missing, the match is discarded.
 * Matched lines are written to sub-files corresponding to their `mux_id` values.

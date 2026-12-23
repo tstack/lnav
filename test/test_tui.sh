@@ -15,7 +15,10 @@ ${lnav_test} -nN -c ':config /ui/theme monocai'
 
 for fn in ${srcdir}/tui-captures/*; do
     base_fn=`basename $fn`
-    run_test ./scripty -nX -e $fn -- ${lnav_test} -d /tmp/tui.err -N < /dev/null
+    # A mismatch isn't fatal here and can leave lnav waiting for input, so
+    # don't let a longer LNAV_CAP_TIMEOUT hold up the rest.
+    run_test env LNAV_CAP_TIMEOUT=5s ./scripty -nX -e $fn -- \
+        ${lnav_test} -d /tmp/tui.err -N < /dev/null
 
     case "$base_fn" in
     tui_echo.0)

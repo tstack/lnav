@@ -1,0 +1,3 @@
+log_line,log_format,log_level,log_body,name
+0,demux_body_only_log,info,web hello,web-1
+1,demux_body_only_log,error,db hello,db-1

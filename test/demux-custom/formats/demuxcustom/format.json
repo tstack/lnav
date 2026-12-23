@@ -1,0 +1,79 @@
+{
+    "$schema": "https://lnav.org/schemas/format-v1.schema.json",
+    "demux_whole_line_log": {
+        "title": "Demux whole-line test",
+        "description": "A format whose first column looks like a container name to the demuxer",
+        "regex": {
+            "std": {
+                "pattern": "^(?<instance>[^|]*)\\|\\s*(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+\\|\\s+(?<level>\\w+)\\s+\\|\\s*(?<username>\\w+)\\s*\\|\\s+(?<body>.*)"
+            }
+        },
+        "value": {
+            "instance": {
+                "kind": "string",
+                "identifier": true
+            },
+            "username": {
+                "kind": "string",
+                "identifier": true
+            }
+        },
+        "sample": [
+            {
+                "line": "i106@vps-c3a9d092 | 2025-07-27 18:15:36.960 | DEBUG    |u1| Body1"
+            },
+            {
+                "line": "i3@vps-c3a9d092| 2025-07-27 19:15:36.960 | DEBUG    |u2| Body2"
+            }
+        ]
+    },
+    "demux_body_only_log": {
+        "title": "Demux body-only test",
+        "description": "A format without a leading anchor that only matches the demuxed body",
+        "regex": {
+            "std": {
+                "pattern": "(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) <(?<level>\\w+)> (?<body>.*)"
+            }
+        },
+        "sample": [
+            {
+                "line": "2025-07-27 18:15:36.960 <INFO> hello"
+            }
+        ]
+    },
+    "demux_named_log": {
+        "title": "Demux file-pattern test",
+        "description": "A format that matches the whole line, but only for files with a certain name",
+        "file-pattern": "demux_named\\.log",
+        "regex": {
+            "std": {
+                "pattern": "^(?<instance>[^|]*)\\|\\s*(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) \\[(?<level>\\w+)\\] (?<body>.*)"
+            }
+        },
+        "sample": [
+            {
+                "line": "web-1  | 2025-07-27 18:15:36.960 [INFO] hello"
+            }
+        ]
+    },
+    "demux_loose_log": {
+        "title": "Demux loose-regex test",
+        "description": "A format where one regex matches the whole line and another only the start of it",
+        "regex": {
+            "full": {
+                "pattern": "^(?<instance>[^|]*)\\|\\s*(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) \\((?<level>\\w+)\\) (?<body>.* end)$"
+            },
+            "loose": {
+                "pattern": "^(?<instance>[^|]*)\\|\\s*(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) \\((?<level>\\w+)\\) (?<body>start)"
+            }
+        },
+        "sample": [
+            {
+                "line": "web-1  | 2025-07-27 18:15:36.960 (INFO) the end"
+            },
+            {
+                "line": "web-1  | 2025-07-27 18:15:36.960 (INFO) start"
+            }
+        ]
+    }
+}

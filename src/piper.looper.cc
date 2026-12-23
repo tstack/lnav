@@ -395,7 +395,7 @@ looper::loop()
     timeval line_tv;
     exttm line_tm;
     auto file_timeout = 0ms;
-    multiplex_matcher mmatcher;
+    multiplex_matcher mmatcher{this->l_name};
     yajlpp_parse_context ypc{SRC};
     auto_mem<yajl_handle_t> yhandle(yajl_free);
     auto yallocs = yajl_alloc_funcs{

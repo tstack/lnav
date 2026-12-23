@@ -32,6 +32,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/intern_string.hh"
@@ -55,11 +56,18 @@ public:
     using match_result
         = mapbox::util::variant<found_regex, found_json, partial, not_found>;
 
+    /** @param filename The name the file being matched is opened with. */
+    explicit multiplex_matcher(std::string filename)
+        : mm_filename(std::move(filename))
+    {
+    }
+
     match_result match(const string_fragment& line);
 
     std::vector<lnav::console::user_message> mm_details;
 
 private:
+    std::string mm_filename;
     std::set<std::string> mm_partial_match_ids;
     size_t mm_line_count{0};
 };

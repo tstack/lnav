@@ -1,0 +1,3 @@
+log_line,log_format,log_level,log_body,name
+0,demux_loose_log,info,start to end,logfile_demux_custom_loose.0
+1,demux_loose_log,error,start to end,logfile_demux_custom_loose.0
