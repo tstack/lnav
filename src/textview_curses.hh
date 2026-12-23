@@ -577,6 +577,22 @@ public:
     virtual void text_selection_changed(textview_curses& tc) {}
 
     /**
+     * @return True if the row is the first line of a message, or the source
+     * does not have messages that span rows.
+     */
+    virtual bool text_is_message_start(vis_line_t row) { return true; }
+
+    /**
+     * Get the rows with the lines of the message that starts at the given
+     * row, including that row.  The rows might not be contiguous.
+     */
+    virtual void text_rows_for_message(vis_line_t row,
+                                       std::vector<vis_line_t>& rows_out)
+    {
+        rows_out.emplace_back(row);
+    }
+
+    /**
      * Get the value for a line.
      *
      * @param tc The textview_curses object that is delegating control.
@@ -952,7 +968,22 @@ public:
                                  vis_line_t line,
                                  std::vector<attr_line_t>& rows_out) override;
 
-    void textview_value_for_row(vis_line_t line, attr_line_t& value_out);
+    /**
+     * Like listview_value_for_rows(), but with flags for
+     * textview_value_for_row().
+     */
+    void textview_value_for_rows(vis_line_t row,
+                                 std::vector<attr_line_t>& rows_out,
+                                 text_sub_source::line_flags_t flags);
+
+    /**
+     * @param flags The text_sub_source flags to get the line with.  RF_FULL
+     *   only applies to the first row of a message, any other row is only
+     *   its own line.
+     */
+    void textview_value_for_row(vis_line_t line,
+                                attr_line_t& value_out,
+                                text_sub_source::line_flags_t flags = 0);
 
     /**
      * Like listview_value_for_rows(), but as if the view's display options
@@ -962,7 +993,8 @@ public:
      * before returning.
      */
     void default_value_for_rows(vis_line_t row,
-                                std::vector<attr_line_t>& rows_out);
+                                std::vector<attr_line_t>& rows_out,
+                                text_sub_source::line_flags_t flags = 0);
 
     bool listview_is_row_selectable(const listview_curses& lv,
                                     vis_line_t row) override;

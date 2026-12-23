@@ -15,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "attr_line.ansi.hh"
+#include "attr_line.html.hh"
+#include "attr_line.render.hh"
 #include "base/fts_fuzzy_match.hh"
 #include "base/humanize.hh"
 #include "base/is_utf8.hh"
@@ -34,10 +37,12 @@
 #include "md4cpp.hh"
 #include "pcrepp/pcre2pp.hh"
 #include "pretty_printer.hh"
+#include "readline_highlighters.hh"
 #include "safe/safe.h"
 #include "scn/scan.h"
 #include "sqlite-extension-func.hh"
 #include "text_anonymizer.hh"
+#include "text_format.hh"
 #include "view_curses.hh"
 #include "vtab_module.hh"
 #include "vtab_module_json.hh"
@@ -1161,15 +1166,42 @@ sql_humanize_id(string_fragment id)
 }
 
 static std::string
-sql_pretty_print(string_fragment in)
+sql_pretty_print(string_fragment in, std::optional<string_fragment> format)
 {
+    // The formats and their names are lnav_view_lines()'.
+    if (format && !format->is_one_of("ansi"_frag, "html"_frag, "text"_frag)) {
+        throw sqlite_func_error(
+            "invalid format: {} (expecting 'ansi', 'html', or 'text')",
+            *format);
+    }
+
+    auto highlighted = attr_line_t();
+    if (format && *format != "text"_frag) {
+        // Highlight the value before it is pretty-printed since expanding
+        // a quoted string can make the text invalid in its format.
+        auto tf_opt = detect_text_format(in);
+        if (tf_opt) {
+            highlighted.append(in);
+            highlight_syntax(tf_opt.value(), highlighted, std::nullopt);
+        }
+    }
+
     data_scanner ds(in);
-    pretty_printer pp(&ds, {});
+    pretty_printer pp(&ds, highlighted.get_attrs());
     attr_line_t retval;
 
     pp.append_to(retval);
 
-    return std::move(retval.get_string());
+    if (!format) {
+        return std::move(retval.get_string());
+    }
+    if (*format == "text"_frag) {
+        return lnav::render::to_text(retval);
+    }
+    if (*format == "html"_frag) {
+        return lnav::html::to_html(retval);
+    }
+    return lnav::ansi::to_ansi(retval);
 }
 
 int
@@ -1568,6 +1600,18 @@ string_extension_functions(struct FuncDef** basic_funcs,
                     .sql_function()
                     .with_prql_path({"text", "pretty"})
                     .with_parameter(help_text("str", "The string to format"))
+                    .with_parameter(
+                        help_text("format",
+                                  "The output format, as in lnav_view_lines(): "
+                                  "'ansi' for text with ANSI escape sequences "
+                                  "that use the theme's colors, 'html' for HTML "
+                                  "that uses the CSS classes from the theme "
+                                  "(see lnav_theme_css()), or 'text' for plain "
+                                  "text.  'ansi' and 'html' highlight the "
+                                  "string's syntax when it is a known format, "
+                                  "like JSON or XML.  Without it, the result "
+                                  "is the plain pretty-printed string.")
+                            .optional())
                     .with_tags({"string"})
                     .with_example({
                         "To pretty-print the string "
@@ -1575,6 +1619,12 @@ string_extension_functions(struct FuncDef** basic_funcs,
                         "SELECT "
                         "pretty_print('{\"scheme\": \"https\", \"host\": "
                         "\"example.com\"}')",
+                    })
+                    .with_example({
+                        "To pretty-print a JSON string as highlighted HTML",
+                        "SELECT "
+                        "pretty_print('{\"scheme\": \"https\", \"port\": "
+                        "443}', 'html')",
                     })),
 
         {nullptr},

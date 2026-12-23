@@ -1,0 +1,14 @@
+[
+    {
+        "line": 3,
+        "content": "│  \"b\": [1, 2]"
+    },
+    {
+        "line": 4,
+        "content": "│}"
+    },
+    {
+        "line": 5,
+        "content": "│Nov  3 09:23:40 host app[12]: last"
+    }
+]

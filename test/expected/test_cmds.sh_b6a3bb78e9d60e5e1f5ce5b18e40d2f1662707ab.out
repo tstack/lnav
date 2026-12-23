@@ -4519,8 +4519,10 @@ For support questions, email:
                apply either way.  "meta" true adds, after each line,
                the lines drawn under it about it, like a log message's
                comment, tags, and annotations, with their number in
-               the overlay column.  Defaults to {"display": "default",
-               "meta": false}.
+               the overlay column.  "pretty" true renders a whole log
+               message, in the row for its first line, as the PRETTY
+               view lays it out.  Defaults to {"display": "default",
+               "meta": false, "pretty": false}.
 [4mResults[0m
   [4mline[0m      The number of the line in the view, or NULL
             for a header line.
@@ -5110,11 +5112,18 @@ For support questions, email:
    8
 
 
-[1;4mpretty_print[0m[4m([0m[4mstr[0m[4m)[0m
+[1;4mpretty_print[0m[4m([0m[4mstr[0m[4m, [[0m[4mformat[0m[4m])[0m
 ══════════════════════════════════════════════════════════════════════
   Pretty-print the given string
-[4mParameter[0m
-  [4mstr[0m   The string to format
+[4mParameters[0m
+  [4mstr[0m      The string to format
+  [4mformat[0m   The output format, as in lnav_view_lines():
+           'ansi' for text with ANSI escape sequences that use the
+           theme's colors, 'html' for HTML that uses the CSS classes
+           from the theme (see lnav_theme_css()), or 'text' for plain
+           text.  'ansi' and 'html' highlight the string's syntax when
+           it is a known format, like JSON or XML.  Without it, the
+           result is the plain pretty-printed string.
 [4mSee Also[0m
   [1manonymize()[0m, [1mchar()[0m, [1mcharindex()[0m, [1mconcat()[0m, [1mconcat_ws()[0m, [1mdecode()[0m, 
   [1mencode()[0m, [1mendswith()[0m, [1mextract()[0m, [1mfuzzy_match()[0m, [1mgroup_concat()[0m, 
@@ -5127,12 +5136,19 @@ For support questions, email:
   [1mrtrim()[0m, [1msparkline()[0m, [1mspooky_hash()[0m, [1mstartswith()[0m, [1mstrfilter()[0m, 
   [1msubstr()[0m, [1mtimezone()[0m, [1mtrim()[0m, [1munhex()[0m, [1municode()[0m, [1munparse_url()[0m, 
   [1mupper()[0m, [1mxpath()[0m
-[4mExample[0m
+[4mExamples[0m
 #1 To pretty-print the string '{"scheme": "https", "host": "example.com"}':
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mpretty_print[0m[37m[40m([0m[35m[40m'{"scheme": "https", "host": "example.com"}'[0m[37m[40m)[0m
    {
        "scheme": "https",
        "host": "example.com"
+   }
+
+#2 To pretty-print a JSON string as highlighted HTML:
+   [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mpretty_print[0m[37m[40m([0m[35m[40m'{"scheme": "https", "port": 443}'[0m[37m[40m, [0m[35m[40m'html'[0m[37m[40m)[0m
+   {
+       <span class="-lnav_syntax-styles_variable">&quot;scheme&quot;</span>: <span class="-lnav_syntax-styles_string">&quot;https&quot;</span>,
+       <span class="-lnav_syntax-styles_variable">&quot;port&quot;</span>: <span class="-lnav_syntax-styles_number">443</span>
    }
 
 

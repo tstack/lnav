@@ -1087,8 +1087,16 @@ textview_curses::listview_value_for_rows(const listview_curses& lv,
                                          vis_line_t row,
                                          std::vector<attr_line_t>& rows_out)
 {
+    this->textview_value_for_rows(row, rows_out, 0);
+}
+
+void
+textview_curses::textview_value_for_rows(vis_line_t row,
+                                         std::vector<attr_line_t>& rows_out,
+                                         text_sub_source::line_flags_t flags)
+{
     for (auto& al : rows_out) {
-        this->textview_value_for_row(row, al);
+        this->textview_value_for_row(row, al, flags);
 
         auto& sa = al.al_attrs;
         if (this->is_selectable() && this->tc_cursor_role
@@ -1549,7 +1557,8 @@ textview_curses::apply_highlights(attr_line_t& al,
 
 void
 textview_curses::default_value_for_rows(vis_line_t row,
-                                        std::vector<attr_line_t>& rows_out)
+                                        std::vector<attr_line_t>& rows_out,
+                                        text_sub_source::line_flags_t flags)
 {
     auto restore_sub = this->tc_sub_source == nullptr
         ? std::function<void()>([] {})
@@ -1574,18 +1583,25 @@ textview_curses::default_value_for_rows(vis_line_t row,
     this->tc_disabled_highlights.set(highlight_source_t::NAMED_SEARCH);
 
     for (auto& al : rows_out) {
-        this->textview_value_for_row(row, al);
+        this->textview_value_for_row(row, al, flags);
         ++row;
     }
 }
 
 void
-textview_curses::textview_value_for_row(vis_line_t row, attr_line_t& value_out)
+textview_curses::textview_value_for_row(vis_line_t row,
+                                        attr_line_t& value_out,
+                                        text_sub_source::line_flags_t flags)
 {
     auto& sa = value_out.get_attrs();
     auto& str = value_out.get_string();
 
-    this->tc_sub_source->text_value_for_line(*this, row, str);
+    if ((flags & text_sub_source::RF_FULL)
+        && !this->tc_sub_source->text_is_message_start(row))
+    {
+        flags &= ~text_sub_source::RF_FULL;
+    }
+    this->tc_sub_source->text_value_for_line(*this, row, str, flags);
     this->tc_sub_source->text_attrs_for_line(*this, row, sa);
 
     for (const auto& attr : sa) {

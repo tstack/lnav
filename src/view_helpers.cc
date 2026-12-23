@@ -422,37 +422,28 @@ open_pretty_view()
                 pretty_selected_line = line_count;
             }
             auto flags = text_sub_source::RF_FULL | text_sub_source::RF_REWRITE;
+            // The row to render, which is before the top row if that is in the
+            // middle of a message.
+            auto msg_vl = vl;
             if (line_count == 0_vl) {
-                auto ll_start = lf->message_start(ll);
+                const auto ll_start = lf->message_start(ll);
 
-                while (ll_start != ll) {
-                    if (vl <= 0_vl) {
+                if (ll_start != ll) {
+                    const auto start_cl = lss.at(vl)
+                        - content_line_t(std::distance(ll_start, ll));
+                    const auto start_vl = lss.find_from_content(start_cl);
+                    if (start_vl) {
+                        msg_vl = start_vl.value();
+                    } else {
                         flags = 0;
-                        break;
-                    }
-                    vl -= 1_vl;
-                    auto prev_cl = lss.at(vl);
-                    auto prev_lf = lss.find_file_ptr(prev_cl);
-                    auto prev_ll = lf->begin() + prev_cl;
-                    if (prev_lf != lf) {
-                        flags = 0;
-                        break;
-                    }
-                    if (prev_ll->is_message()) {
-                        flags = 0;
-                        break;
-                    }
-                    if (prev_ll == ll_start) {
-                        flags = 0;
-                        break;
                     }
                 }
             } else if (ll->is_continued()) {
                 flags = 0;
             }
             attr_line_t al;
-            lss.text_value_for_line(*log_tc, vl, al.get_string(), flags);
-            lss.text_attrs_for_line(*log_tc, vl, al.get_attrs());
+            lss.text_value_for_line(*log_tc, msg_vl, al.get_string(), flags);
+            lss.text_attrs_for_line(*log_tc, msg_vl, al.get_attrs());
             {
                 const auto orig_lr
                     = find_string_attr_range(al.get_attrs(), &SA_ORIGINAL_LINE);

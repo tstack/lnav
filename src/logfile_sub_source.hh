@@ -254,6 +254,11 @@ public:
 
     bool empty() const { return this->lss_filtered_index.empty(); }
 
+    bool text_is_message_start(vis_line_t row);
+
+    void text_rows_for_message(vis_line_t row,
+                               std::vector<vis_line_t>& rows_out);
+
     line_info text_value_for_line(textview_curses& tc,
                                   int row,
                                   std::string& value_out,

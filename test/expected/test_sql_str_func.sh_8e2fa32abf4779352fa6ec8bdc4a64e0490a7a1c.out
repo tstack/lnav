@@ -1,0 +1,4 @@
+Row 0:
+  Column pretty_print('Foo(a=1, b=Bar(c="x"))', 'text'): Foo(a=1,
+    b=Bar(c="x")
+)

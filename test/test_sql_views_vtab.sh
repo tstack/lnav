@@ -467,6 +467,47 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_multiline.0
 
+# With "pretty", a message is laid out as the PRETTY view does it, on lines of
+# its own in one content value.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, 1, 'text', json_object('pretty', json('true')))" \
+    -c ":write-raw-to -" \
+    -c ";SELECT content FROM lnav_view_lines('log', 0, 0, 'html', json_object('pretty', json('true')))" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_zap_console.0
+
+# A message that spans rows is laid out as a whole in the row for its first
+# line, with the comments on any of its lines.
+cat > views_vtab_multiline.log <<EOF
+Nov  3 09:23:38 host app[12]: first {"x": 1}
+Nov  3 09:23:39 host app[12]: multi {
+  "a": 1,
+  "b": [1, 2]
+}
+Nov  3 09:23:40 host app[12]: last
+EOF
+
+run_cap_test ${lnav_test} -n \
+    -c ":goto 1" \
+    -c ":comment on the first line" \
+    -c ":goto 3" \
+    -c ":comment on another line" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, NULL, 'text', json_object('pretty', json('true'), 'meta', json('true')))" \
+    -c ":write-json-to -" \
+    views_vtab_multiline.log
+
+# The range ends in the message, so it is still whole.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, 1, 'text', json_object('pretty', json('true')))" \
+    -c ":write-json-to -" \
+    views_vtab_multiline.log
+
+# The range starts in the message, so its rows in the range are left as is.
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 3, NULL, 'text', json_object('pretty', json('true')))" \
+    -c ":write-json-to -" \
+    views_vtab_multiline.log
+
 run_cap_test ${lnav_test} -n \
     -c ":filter-context 2 1" \
     -c ";SELECT name, options ->> '\$.filter-context' AS fc FROM lnav_views" \

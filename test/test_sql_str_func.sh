@@ -255,6 +255,19 @@ EOF
 
 run_cap_test ./drive_sql "SELECT pretty_print('{a: 1, b:2}')"
 
+run_cap_test ${lnav_test} -nN \
+    -c ";SELECT pretty_print('{\"a\": 1, \"b\": [\"x\", null]}', 'html') AS p" \
+    -c ':write-jsonlines-to -'
+
+# highlighting is kept after a quoted string that is expanded
+run_cap_test ${lnav_test} -nN \
+    -c ";SELECT pretty_print('{\"msg\": \"failed to open (a, b, c) for reading\", \"n\": 1, \"k\": [true, \"zz\"]}', 'html') AS p" \
+    -c ':write-jsonlines-to -'
+
+run_cap_test ./drive_sql "SELECT pretty_print('Foo(a=1, b=Bar(c=\"x\"))', 'text')"
+
+run_cap_test ./drive_sql "SELECT pretty_print('{a: 1}', 'bogus')"
+
 run_cap_test ${lnav_test} -n \
     -c ';SELECT log_body, extract(log_body) from vmw_log' \
     -c ':write-json-to -' \

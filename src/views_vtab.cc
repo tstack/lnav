@@ -41,7 +41,9 @@
 #include "base/lnav_log.hh"
 #include "base/opt_util.hh"
 #include "config.h"
+#include "data_scanner.hh"
 #include "lnav.hh"
+#include "pretty_printer.hh"
 #include "sql_help.hh"
 #include "sql_util.hh"
 #include "statement_filter.hh"
@@ -2031,6 +2033,8 @@ struct view_lines_options {
     view_lines_display vlo_display{view_lines_display::defaults};
     /** Also render the lines drawn under each line about it ("meta"). */
     bool vlo_meta{false};
+    /** Render each log message as the PRETTY view lays it out ("pretty"). */
+    bool vlo_pretty{false};
 };
 
 const typed_json_path_container<view_lines_options>&
@@ -2056,7 +2060,47 @@ get_view_lines_options_handlers()
                 "Also render the lines drawn under a line about it, like a "
                 "log message's comment, tags, and annotations")
             .for_field(&view_lines_options::vlo_meta),
+        yajlpp::property_handler("pretty")
+            .with_description(
+                "Render a log message as the PRETTY view lays it out, its "
+                "body pretty-printed in the line's colors, on lines of its "
+                "own in the one content value.  The whole message is in the "
+                "row for its first line and there are no rows for its other "
+                "lines")
+            .for_field(&view_lines_options::vlo_pretty),
     };
+
+    return retval;
+}
+
+/**
+ * The line in al laid out as the PRETTY view lays out a log message: the
+ * body pretty-printed with the line's attributes, after what is drawn before
+ * it.  A line without a body is left as it is.
+ */
+static attr_line_t
+pretty_view_line(const attr_line_t& al)
+{
+    const auto orig_lr
+        = find_string_attr_range(al.get_attrs(), &SA_ORIGINAL_LINE);
+    const auto body_lr = find_string_attr_range(al.get_attrs(), &SA_BODY);
+    if (!orig_lr.is_valid() || !body_lr.is_valid()) {
+        return al;
+    }
+
+    auto orig_al = al.subline(orig_lr.lr_start, orig_lr.length());
+    auto retval = al.subline(0, orig_lr.lr_start);
+    data_scanner ds(orig_al.get_string(), body_lr.lr_start - orig_lr.lr_start);
+    pretty_printer pp(&ds, orig_al.get_attrs());
+    attr_line_t pretty_al;
+
+    pp.append_to(pretty_al);
+    // The printer can end the text with a newline, as can the message, which
+    // would be empty last lines.
+    while (!pretty_al.empty() && pretty_al.get_string().back() == '\n') {
+        pretty_al.erase(pretty_al.length() - 1);
+    }
+    retval.append(pretty_al);
 
     return retval;
 }
@@ -2074,7 +2118,7 @@ CREATE TABLE lnav_db.lnav_view_lines (
     first_line INTEGER HIDDEN,
     last_line INTEGER HIDDEN,
     format TEXT HIDDEN,     -- 'ansi', 'html', or 'text'.
-    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it.
+    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it; "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out.
 );
 )";
 
@@ -2095,6 +2139,12 @@ CREATE TABLE lnav_db.lnav_view_lines (
         vis_line_t c_end{0};
         /** Which of c_line's meta lines is current; -1 for the line itself. */
         int c_overlay{-1};
+        /**
+         * With the "pretty" option, whether a message has been started, so
+         * the rows for its other lines are to be skipped.  Until then, the
+         * rows are of a message that starts before the range.
+         */
+        bool c_in_message{false};
         /** The meta lines of c_meta_line, rendered when first needed. */
         mutable std::vector<attr_line_t> c_meta;
         mutable vis_line_t c_meta_line{-1};
@@ -2114,20 +2164,50 @@ CREATE TABLE lnav_db.lnav_view_lines (
                     ? this->c_tc->get_overlay_source()
                     : nullptr;
                 if (los != nullptr) {
-                    // HTML keeps a link itself, so it needs no footnote.
-                    los->list_meta_for_row(
-                        *this->c_tc,
-                        this->c_line,
-                        list_overlay_source::meta_render{
-                            this->c_options.vlo_display
-                                == view_lines_display::screen,
-                            this->c_format != view_lines_format::html,
-                        },
-                        this->c_meta);
+                    std::vector<vis_line_t> rows;
+                    if (this->pretty_message_at(this->c_line)) {
+                        // The message's other rows are skipped, but they can
+                        // have comments of their own.
+                        this->c_tc->get_sub_source()->text_rows_for_message(
+                            this->c_line, rows);
+                    } else {
+                        rows.emplace_back(this->c_line);
+                    }
+                    for (const auto row : rows) {
+                        // HTML keeps a link itself, so it needs no footnote.
+                        los->list_meta_for_row(
+                            *this->c_tc,
+                            row,
+                            list_overlay_source::meta_render{
+                                this->c_options.vlo_display
+                                    == view_lines_display::screen,
+                                this->c_format != view_lines_format::html,
+                            },
+                            this->c_meta);
+                    }
                 }
             }
 
             return this->c_meta;
+        }
+
+        /** Whether row is to be rendered as a whole, pretty-printed message. */
+        bool pretty_message_at(vis_line_t row) const
+        {
+            return this->c_options.vlo_pretty
+                && this->c_tc->get_sub_source()->text_is_message_start(row);
+        }
+
+        /** Move c_line to the next row to return. */
+        void next_line()
+        {
+            if (this->pretty_message_at(this->c_line)) {
+                this->c_in_message = true;
+            }
+            do {
+                ++this->c_line;
+            } while (this->c_in_message && this->c_line < this->c_end
+                     && !this->pretty_message_at(this->c_line));
         }
 
         int next()
@@ -2138,7 +2218,7 @@ CREATE TABLE lnav_db.lnav_view_lines (
                 if (this->c_overlay + 1 < (int) this->meta().size()) {
                     this->c_overlay += 1;
                 } else {
-                    ++this->c_line;
+                    this->next_line();
                     this->c_overlay = -1;
                 }
             }
@@ -2188,13 +2268,24 @@ CREATE TABLE lnav_db.lnav_view_lines (
                 this->c_batch.clear();
                 this->c_batch.resize(count);
                 this->c_batch_start = this->c_line;
+                const text_sub_source::line_flags_t flags
+                    = this->c_options.vlo_pretty ? text_sub_source::RF_FULL : 0;
                 if (this->c_options.vlo_display == view_lines_display::screen)
                 {
-                    this->c_tc->listview_value_for_rows(
-                        *this->c_tc, this->c_line, this->c_batch);
+                    this->c_tc->textview_value_for_rows(
+                        this->c_line, this->c_batch, flags);
                 } else {
-                    this->c_tc->default_value_for_rows(this->c_line,
-                                                       this->c_batch);
+                    this->c_tc->default_value_for_rows(
+                        this->c_line, this->c_batch, flags);
+                }
+                if (this->c_options.vlo_pretty) {
+                    auto row = this->c_batch_start;
+                    for (auto& al : this->c_batch) {
+                        if (this->pretty_message_at(row)) {
+                            al = pretty_view_line(al);
+                        }
+                        ++row;
+                    }
                 }
             }
 
@@ -2346,6 +2437,7 @@ lnav_view_lines::cursor::filter(int idxNum,
     p_cur->c_format = view_lines_format::ansi;
     p_cur->c_options = view_lines_options{};
     p_cur->c_overlay = -1;
+    p_cur->c_in_message = false;
     p_cur->c_meta.clear();
     p_cur->c_meta_line = -1_vl;
 
@@ -2531,8 +2623,11 @@ CREATE VIEW lnav_db.lnav_view_filters_and_stats AS
                             "true adds, after each line, the lines drawn "
                             "under it about it, like a log message's "
                             "comment, tags, and annotations, with their "
-                            "number in the overlay column.  Defaults to "
-                            "{\"display\": \"default\", \"meta\": false}."}
+                            "number in the overlay column.  \"pretty\" true "
+                            "renders a whole log message, in the row for its "
+                            "first line, as the PRETTY view lays it out.  "
+                            "Defaults to {\"display\": \"default\", "
+                            "\"meta\": false, \"pretty\": false}."}
                       .optional())
               .with_result({"line",
                             "The number of the line in the view, or NULL for "

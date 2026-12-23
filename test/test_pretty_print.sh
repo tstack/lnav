@@ -50,3 +50,30 @@ run_cap_test ${lnav_test} -n \
     -c ';SELECT * FROM lnav_views' \
     -c ':write-json-to -' \
     ${test_dir}/textfile_json_one_line.0
+
+# The top row is in the middle of a message, which is still shown whole.
+cat > test_pretty_in.4 <<EOF
+Nov  3 09:23:38 host app[12]: first {"x": 1}
+Nov  3 09:23:39 host app[12]: multi {
+  "a": 1,
+  "b": [1, 2]
+}
+Nov  3 09:23:40 host app[12]: last
+EOF
+
+run_cap_test ${lnav_test} -n \
+    -c ":goto 3" \
+    -c ":switch-to-view pretty" \
+    test_pretty_in.4
+
+# As above, but with a message from another file at the same time.
+cat > test_pretty_in.5 <<EOF
+Nov  3 09:23:39 hostb app[13]: other {
+  "z": 9
+}
+EOF
+
+run_cap_test ${lnav_test} -n \
+    -c ":goto 6" \
+    -c ":switch-to-view pretty" \
+    test_pretty_in.4 test_pretty_in.5

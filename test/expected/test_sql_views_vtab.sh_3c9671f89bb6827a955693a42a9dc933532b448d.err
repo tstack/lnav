@@ -5,4 +5,5 @@
 [36m | [0m[37m[40m{"metta":true}                          [0m
 [36m =[0m   [36mhelp[0m: [1mAvailable Properties[0m
            [1mdisplay[0m 
-           [1mmeta[0m
+           [1mmeta[0m 
+           [1mpretty[0m

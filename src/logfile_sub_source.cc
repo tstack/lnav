@@ -4151,7 +4151,9 @@ logfile_sub_source::find_from_content(content_line_t cl)
 
             auto guess_line = this->find_line(guess_cl);
 
-            if (!guess_line || ll < *guess_line) {
+            // Rows with the same time can be from other files, whose offsets
+            // are not comparable.
+            if (!guess_line || ll.get_timeval() < guess_line->get_timeval()) {
                 return std::nullopt;
             }
 
@@ -5099,6 +5101,42 @@ logfile_sub_source::decrease_line_context()
     }
 
     return false;
+}
+
+bool
+logfile_sub_source::text_is_message_start(vis_line_t row)
+{
+    const auto* ll = this->find_line(this->at(row));
+
+    return ll == nullptr || ll->is_message();
+}
+
+void
+logfile_sub_source::text_rows_for_message(vis_line_t row,
+                                          std::vector<vis_line_t>& rows_out)
+{
+    rows_out.emplace_back(row);
+
+    auto msg_cl = this->at(row);
+    const auto* msg_lf = this->find_file_ptr(msg_cl);
+    const auto msg_line = msg_lf->begin() + msg_cl;
+    const auto row_count = vis_line_t(this->lss_filtered_index.size());
+
+    // Rows from other files with the same time can be between the message's.
+    for (auto vl = row + 1_vl; vl < row_count; ++vl) {
+        auto cl = this->at(vl);
+        const auto* lf = this->find_file_ptr(cl);
+        const auto ll = lf->begin() + cl;
+
+        if (lf == msg_lf) {
+            if (ll->is_message()) {
+                break;
+            }
+            rows_out.emplace_back(vl);
+        } else if (msg_line->get_timeval() < ll->get_timeval()) {
+            break;
+        }
+    }
 }
 
 std::function<void()>

@@ -788,6 +788,7 @@ DISTCLEANFILES = \
 	syslog_log.sql \
 	test-logs.tgz \
 	test-logs-trunc.tgz \
+	views_vtab_multiline.log \
 	test_pretty_in.* \
 	tmp \
 	unreadable.log \

@@ -174,6 +174,12 @@ Features:
   current theme, whose rules are returned by the
   `lnav_theme_css()` SQL function, so the output looks
   like what is shown on the screen.
+* The `pretty_print()` SQL function takes an optional `format`
+  argument with the same values as `lnav_view_lines()`:
+  'ansi', 'html', or 'text'.  With 'ansi' or 'html', the
+  syntax of a value in a known format, like JSON or XML, is
+  highlighted, as it is for the variables in the details
+  overlay.
 * A script sent to the external-access server's `/api/exec`
   can put its SQL results in the regular DB view, instead of
   a view of its own, with an `X-Lnav-Db-View: shared`
@@ -349,7 +355,12 @@ SQLite Changes:
   `meta` option adds, after each line, the lines drawn
   under it about it, like a log message's comment
   (rendered from its markdown), tags, and annotations,
-  numbered in the `overlay` column.  For example, the
+  numbered in the `overlay` column.  The `pretty` option
+  renders a log message the way the PRETTY view lays it
+  out, its body pretty-printed in the line's colors, on
+  lines of its own in the one `content` value.  The whole
+  message is in the row for its first line and the rows
+  for its other lines are left out.  For example, the
   lines currently shown in the LOG view can be retrieved
   with:
   ```
@@ -597,6 +608,8 @@ Deprecations:
   built-in script that needs `head` on the remote host.
 
 Bug Fixes:
+* The PRETTY view only showed the first line of a message
+  if the top row of the LOG view was in the middle of it.
 * Bookmarks in the TEXT view should be more stable.
   The marks now include a reference to the nearest
   anchor (e.g. header in Markdown) and use it as a

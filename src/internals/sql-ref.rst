@@ -2987,7 +2987,7 @@ lnav_view_lines(*view_name*, *\[first_line\]*, *\[last_line\]*, *\[format\]*, *\
     * **first_line** --- The number of the first line to render, starting from zero.  Defaults to zero.
     * **last_line** --- The number of the last line to render.  Defaults to the last line in the view.
     * **format** --- The output format: 'ansi' for text with ANSI escape sequences that use the theme's colors, 'html' for HTML that uses the CSS classes from the theme (see lnav_theme_css()) and has the line's file, format, and any errors in tooltips, or 'text' for plain text.  Defaults to 'ansi'.
-    * **options** --- A JSON object of how to render the lines.  "display" is which display options to render them with: 'default' for the view's defaults, so the lines don't change with how the view is set up (no cursor, search hits, or bookmark styles, hidden fields shown, and in the log view, no file-name, time, or time-offset columns, so each message keeps its own timestamp and level), or 'screen' for the lines as the screen draws them.  Highlights and time conversions apply either way.  "meta" true adds, after each line, the lines drawn under it about it, like a log message's comment, tags, and annotations, with their number in the overlay column.  Defaults to {"display": "default", "meta": false}.
+    * **options** --- A JSON object of how to render the lines.  "display" is which display options to render them with: 'default' for the view's defaults, so the lines don't change with how the view is set up (no cursor, search hits, or bookmark styles, hidden fields shown, and in the log view, no file-name, time, or time-offset columns, so each message keeps its own timestamp and level), or 'screen' for the lines as the screen draws them.  Highlights and time conversions apply either way.  "meta" true adds, after each line, the lines drawn under it about it, like a log message's comment, tags, and annotations, with their number in the overlay column.  "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out.  Defaults to {"display": "default", "meta": false, "pretty": false}.
 
   **Examples**
     To get the lines displayed in the log view as HTML:
@@ -3729,8 +3729,8 @@ power(*base*, *exp*)
 
 .. _pretty_print:
 
-pretty_print(*str*)
-^^^^^^^^^^^^^^^^^^^
+pretty_print(*str*, *\[format\]*)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
   Pretty-print the given string
 
@@ -3738,6 +3738,7 @@ pretty_print(*str*)
 
   **Parameters**
     * **str\*** --- The string to format
+    * **format** --- The output format, as in lnav_view_lines(): 'ansi' for text with ANSI escape sequences that use the theme's colors, 'html' for HTML that uses the CSS classes from the theme (see lnav_theme_css()), or 'text' for plain text.  'ansi' and 'html' highlight the string's syntax when it is a known format, like JSON or XML.  Without it, the result is the plain pretty-printed string.
 
   **Examples**
     To pretty-print the string '{"scheme": "https", "host": "example.com"}':
@@ -3748,6 +3749,16 @@ pretty_print(*str*)
       {
           "scheme": "https",
           "host": "example.com"
+      }
+
+    To pretty-print a JSON string as highlighted HTML:
+
+    .. code-block::  custsqlite
+
+      ;SELECT pretty_print('{"scheme": "https", "port": 443}', 'html')
+      {
+          <span class="-lnav_syntax-styles_variable">&quot;scheme&quot;</span>: <span class="-lnav_syntax-styles_string">&quot;https&quot;</span>,
+          <span class="-lnav_syntax-styles_variable">&quot;port&quot;</span>: <span class="-lnav_syntax-styles_number">443</span>
       }
 
   **See Also**

@@ -1086,14 +1086,18 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
             attr_line_t(" Variables from ")
                 .append(lnav::roles::hyperlink(src_link_with_href)));
         for (const auto& [name, value] : this->fos_log_helper.ldh_src_vars) {
-            attr_line_t pretty_value;
-            data_scanner ds(value);
-            pretty_printer pp(&ds, string_attrs_t{});
-            pp.append_to(pretty_value);
+            // Highlight the value before it is pretty-printed since
+            // expanding a quoted string can make the text invalid in its
+            // format.
+            auto highlighted = attr_line_t(value);
             auto tf_opt = detect_text_format(value);
             if (tf_opt) {
-                highlight_syntax(tf_opt.value(), pretty_value, std::nullopt);
+                highlight_syntax(tf_opt.value(), highlighted, std::nullopt);
             }
+            attr_line_t pretty_value;
+            data_scanner ds(value);
+            pretty_printer pp(&ds, highlighted.get_attrs());
+            pp.append_to(pretty_value);
             auto pretty_lines = pretty_value.rtrim().split_lines();
             auto prefix = attr_line_t("   ")
                               .append(lnav::roles::variable(name))

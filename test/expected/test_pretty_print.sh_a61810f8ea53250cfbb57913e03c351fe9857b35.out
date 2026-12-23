@@ -1,0 +1,8 @@
+Nov  3 09:23:39 host app[12]: multi {
+    "a": 1,
+    "b": [
+        1,
+        2
+    ]
+}
+Nov  3 09:23:40 host app[12]: last

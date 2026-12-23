@@ -257,9 +257,11 @@ pretty_printer::write_element(const element& el)
             this->pp_stream << start[el.e_capture.length() - 1]
                             << start[el.e_capture.length() - 1];
             auto post_string_size = this->pp_stream.tellp();
+            // The attributes past this point have not been moved yet, so the
+            // cover is the size of the string in the input.
             auto shift_cover = line_range{
                 (int) pre_string_size,
-                (int) post_string_size,
+                (int) pre_string_size + el.e_capture.length(),
             };
             auto pretty_string_size = post_string_size - pre_string_size;
             auto shift_amount = pretty_string_size - el.e_capture.length();

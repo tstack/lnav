@@ -1,0 +1,27 @@
+[
+    {
+        "line": 0,
+        "overlay": null,
+        "content": "┌Nov  3 09:23:38 host app[12]: first {\"x\": 1}"
+    },
+    {
+        "line": 1,
+        "overlay": null,
+        "content": "│Nov  3 09:23:39 host app[12]: multi {\n    \"a\": 1,\n    \"b\": [\n        1,\n        2\n    ]\n}"
+    },
+    {
+        "line": 1,
+        "overlay": 0,
+        "content": " └ on the first line"
+    },
+    {
+        "line": 1,
+        "overlay": 1,
+        "content": " └ on another line"
+    },
+    {
+        "line": 5,
+        "overlay": null,
+        "content": "│Nov  3 09:23:40 host app[12]: last"
+    }
+]
