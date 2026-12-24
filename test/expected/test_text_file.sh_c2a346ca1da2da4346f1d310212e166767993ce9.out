@@ -2,7 +2,7 @@
     {
         "top_meta": {
             "file": "{top_srcdir}/README.md",
-            "anchor": "#usage",
+            "anchor": "#verifying-downloads",
             "breadcrumbs": [
                 {
                     "display_value": "README.md",
@@ -23,7 +23,7 @@
                     ]
                 },
                 {
-                    "display_value": "Usage",
+                    "display_value": "Installation",
                     "search_placeholder": "",
                     "possibilities": [
                         {
@@ -62,11 +62,17 @@
                     ]
                 },
                 {
-                    "display_value": "⋯",
+                    "display_value": "Verifying Downloads",
                     "search_placeholder": "",
                     "possibilities": [
                         {
-                            "display_value": "Usage with  systemd-journald "
+                            "display_value": "Brew on MacOS"
+                        },
+                        {
+                            "display_value": "FreeBSD"
+                        },
+                        {
+                            "display_value": "Verifying Downloads"
                         }
                     ]
                 }

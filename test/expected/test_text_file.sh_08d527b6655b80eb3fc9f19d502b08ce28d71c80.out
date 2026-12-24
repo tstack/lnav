@@ -80,6 +80,24 @@ you the basics of operation:
 [35m$ pkg install lnav[0m
 [35m```[0m
 
+[4m### Verifying Downloads[0m
+
+Starting with v0.15.0, the files attached to a release are signed
+using [34m[[0martifact attestations[34m]([0mhttps://docs.github.com/en/actions/concepts/security/artifact-attestations[34m)[0m.
+You can check a download with the [34m[[0mGitHub CLI[34m]([0mhttps://cli.github.com[34m)[0m.
+
+To check that a file was built by this repository's GitHub workflows:
+
+[35m```console[0m
+[35m$ gh attestation verify lnav-0.15.0.tar.gz --repo tstack/lnav[0m
+[35m```[0m
+
+To check that a file matches the one published in a release:
+
+[35m```console[0m
+[35m$ gh release verify-asset v0.15.0 lnav-0.15.0.tar.gz --repo tstack/lnav[0m
+[35m```[0m
+
 [1m## Usage[0m
 
 Simply point [1m**lnav**[0m at the files or directories you want to

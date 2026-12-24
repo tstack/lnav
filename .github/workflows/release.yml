@@ -103,3 +103,26 @@ jobs:
           asset_path: lnav-${{ needs.create-release.outputs.lnav_version_number }}.tar.bz2
           asset_name: lnav-${{ needs.create-release.outputs.lnav_version_number }}.tar.bz2
           asset_content_type: application/octet-stream
+
+  attest:
+    name: attest
+    needs: ['create-release', 'build-binaries', 'build-release']
+    runs-on: ubuntu-latest
+    permissions:
+      # Draft releases are only visible with write access
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          gh release download "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --dir release-assets
+          --pattern 'lnav-*'
+      - name: Generate build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: 'release-assets/*'

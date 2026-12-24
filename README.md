@@ -80,6 +80,24 @@ $ brew install lnav
 $ pkg install lnav
 ```
 
+### Verifying Downloads
+
+Starting with v0.15.0, the files attached to a release are signed
+using [artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations).
+You can check a download with the [GitHub CLI](https://cli.github.com).
+
+To check that a file was built by this repository's GitHub workflows:
+
+```console
+$ gh attestation verify lnav-0.15.0.tar.gz --repo tstack/lnav
+```
+
+To check that a file matches the one published in a release:
+
+```console
+$ gh release verify-asset v0.15.0 lnav-0.15.0.tar.gz --repo tstack/lnav
+```
+
 ## Usage
 
 Simply point **lnav** at the files or directories you want to

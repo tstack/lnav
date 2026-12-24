@@ -52,6 +52,23 @@ the basics of operation:
 
  ▌[33m[40m$ [0m[37m[40mpkg install lnav                      [0m
 
+[4mVerifying Downloads[0m
+
+Starting with v0.15.0, the files attached to a release are signed
+using ]8;;https://docs.github.com/en/actions/concepts/security/artifact-attestations\[4martifact attestations[0m]8;;\¹. You can check a download with the ]8;;https://cli.github.com\[4mGitHub[0m]8;;\
+]8;;https://cli.github.com\[4mCLI[0m]8;;\².
+
+ [34m▌[0m[1] - https://docs.github.com/en/actions/concepts/security/artifact-attestations 
+ [34m▌[0m[2] - https://cli.github.com                                                     
+
+To check that a file was built by this repository's GitHub workflows:
+
+ ▌[33m[40m$ [0m[37m[40mgh attestation verify lnav-0.15.0.tar.gz --repo tstack/lnav    [0m
+
+To check that a file matches the one published in a release:
+
+ ▌[33m[40m$ [0m[37m[40mgh release verify-asset v0.15.0 lnav-0.15.0.tar.gz --repo tstack/lnav    [0m
+
 [1mUsage[0m
 
 Simply point [1mlnav[0m at the files or directories you want to monitor, it
