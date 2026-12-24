@@ -2035,6 +2035,8 @@ struct view_lines_options {
     bool vlo_meta{false};
     /** Render each log message as the PRETTY view lays it out ("pretty"). */
     bool vlo_pretty{false};
+    /** Keep what is drawn to the left of a log message's text ("margin"). */
+    bool vlo_margin{true};
 };
 
 const typed_json_path_container<view_lines_options>&
@@ -2068,9 +2070,43 @@ get_view_lines_options_handlers()
                 "row for its first line and there are no rows for its other "
                 "lines")
             .for_field(&view_lines_options::vlo_pretty),
+        yajlpp::property_handler("margin")
+            .with_description(
+                "Whether to keep what is drawn to the left of a log "
+                "message's text: the bar that groups a file's lines and, "
+                "as the screen draws them, the file-name and time columns")
+            .for_field(&view_lines_options::vlo_margin),
     };
 
     return retval;
+}
+
+/** The line in al without what is drawn to the left of the log's text. */
+static attr_line_t
+line_without_margin(const attr_line_t& al)
+{
+    const auto orig_lr
+        = find_string_attr_range(al.get_attrs(), &SA_ORIGINAL_LINE);
+    if (!orig_lr.is_valid() || orig_lr.lr_start == 0) {
+        return al;
+    }
+
+    return al.subline(orig_lr.lr_start);
+}
+
+/**
+ * The meta line in al without the indent that lines it up with the text of
+ * the message it is drawn under.
+ */
+static attr_line_t
+meta_line_without_margin(const attr_line_t& al)
+{
+    const auto text_start = al.get_string().find_first_not_of(' ');
+    if (text_start == std::string::npos || text_start == 0) {
+        return al;
+    }
+
+    return al.subline(text_start);
 }
 
 /**
@@ -2118,7 +2154,7 @@ CREATE TABLE lnav_db.lnav_view_lines (
     first_line INTEGER HIDDEN,
     last_line INTEGER HIDDEN,
     format TEXT HIDDEN,     -- 'ansi', 'html', or 'text'.
-    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it; "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out.
+    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it; "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out; "margin" false leaves out what is drawn to the left of a log message's text, like the bar that groups a file's lines.
 );
 )";
 
@@ -2184,6 +2220,11 @@ CREATE TABLE lnav_db.lnav_view_lines (
                                 this->c_format != view_lines_format::html,
                             },
                             this->c_meta);
+                    }
+                    if (!this->c_options.vlo_margin) {
+                        for (auto& al : this->c_meta) {
+                            al = meta_line_without_margin(al);
+                        }
                     }
                 }
             }
@@ -2277,6 +2318,11 @@ CREATE TABLE lnav_db.lnav_view_lines (
                 } else {
                     this->c_tc->default_value_for_rows(
                         this->c_line, this->c_batch, flags);
+                }
+                if (!this->c_options.vlo_margin) {
+                    for (auto& al : this->c_batch) {
+                        al = line_without_margin(al);
+                    }
                 }
                 if (this->c_options.vlo_pretty) {
                     auto row = this->c_batch_start;
@@ -2626,8 +2672,16 @@ CREATE VIEW lnav_db.lnav_view_filters_and_stats AS
                             "number in the overlay column.  \"pretty\" true "
                             "renders a whole log message, in the row for its "
                             "first line, as the PRETTY view lays it out.  "
+                            "\"margin\" false leaves out what is drawn to "
+                            "the left of a log message's text: the bar that "
+                            "groups a file's lines and, with the 'screen' "
+                            "display, the file-name, time, and time-offset "
+                            "columns.  The time column replaces the "
+                            "message's own timestamp and level, so they are "
+                            "left out with it.  "
                             "Defaults to {\"display\": \"default\", "
-                            "\"meta\": false, \"pretty\": false}."}
+                            "\"meta\": false, \"pretty\": false, "
+                            "\"margin\": true}."}
                       .optional())
               .with_result({"line",
                             "The number of the line in the view, or NULL for "

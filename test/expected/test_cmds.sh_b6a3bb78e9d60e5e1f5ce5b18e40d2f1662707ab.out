@@ -4521,8 +4521,14 @@ For support questions, email:
                comment, tags, and annotations, with their number in
                the overlay column.  "pretty" true renders a whole log
                message, in the row for its first line, as the PRETTY
-               view lays it out.  Defaults to {"display": "default",
-               "meta": false, "pretty": false}.
+               view lays it out.  "margin" false leaves out what is
+               drawn to the left of a log message's text: the bar that
+               groups a file's lines and, with the 'screen' display,
+               the file-name, time, and time-offset columns.  The time
+               column replaces the message's own timestamp and level,
+               so they are left out with it.  Defaults to {"display":
+               "default", "meta": false, "pretty": false, "margin":
+               true}.
 [4mResults[0m
   [4mline[0m      The number of the line in the view, or NULL
             for a header line.

@@ -467,6 +467,29 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_multiline.0
 
+# Without the "margin", lines start with the message's own text: no bar for the
+# file and, as the screen draws them, no time offset or time column.  The
+# lines about a message lose their indent with it.
+run_cap_test ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":comment Seen **twice**" \
+    -c ":tag #retry" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, 2, 'text', json_object('meta', json('true'), 'margin', json('false')))" \
+    -c ":write-json-to -" \
+    -c ";SELECT content FROM lnav_view_lines('log', 0, 1, 'html', json_object('margin', json('false')))" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_multiline.0
+
+run_cap_test ${lnav_test} -n \
+    -c ":config /ui/views/log/time-column default" \
+    -c ";UPDATE lnav_views SET options = json_object('row-time-offset', 'show') WHERE name = 'log'" \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, 1, 'text', json_object('display', 'screen', 'margin', json('false')))" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_access_log.0
+
+# :config is saved, so put the time column back for the tests after this one.
+${lnav_test} -nN -c ':reset-config /ui/views/log/time-column'
+
 # With "pretty", a message is laid out as the PRETTY view does it, on lines of
 # its own in one content value.
 run_cap_test ${lnav_test} -n \
@@ -493,6 +516,11 @@ run_cap_test ${lnav_test} -n \
     -c ":goto 3" \
     -c ":comment on another line" \
     -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, NULL, 'text', json_object('pretty', json('true'), 'meta', json('true')))" \
+    -c ":write-json-to -" \
+    views_vtab_multiline.log
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, NULL, 'text', json_object('pretty', json('true'), 'margin', json('false')))" \
     -c ":write-json-to -" \
     views_vtab_multiline.log
 

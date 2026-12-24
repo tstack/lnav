@@ -367,9 +367,11 @@ SQLite Changes:
   out, its body pretty-printed in the line's colors, on
   lines of its own in the one `content` value.  The whole
   message is in the row for its first line and the rows
-  for its other lines are left out.  For example, the
-  lines currently shown in the LOG view can be retrieved
-  with:
+  for its other lines are left out.  Setting the `margin`
+  option to `false` leaves out what is drawn to the left
+  of a log message's text, like the bar that groups a
+  file's lines.  For example, the lines currently shown in
+  the LOG view can be retrieved with:
   ```
   SELECT content FROM lnav_views,
       lnav_view_lines(name, top, top + height - 1, 'html',
