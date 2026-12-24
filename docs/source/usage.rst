@@ -409,6 +409,25 @@ created using the interactive editor, the :ref:`:filter-in<filter_in>` command,
 or by doing an :code:`INSERT` into the
 :ref:`lnav_view_filters<table_lnav_view_filters>` table.
 
+.. note::
+
+   Patterns are matched against each line of a log message individually, so
+   a single pattern cannot match text that spans multiple lines.  If any line
+   in a message matches, the filter applies to the whole message.  For
+   example, the following command shows only the messages that contain a Java
+   stack trace, including all of their lines:
+
+   .. code-block:: lnav
+
+      :filter-in ^\s+at\s
+
+   To match across lines, use :ref:`:filter-expr<filter_expr>` with the
+   :code:`:log_body` variable, which contains the full message body:
+
+   .. code-block:: lnav
+
+      :filter-expr :log_body regexp '(?:Exception|Error).*(\v\s+at.*)+'
+
 
 Log Statement
 ^^^^^^^^^^^^^
