@@ -267,6 +267,7 @@ public:
             UPPERCASE,
             LOWERCASE,
             CAPITALIZE,
+            HUMANIZE,
         };
 
         json_log_field jfe_type{json_log_field::CONSTANT};

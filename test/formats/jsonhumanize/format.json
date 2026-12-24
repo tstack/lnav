@@ -1,0 +1,66 @@
+{
+    "$schema": "https://lnav.org/schemas/format-v1.schema.json",
+    "test_json_humanize_log": {
+        "title": "Test JSON humanize Log",
+        "file-type": "json",
+        "file-pattern": "logfile_json_humanize\\.json",
+        "description": "Regression format for the humanize text-transform",
+        "line-format": [
+            {
+                "field": "size",
+                "text-transform": "humanize",
+                "min-width": 8,
+                "max-width": 5,
+                "align": "right"
+            },
+            " ",
+            {
+                "field": "count",
+                "text-transform": "humanize"
+            },
+            " ",
+            {
+                "field": "msg"
+            },
+            {
+                "field": "elapsed_ns",
+                "text-transform": "humanize",
+                "prefix": " took=",
+                "suffix": ";",
+                "default-value": ""
+            },
+            {
+                "field": "ratio",
+                "text-transform": "humanize",
+                "prefix": " ratio=",
+                "default-value": ""
+            }
+        ],
+        "timestamp-field": "ts",
+        "body-field": "msg",
+        "value": {
+            "msg": {
+                "kind": "string"
+            },
+            "elapsed_ns": {
+                "kind": "integer",
+                "unit": {
+                    "suffix": "s",
+                    "divisor": 1000000000
+                }
+            },
+            "size": {
+                "kind": "integer",
+                "unit": {
+                    "suffix": "B"
+                }
+            },
+            "count": {
+                "kind": "integer"
+            },
+            "ratio": {
+                "kind": "float"
+            }
+        }
+    }
+}

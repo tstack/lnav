@@ -1,0 +1,18 @@
+     12B 1234567 fast took=250ns;
+  ts: 2024-01-01T00:00:00Z
+   1.3MB 1 no duration
+  ts: 2024-01-01T00:00:01Z
+   4.1KB 2 medium took=1.5ms;
+  ts: 2024-01-01T00:00:02Z
+       - 3 slow took=1h22m33s;
+  ts: 2024-01-01T00:00:03Z
+      0B 4 null duration
+  ts: 2024-01-01T00:00:04Z
+      1B 5 quoted took=1500000;
+  ts: 2024-01-01T00:00:05Z
+ 163.4MB 6 wide
+  ts: 2024-01-01T00:00:06Z
+     -5B 7 negative
+  ts: 2024-01-01T00:00:07Z
+      1B 8 float ratio=1234567.89
+  ts: 2024-01-01T00:00:08Z

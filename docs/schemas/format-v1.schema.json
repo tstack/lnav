@@ -939,7 +939,8 @@
                                     "none",
                                     "uppercase",
                                     "lowercase",
-                                    "capitalize"
+                                    "capitalize",
+                                    "humanize"
                                 ]
                             },
                             "prefix": {

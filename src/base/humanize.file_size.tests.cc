@@ -413,6 +413,15 @@ TEST_CASE("humanize::format bytes")
           == "1.5KB");
     CHECK(humanize::format(1258291.0, string_fragment::from_const("B"))
           == "1.3MB");
+    // Negative values keep their sign and magnitude.
+    CHECK(humanize::format(-5.0, "B"_frag) == "-5B");
+    CHECK(humanize::format(-1258291.0, "B"_frag) == "-1.3MB");
+    CHECK(humanize::format(-5.0, "B"_frag, humanize::alignment::columnar)
+          == "-5.0 B");
+    CHECK(humanize::format(
+              static_cast<double>(std::numeric_limits<int64_t>::min()),
+              "B"_frag)
+          == "-9.2EB");
     // Case-insensitive match.
     CHECK(humanize::format(2048.0, string_fragment::from_const("b"))
           == "2.0KB");
@@ -496,6 +505,39 @@ TEST_CASE("humanize::format / try_from roundtrip")
     CHECK(roundtrip_secs(0.5)->value == 0.5);
     CHECK(roundtrip_secs(0.00025)->value == 0.00025);
     CHECK(roundtrip_secs(2.5e-9)->value == 2.5e-9);
+}
+
+TEST_CASE("humanize::format just below the next unit")
+{
+    const auto col = humanize::alignment::columnar;
+
+    CHECK(humanize::format(0.9996, "s"_frag) == "1s");
+    CHECK(humanize::format(0.999, "s"_frag) == "999ms");
+    CHECK(humanize::format(0.000999999, "s"_frag) == "1ms");
+    CHECK(humanize::format(-0.9996, "s"_frag) == "-1s");
+    CHECK(humanize::format(999.9, "Hz"_frag) == "1kHz");
+    CHECK(humanize::format(999.4, "Hz"_frag) == "999Hz");
+    CHECK(humanize::format(999999.0, "Hz"_frag) == "1MHz");
+    CHECK(humanize::format(999.9, "Hz"_frag, col) == "999.90 Hz");
+    CHECK(humanize::format(999.999, "Hz"_frag, col) == "1.00kHz");
+    CHECK(humanize::format(999.0, "B"_frag) == "999B");
+    CHECK(humanize::format(999900.0, "B"_frag) == "999.9KB");
+    CHECK(humanize::format(999999.0, "B"_frag) == "1.0MB");
+    CHECK(humanize::format(1e9, "B"_frag) == "1.0GB");
+}
+
+TEST_CASE("humanize::format long durations")
+{
+    // Past what fits in an int64 of nanoseconds.
+    const auto max_ns
+        = static_cast<double>(std::numeric_limits<int64_t>::max()) / 1e9;
+
+    CHECK(humanize::format(max_ns, "s"_frag) == "9223372037s");
+    CHECK(humanize::format(-max_ns, "s"_frag) == "-9223372037s");
+    CHECK(humanize::format(1e10, "s"_frag) == "10000000000s");
+    CHECK(humanize::format(1e20, "s"_frag) == "1e+20s");
+    // The longest durations that do fit are still broken down.
+    CHECK(humanize::format(86400.0 * 100000, "s"_frag) == "100000d00h00m00s");
 }
 
 TEST_CASE("humanize::format percent")

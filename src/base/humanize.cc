@@ -31,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "humanize.hh"
 
@@ -423,9 +424,17 @@ file_size(file_ssize_t value, alignment align)
         }
     }
 
-    const auto exp
+    auto exp
         = floor(std::min(log(value) / LN1000, (double) (UNITS.size() - 1)));
-    const auto divisor = pow(1000, exp);
+    auto divisor = pow(1000, exp);
+
+    // A value that rounds up to 1000 is shown with the next unit, so 999999
+    // is 1.0MB and not 1000.0KB.
+    if (exp + 1 < UNITS.size() && std::round(value / divisor * 10.0) >= 10000.0)
+    {
+        exp += 1;
+        divisor *= 1000;
+    }
 
     if (align == alignment::none && divisor <= 1) {
         return fmt::format(FMT_STRING("{}B"), value);
@@ -462,20 +471,28 @@ static constexpr std::array<const char*, 11> SI_PREFIXES = {
 
 static const double LN1000 = std::log(1000.0);
 
+// Where `{:.3g}` and columnar_number() start to round up to 1000.
+static constexpr double THREE_DIGIT_LIMIT = 999.5;
+static constexpr double COLUMNAR_LIMIT = 999.995;
+
 // `min_exp` clamps the lower bound of the exponent so up-only
 // scaling (counts, rates, frequencies — any non-physical unit where
 // sub-unit prefixes like `m` would look odd) leaves values < 1
 // unchanged.  Bidirectional scaling passes -4 to emit down to `p`
-// (pico).
+// (pico).  `limit` is the smallest scaled value that the caller's
+// format would round up to 1000, which gets the next prefix instead.
 scale_result
-si_scale(double value, int min_exp)
+si_scale(double value, int min_exp, double limit)
 {
     const auto abs_value = std::abs(value);
     if (abs_value == 0.0) {
         return {0.0, ""};
     }
-    const auto exp = std::clamp(
+    auto exp = std::clamp(
         (int) std::floor(std::log(abs_value) / LN1000), min_exp, 6);
+    if (exp < 6 && abs_value / std::pow(1000.0, exp) >= limit) {
+        exp += 1;
+    }
     return {value / std::pow(1000.0, exp), SI_PREFIXES[exp + 4]};
 }
 
@@ -514,7 +531,17 @@ format(double value, string_fragment suffix, alignment align)
     }
     // File size — delegate to the existing int64-based formatter.
     if (suffix.iequal("B"_frag)) {
-        return file_size(static_cast<file_ssize_t>(value), align);
+        // file_size() treats a negative as an unknown size, but here it is a
+        // measurement, like a delta, so format the magnitude and keep the sign.
+        const auto abs_value = std::abs(value);
+        const auto magnitude = abs_value < 0x1p63
+            ? static_cast<file_ssize_t>(abs_value)
+            : std::numeric_limits<file_ssize_t>::max();
+        auto retval = file_size(magnitude, align);
+        if (value <= -1.0) {
+            retval.insert(0, "-");
+        }
+        return retval;
     }
     // Seconds — sub-second values render with SI prefixes (ps/ns/us/ms)
     // since humanize::time::duration underflows below 1us; values ≥ 1s
@@ -524,8 +551,16 @@ format(double value, string_fragment suffix, alignment align)
             return "0s";
         }
         if (std::abs(value) < 1.0) {
-            const auto sr = si_scale(value, -4);
+            const auto sr = si_scale(value, -4, THREE_DIGIT_LIMIT);
             return fmt::format(FMT_STRING("{:.3g}{}s"), sr.value, sr.prefix);
+        }
+        // A duration is a count of nanoseconds in an int64, which overflows
+        // after 292 years, so show anything longer as a number of seconds.
+        static constexpr auto MAX_SECONDS
+            = std::chrono::duration<double>(std::chrono::nanoseconds::max())
+                  .count();
+        if (!(std::abs(value) < MAX_SECONDS)) {
+            return format(std::round(value), ""_frag) + "s";
         }
         return humanize::time::duration::from(
                    std::chrono::duration<double>{value})
@@ -569,7 +604,10 @@ format(double value, string_fragment suffix, alignment align)
     // rates / frequencies render compactly (e.g. `1.2kHz`,
     // `15kqueries`) while values below the base unit pass through
     // unchanged.
-    const auto sr = si_scale(value, 0);
+    const auto sr = si_scale(
+        value,
+        0,
+        align == alignment::columnar ? COLUMNAR_LIMIT : THREE_DIGIT_LIMIT);
     if (align == alignment::columnar) {
         // A blank where there is no prefix, so the units line up.
         return fmt::format(FMT_STRING("{}{}{}"),

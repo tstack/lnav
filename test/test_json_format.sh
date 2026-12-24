@@ -268,6 +268,18 @@ run_cap_test ${lnav_test} -n \
     -I ${test_dir} \
     ${test_dir}/logfile_json_default.json
 
+# Numbers are shown using the unit of the field, the width options apply to
+# the humanized text, and the SQL columns keep the original values.
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    ${test_dir}/logfile_json_humanize.json
+
+run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ';SELECT log_line, elapsed_ns, size, count FROM test_json_humanize_log' \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_json_humanize.json
+
 # ANSI escapes in a field: the format renders the message itself, and the
 # SQL tables ask for the rendering without the escapes.  The body's range
 # and the values' origins are for the rendering, so they have to move with

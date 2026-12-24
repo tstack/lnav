@@ -805,7 +805,9 @@ The columns are as follows:
 :value: The parsed numeric value.  For a counter, this is the running total
   from the file, see :code:`change`.  Integers pass through as INTEGER;
   floats and unit-suffixed cells (e.g. :code:`20.0KB`) are REAL.
-:raw_value: (hidden) The original cell text from the file.  Collated
+:raw_value: (hidden) The original cell text from the file.  For a JSON
+  format, this is the number in the message as text, without any changes
+  made by the :code:`line-format`.  Collated
   with :code:`measure_with_units`, so :code:`ORDER BY raw_value`
   sorts by magnitude rather than lexicographically.
 :log_mark: (hidden) True when the sample's visible row is

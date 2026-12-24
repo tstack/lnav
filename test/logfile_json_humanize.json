@@ -1,0 +1,9 @@
+{"ts": "2024-01-01T00:00:00Z", "msg": "fast", "elapsed_ns": 250, "size": 12, "count": 1234567}
+{"ts": "2024-01-01T00:00:01Z", "msg": "no duration", "size": 1258291, "count": 1}
+{"ts": "2024-01-01T00:00:02Z", "msg": "medium", "elapsed_ns": 1500000, "size": 4096, "count": 2}
+{"ts": "2024-01-01T00:00:03Z", "msg": "slow", "elapsed_ns": 4953000000000, "count": 3}
+{"ts": "2024-01-01T00:00:04Z", "msg": "null duration", "elapsed_ns": null, "size": 0, "count": 4}
+{"ts": "2024-01-01T00:00:05Z", "msg": "quoted", "elapsed_ns": "1500000", "size": 1, "count": 5}
+{"ts": "2024-01-01T00:00:06Z", "msg": "wide", "size": 163400000, "count": 6}
+{"ts": "2024-01-01T00:00:07Z", "msg": "negative", "size": -5, "count": 7}
+{"ts": "2024-01-01T00:00:08Z", "msg": "float", "size": 1, "count": 8, "ratio": 1234567.89}

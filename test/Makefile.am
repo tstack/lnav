@@ -395,6 +395,7 @@ dist_noinst_DATA = \
 	logfile_json_opid_extra.json \
 	logfile_lnav_debug_ids.0 \
 	logfile_json_default.json \
+	logfile_json_humanize.json \
 	logfile_json_overflow.json \
 	logfile_sim_ps.0 \
 	logfile_filter.0 \
@@ -461,6 +462,7 @@ dist_noinst_DATA = \
 	logfile_json_metrics_order.json \
 	logfile_metrics_interleaved.0 \
 	logfile_json_metrics_restart.json \
+	logfile_humanize_metrics.json \
 	logfile_metric_units.json \
 	logfile_not_metrics.csv \
 	logfile_tabular.csv \
@@ -584,6 +586,7 @@ dist_noinst_DATA = \
 	formats/jsonopiddur/format.json \
 	formats/jsonopidextra/format.json \
 	formats/jsondefault/format.json \
+	formats/jsonhumanize/format.json \
 	formats/jsonoverflow/format.json \
 	formats/jsontest/format.json \
 	formats/jsontest/lnav-logstash.json \

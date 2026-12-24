@@ -706,6 +706,24 @@ CREATE TABLE lnav_db.all_metrics (
                     } else {
                         sqlite3_result_null(ctx);
                     }
+                } else if (!lf->get_format_ptr()->metrics_are_columns()) {
+                    // The line for a JSON message is generated and its
+                    // line-format can change how the value is written, so
+                    // use the parsed value instead of the text in the line.
+                    switch (lv.lv_meta.lvm_kind) {
+                        case value_kind_t::VALUE_NULL:
+                            sqlite3_result_null(ctx);
+                            break;
+                        case value_kind_t::VALUE_FLOAT:
+                            // The shortest text that gives the same number.
+                            to_sqlite(ctx,
+                                      fmt::format(FMT_STRING("{}"),
+                                                  lv.lv_value.d));
+                            break;
+                        default:
+                            to_sqlite(ctx, lv.to_string());
+                            break;
+                    }
                 } else {
                     const auto& origin = lv.lv_origin;
                     const auto* sbr_data = row.get_values().lvv_sbr.get_data();

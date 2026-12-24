@@ -58,6 +58,10 @@ Features:
   The new format exposes `device`, `tool`, and `action` fields,
   groups messages by device in the TIMELINE view, and highlights
   `error:` lines and `FILESYSTEM CLEAN` status messages.
+* Added a `humanize` option for `text-transform` in the
+  `line-format` of a log format.  Numbers are shown using
+  the `unit` in the field's `value` definition.  For example,
+  a duration in nanoseconds can be shown as `1.5ms`.
 * Added the `dmesg_log` format for Linux kernel logs.
 * Added the `xorg_log` format for X.Org server logs.
 * Added the `rust_tracing_text_log` format for the default text

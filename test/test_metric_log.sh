@@ -487,6 +487,21 @@ run_cap_test ${lnav_test} -n \
     -c ':write-csv-to -' \
     ${test_dir}/logfile_metric_units.json
 
+# raw_value has the number in the message, even when the line-format shows it
+# in another form.
+run_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT value, raw_value FROM all_metrics ORDER BY raw_value" \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_humanize_metrics.json
+
+check_output "raw_value should not be the humanized text" <<'EOF'
+value,raw_value
+1258291,1258291
+1258999.5,1258999.5
+1300001,1300001
+EOF
+
 # Errors in the metric section of a format.
 run_cap_test ${lnav_test} -n \
     -I ${test_dir}/bad-config-metric \

@@ -435,6 +435,8 @@ static constexpr json_path_handler_base::enum_value_t TRANSFORM_ENUM[] = {
      external_log_format::json_format_element::transform_t::LOWERCASE},
     {"capitalize"_frag,
      external_log_format::json_format_element::transform_t::CAPITALIZE},
+    {"humanize"_frag,
+     external_log_format::json_format_element::transform_t::HUMANIZE},
 
     json_path_handler_base::ENUM_TERMINATOR,
 };
@@ -515,7 +517,7 @@ static const json_path_container line_format_handlers = {
         .for_field(&external_log_format::json_format_element::jfe_overflow),
 
     yajlpp::property_handler("text-transform")
-        .with_synopsis("none|uppercase|lowercase|capitalize")
+        .with_synopsis("none|uppercase|lowercase|capitalize|humanize")
         .with_description("Text transformation")
         .with_enum_values(TRANSFORM_ENUM)
         .for_field(

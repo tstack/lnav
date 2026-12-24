@@ -191,5 +191,42 @@
                 "kind": "string"
             }
         }
+    },
+    "test_humanize_metrics_log": {
+        "title": "Test JSON metrics log with humanized values",
+        "description": "A log with one metric sample per line, whose line-format changes how the value is written",
+        "file-type": "json",
+        "file-pattern": "logfile_humanize_metrics\\.json",
+        "line-format": [
+            {
+                "field": "__timestamp__"
+            },
+            " ",
+            {
+                "field": "name"
+            },
+            "=",
+            {
+                "field": "value",
+                "text-transform": "humanize"
+            }
+        ],
+        "timestamp-field": "ts",
+        "metric": {
+            "name-field": "name",
+            "value-field": "value"
+        },
+        "value": {
+            "name": {
+                "kind": "string",
+                "identifier": true
+            },
+            "value": {
+                "kind": "float",
+                "unit": {
+                    "suffix": "B"
+                }
+            }
+        }
     }
 }

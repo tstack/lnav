@@ -321,7 +321,8 @@ object with the following fields:
         forward-slash, or colon separators. For example, "com.example.foo"
         would be shortened to "foo".
 
-    (v0.8.2+)
+    The "abbrev" and "last-word" algorithms do not shorten numbers that are
+    shown with the "humanize" text-transform. (v0.8.2+)
   :timestamp-format: The timestamp format to use when displaying the time
     for this log message. (v0.8.2+)
   :default-value: The default value to use if the field could not be found
@@ -331,8 +332,46 @@ object with the following fields:
   :use-default-for-empty: If true, a field whose value is an empty string
     is treated the same as a missing field and the "default-value" is used
     instead.  Defaults to false.
-  :text-transform: Transform the text in the field.  Supported options are:
-    none, uppercase, lowercase, capitalize
+  :text-transform: Transform the text in the field.  The following
+    transforms are supported:
+
+      :none: Leave the text as-is.
+      :uppercase: Convert the text to uppercase.
+      :lowercase: Convert the text to lowercase.
+      :capitalize: Convert the first letter to uppercase and the rest to
+        lowercase.
+      :humanize: (v0.15.0+) Convert a number to a human-friendly form using
+        the :code:`suffix` and :code:`divisor` in the :code:`unit` object of
+        the field's :code:`value` definition.  Values that are strings in
+        the JSON message are not changed.  Only the displayed text is
+        affected, the SQL column still contains the original number.  Since
+        :code:`auto-width` is based on the original values, use
+        :code:`min-width` to align a humanized field.
+
+    For example, the following configuration shows a duration in
+    nanoseconds as :code:`took=1.5ms`, and shows nothing for messages that
+    do not have the field:
+
+    .. code-block:: json
+
+        {
+            "line-format": [
+                { "field": "msg" },
+                {
+                    "field": "elapsed_ns",
+                    "text-transform": "humanize",
+                    "prefix": " took=",
+                    "default-value": ""
+                }
+            ],
+            "value": {
+                "elapsed_ns": {
+                    "kind": "integer",
+                    "unit": { "suffix": "s", "divisor": 1000000000 }
+                }
+            }
+        }
+
   :prefix: Text to prepend to the value.  If the field is missing or null
     and the "default-value" is empty, this prefix will not be added.
   :suffix: Text to append to the value.  If the field is missing or null
@@ -564,8 +603,9 @@ object with the following fields:
     with an ellipsis.
   :unit: An object describing the unit of measure for this value.  The unit
     is used to humanize numeric values in contexts like the spectrogram
-    header and the field overlay (e.g. rendering :code:`1258291` as
-    :code:`1.3MB`).
+    header, the field overlay, and :code:`line-format` elements with a
+    :code:`text-transform` of :code:`humanize` (e.g. rendering
+    :code:`1258291` as :code:`1.3MB`).
 
     :field: The name of another captured value whose contents give the unit
       for this one at runtime.

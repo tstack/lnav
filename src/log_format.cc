@@ -721,6 +721,15 @@ logline_value::to_humanized_string() const
         case value_kind_t::VALUE_INTEGER:
             return this->lv_meta.to_humanized_value(this->lv_value.i);
         case value_kind_t::VALUE_FLOAT:
+            if (this->lv_meta.lvm_unit_suffix.empty()
+                && (this->lv_meta.lvm_unit_divisor == 0.0
+                    || this->lv_meta.lvm_unit_divisor == 1.0))
+            {
+                // Without a unit, there is nothing to scale to, so keep all
+                // of the digits a double can hold without showing rounding
+                // noise, like 0.30000000000000004.
+                return fmt::format(FMT_STRING("{:.15g}"), this->lv_value.d);
+            }
             return this->lv_meta.to_humanized_value(this->lv_value.d);
         default:
             return this->to_string();
@@ -4275,6 +4284,9 @@ external_log_format::apply_text_transform(
     auto& s = this->jlf_attr_line.al_string;
     switch (transform) {
         case json_format_element::transform_t::NONE:
+        // The value is humanized when it is converted to a string, so that
+        // the width options apply to the humanized text.
+        case json_format_element::transform_t::HUMANIZE:
             break;
         case json_format_element::transform_t::UPPERCASE:
             for (size_t cindex = begin_size; cindex < s.size(); cindex++) {
@@ -4389,7 +4401,10 @@ external_log_format::render_line_format(const log_format_file_state& lffs,
                 logline_value* defaulted_lv = nullptr;
                 if (lv_iter != this->jlf_line_values.lvv_values.end()) {
                     if (lv_iter->lv_meta.lvm_kind != value_kind_t::VALUE_NULL) {
-                        str = lv_iter->to_string();
+                        str = jfe.jfe_text_transform
+                                == json_format_element::transform_t::HUMANIZE
+                            ? lv_iter->to_humanized_string()
+                            : lv_iter->to_string();
                         while (endswith(str, "\n")) {
                             str.pop_back();
                         }
@@ -4422,7 +4437,21 @@ external_log_format::render_line_format(const log_format_file_state& lffs,
                     }
                     lr.lr_start = this->jlf_attr_line.al_string.size();
 
-                    if (!this->emit_overflow(lffs, jfe, vd, str)) {
+                    // The decimal point in a humanized number is not a word
+                    // separator, so these algorithms would drop digits.
+                    const auto keep_whole = jfe.jfe_text_transform
+                            == json_format_element::transform_t::HUMANIZE
+                        && (lv_iter->lv_meta.lvm_kind
+                                == value_kind_t::VALUE_INTEGER
+                            || lv_iter->lv_meta.lvm_kind
+                                == value_kind_t::VALUE_FLOAT)
+                        && (jfe.jfe_overflow
+                                == json_format_element::overflow_t::ABBREV
+                            || jfe.jfe_overflow
+                                == json_format_element::overflow_t::LASTWORD);
+
+                    if (keep_whole || !this->emit_overflow(lffs, jfe, vd, str))
+                    {
                         sub_offset += std::count(str.begin(), str.end(), '\n');
                         if (vd != nullptr
                             && vd->vd_meta.lvm_kind == value_kind_t::VALUE_JSON)
@@ -7205,41 +7234,37 @@ external_log_format::json_append(const log_format_file_state& lffs,
                                  const value_def* vd,
                                  const string_fragment& sf)
 {
-    if (jfe.jfe_align == json_format_element::align_t::RIGHT) {
-        auto sf_width = sf.column_width();
+    size_t padding = 0;
+    if (jfe.jfe_min_width > 0 || jfe.jfe_auto_width) {
+        const auto sf_width = static_cast<int64_t>(sf.column_width());
+
         if (sf_width < jfe.jfe_min_width) {
-            this->json_append_to_cache(jfe.jfe_min_width - sf_width);
-        } else if (jfe.jfe_auto_width && vd != nullptr
-                   && sf_width
-                       < lffs.lffs_value_stats[vd->vd_meta.lvm_values_index
-                                                   .value()]
-                             .lvs_width)
-        {
-            this->json_append_to_cache(
-                lffs.lffs_value_stats[vd->vd_meta.lvm_values_index.value()]
-                    .lvs_width
-                - sf_width);
+            padding = jfe.jfe_min_width - sf_width;
+        } else if (jfe.jfe_auto_width && vd != nullptr) {
+            const auto stats_index = vd->vd_meta.lvm_values_index.value();
+
+            // The stats are empty while a file is being indexed, since they
+            // are only merged in at the end of a pass, but lines can be
+            // rendered for the filters before then.
+            if (stats_index < lffs.lffs_value_stats.size()) {
+                const auto auto_width
+                    = lffs.lffs_value_stats[stats_index].lvs_width;
+
+                if (sf_width < auto_width) {
+                    padding = auto_width - sf_width;
+                }
+            }
         }
     }
+
+    const auto align_right
+        = jfe.jfe_align == json_format_element::align_t::RIGHT;
+    if (align_right && padding > 0) {
+        this->json_append_to_cache(padding);
+    }
     this->json_append_to_cache(sf.data(), sf.length());
-    if ((jfe.jfe_align == json_format_element::align_t::LEFT
-         || jfe.jfe_align == json_format_element::align_t::NONE)
-        && (jfe.jfe_min_width > 0 || jfe.jfe_auto_width))
-    {
-        auto sf_width = sf.column_width();
-        if (sf_width < jfe.jfe_min_width) {
-            this->json_append_to_cache(jfe.jfe_min_width - sf_width);
-        } else if (jfe.jfe_auto_width && vd != nullptr
-                   && sf_width
-                       < lffs.lffs_value_stats[vd->vd_meta.lvm_values_index
-                                                   .value()]
-                             .lvs_width)
-        {
-            this->json_append_to_cache(
-                lffs.lffs_value_stats[vd->vd_meta.lvm_values_index.value()]
-                    .lvs_width
-                - sf_width);
-        }
+    if (!align_right && padding > 0) {
+        this->json_append_to_cache(padding);
     }
 }
 
