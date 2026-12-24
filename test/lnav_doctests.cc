@@ -42,9 +42,11 @@
 #include "attr_line.html.hh"
 #include "attr_line.render.hh"
 #include "base/from_trait.hh"
+#include "base/fs_util.hh"
 #include "base/fts_fuzzy_match.hh"
 #include "base/injector.bind.hh"
 #include "base/itertools.similar.hh"
+#include "base/lnav.gzip.hh"
 #include "base/relative_time.hh"
 #include "breadcrumb.hh"
 #include "byte_array.hh"
@@ -56,6 +58,7 @@
 #include "doctest/doctest.h"
 #include "file_split.hh"
 #include "hasher.hh"
+#include "line_buffer.hh"
 #include "lnav.hh"
 #include "lnav_config.hh"
 #include "lnav_util.hh"
@@ -1811,4 +1814,85 @@ TEST_CASE("inline frames after arbitrary message text")
                        actual += frame.path() + ":" + frame.fv_line.to_string();
                    });
     CHECK(actual == "/web/a.php:8");
+}
+
+TEST_CASE("line_buffer::gz_indexed resume from syncpoint")
+{
+    static constexpr size_t MEMBER_SIZE = 5 * 1024 * 1024;
+    static constexpr size_t CHUNK_SIZE = 256 * 1024;
+
+    // Random hex digits only compress by about half, so each member is
+    // long enough to get syncpoints.
+    std::mt19937 rng(1706);
+    std::string content;
+    std::string compressed;
+    std::vector<size_t> member_ends;
+
+    const auto add_member = [&]() {
+        std::string member;
+
+        member.reserve(MEMBER_SIZE);
+        while (member.size() < MEMBER_SIZE) {
+            member.push_back("0123456789abcdef"[rng() & 0xf]);
+        }
+        auto comp_res = lnav::gzip::compress(member.data(), member.size());
+        REQUIRE(comp_res.isOk());
+        auto comp_buf = comp_res.unwrap();
+        compressed.append(comp_buf.data(), comp_buf.size());
+        content.append(member);
+        member_ends.push_back(content.size());
+    };
+
+    SUBCASE("single member")
+    {
+        add_member();
+    }
+    SUBCASE("concatenated members")
+    {
+        add_member();
+        add_member();
+    }
+
+    auto tmp_res = lnav::filesystem::open_temp_file(
+        std::filesystem::temp_directory_path() / "lnav_gz_test.XXXXXX");
+    REQUIRE(tmp_res.isOk());
+    auto [tmp_path, tmp_fd] = tmp_res.unwrap();
+    std::filesystem::remove(tmp_path);
+    REQUIRE(pwrite(tmp_fd.get(), compressed.data(), compressed.size(), 0)
+            == (ssize_t) compressed.size());
+
+    line_buffer lb;
+    line_buffer::gz_indexed gi;
+    lnav::gzip::header hdr;
+    gi.parent = &lb;
+    gi.open(tmp_fd.release(), hdr);
+
+    std::vector<char> buf(CHUNK_SIZE);
+    const auto check_to_eof = [&](size_t off) {
+        CAPTURE(off);
+        while (off < content.size()) {
+            const auto expected = std::min(CHUNK_SIZE, content.size() - off);
+            const auto rc = gi.read(buf.data(), off, buf.size());
+
+            REQUIRE(rc == (int) expected);
+            REQUIRE(memcmp(buf.data(), content.data() + off, expected) == 0);
+            off += expected;
+        }
+        // The read at the end of the file must not find anything more.
+        CHECK(gi.read(buf.data(), off, buf.size()) == 0);
+        CHECK(lb.get_decompress_error() == "");
+    };
+
+    // The first pass, front-to-back, collects the syncpoints.
+    check_to_eof(0);
+
+    // Going back resumes from a syncpoint as a raw stream, which has to get
+    // past the trailer of the member it is in.
+    for (const auto member_end : member_ends) {
+        const auto off = member_end - CHUNK_SIZE / 2;
+
+        REQUIRE(!gi.syncpoints.empty());
+        REQUIRE(gi.syncpoints.front().out <= (off_t) off);
+        check_to_eof(off);
+    }
 }
