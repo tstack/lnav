@@ -97,6 +97,8 @@ acs_to_utf8(const char* acs)
             return "↓";
         case '-':
             return "↑";
+        case '~':
+            return "·";
         default:
             return acs;
     }

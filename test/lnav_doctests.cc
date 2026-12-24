@@ -1337,6 +1337,10 @@ TEST_CASE("render::to_text shows glyphs and control characters")
     al.al_attrs.emplace_back(line_range{0, 1}, VC_GRAPHIC.value("x"));
 
     CHECK(lnav::render::to_text(al) == "│a⎋");
+
+    auto bullet_al = attr_line_t("~a");
+    bullet_al.al_attrs.emplace_back(line_range{0, 1}, VC_GRAPHIC.value("~"));
+    CHECK(lnav::render::to_text(bullet_al) == "·a");
 }
 
 TEST_CASE("file_split::piece_path")
