@@ -882,7 +882,7 @@ own_arena_frags(std::vector<logline_value>& values,
 
 logline_value_vector::logline_value_vector(const logline_value_vector& other)
     : lvv_sbr(other.lvv_sbr.clone()), lvv_values(other.lvv_values),
-      lvv_time_value(other.lvv_time_value),
+      lvv_time_value(to_owned(other.lvv_time_value, this->lvv_allocator)),
       lvv_time_exttm(other.lvv_time_exttm),
       lvv_opid_value(to_owned(other.lvv_opid_value, this->lvv_allocator)),
       lvv_opid_provenance(other.lvv_opid_provenance),
@@ -902,7 +902,7 @@ logline_value_vector::operator=(const logline_value_vector& other)
 {
     this->lvv_sbr = other.lvv_sbr.clone();
     this->lvv_values = other.lvv_values;
-    this->lvv_time_value = other.lvv_time_value;
+    this->lvv_time_value = to_owned(other.lvv_time_value, this->lvv_allocator);
     this->lvv_time_exttm = other.lvv_time_exttm;
     this->lvv_opid_value = to_owned(other.lvv_opid_value, this->lvv_allocator);
     this->lvv_opid_provenance = other.lvv_opid_provenance;
@@ -3856,7 +3856,8 @@ rewrite_json_field(yajlpp_parse_context* ypc,
             sql_strftime(
                 time_buf, sizeof(time_buf), jlu->jlu_line->get_timeval(), 'T');
         }
-        jlu->jlu_line_values.lvv_time_value = frag;
+        jlu->jlu_line_values.lvv_time_value
+            = frag.to_owned(jlu->jlu_line_values.lvv_allocator);
         jlu->jlu_line_values.lvv_values.emplace_back(
             jlu->jlu_format->get_value_meta(field_name,
                                             value_kind_t::VALUE_TEXT),
@@ -4014,6 +4015,10 @@ external_log_format::process_csv_cell(logline_value_vector& values,
     auto canon_sf = needs_unescape
         ? unescape_csv_cell(field_sf, values.lvv_allocator)
         : field_sf;
+
+    if (name == this->lf_timestamp_field && !canon_sf.empty()) {
+        values.lvv_time_value = canon_sf.to_owned(values.lvv_allocator);
+    }
 
     if (name == this->elf_opid_field) {
         if (!canon_sf.empty() && !canon_sf.is_one_of("-", "--")) {

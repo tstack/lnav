@@ -384,6 +384,47 @@ log_time,log_actual_time
 2015-09-13 03:46:03.000000,2015-09-13 03:46:03.000000
 EOF
 
+# The actual time of an out-of-order line with a zone in its timestamp should
+# be converted to local time, like log_time.
+run_cap_test env TZ=America/Chicago ${lnav_test} -n \
+    -c ";SELECT log_line, log_time, log_actual_time FROM access_log" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_access_log_with_mixed_times.0
+
+# The file options saved by :set-file-timezone go in the config dir, so these
+# tests get a HOME of their own.
+saved_home="${HOME}"
+export HOME="./sql-file-tz"
+rm -rf "./sql-file-tz"
+mkdir -p $HOME
+
+# The timestamp in a rendered JSON line is already in local time, it should not
+# be converted again.
+run_cap_test env TZ=America/Chicago ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ":set-file-timezone Etc/UTC" \
+    -c ";SELECT log_line, log_time, log_actual_time FROM json_log2" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_mixed_times_json2.json
+
+# A numeric timestamp in a JSON line.
+run_cap_test env TZ=America/Chicago ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ":set-file-timezone Etc/UTC" \
+    -c ";SELECT log_line, log_time, log_actual_time FROM json_log3" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_mixed_times_json3.json
+
+# A tabular format that renders the timestamp with __timestamp__.
+run_cap_test env TZ=America/Chicago ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ":set-file-timezone Etc/UTC" \
+    -c ";SELECT log_line, log_time, log_actual_time FROM windows_event_log" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_win_events_mixed_times.csv
+
+export HOME="${saved_home}"
+
 
 run_test ${lnav_test} -n \
     -c ";update access_log set log_part = 'middle' where log_line = 1" \
