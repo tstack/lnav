@@ -1,32 +1,40 @@
 #!/usr/bin/env bash
 
 #
-# An example script that converts messages in a syslog file into a
-# CSV-formatted file.  The CSV file is written to the current directory
-# with the same base name as the source file.  If the script is run on
-# the same file multiple times, it will only convert newly added lines.
+# An example script that converts the messages in log files of any format
+# into a single CSV-formatted file.  The CSV file is written to the current
+# directory.  If the script is run on the same files multiple times, it will
+# only convert newly added lines.
+#
+# The arguments are passed through to lnav, so directories and options like
+# '-S' can be used.  For example, to convert the messages since a given date:
+#
+#   log_to_csv.sh -S '2026-12-01' /var/log
+#
+# When running the script repeatedly, use the same absolute time for '-S'.
+# Changing the cutoff, which includes using a relative time like
+# '24 hours ago', can cause lines that were already converted to be converted
+# again.
 #
 # NOTE: lnav is going to save some state in $HOME; you might want to change
 # $HOME to something else...
 #
-# NOTE 2: Unfortunately, this is pretty inefficient right now since lnav
-# is going to store the entire log file in memory when processing the
-# result of the SQL SELECT.
+# NOTE 2: lnav is going to store the entire result of the SQL SELECT in
+# memory, so use '-S' to limit the amount of data that is converted.
 #
 
 if test $# -lt 1; then
-    echo "usage: $0 <path>"
-    echo "Convert a syslog file into CSV format."
-    exit 1
-fi
-
-if test ! -f "$1"; then
-    echo "error: expecting a log file as the first argument"
+    echo "usage: $0 [-S <since-time>] <path> ..."
+    echo "Convert log files into CSV format."
     exit 1
 fi
 
 # Figure out a unique file name.
-out_file_base=$(basename "$1")
+if test $# -eq 1; then
+    out_file_base=$(basename "$1")
+else
+    out_file_base="logs"
+fi
 counter=0
 while test -e "${out_file_base}.${counter}.csv"; do
     counter=$((counter + 1))
@@ -37,30 +45,33 @@ export OUT_FILE="${out_file_base}.${counter}.csv"
 #
 # 1. ':load-session' will load the session data which stores which lines
 #    are bookmarked in a file.  We're using bookmarks to keep track of the
-#    last line that we converted in a previous run of this script.
-# 2. ';CREATE TABLE helper' creates a temporary table that we use to store
-#    the range of messages that we'll be converting.
-# 3. ';INSERT INTO helper' will figure out the range of lines in syslog file
-#    to convert.
-# 4. ';UPDATE syslog_log' will set a bookmark on the last line of the range
-#    we computed in the previous step.
-# 5. ';SELECT *' will pull all of the log messages in the computed range.
-# 6. ':write-csv-to' will write out the log messages SELECTed in step #5.
-# 7. ':save-session' will save the bookmark we set so it can be loaded on
+#    last line in each file that we converted in a previous run of this
+#    script.
+# 2. ';CREATE TABLE helper' creates a temporary table with the last line that
+#    was converted and the current last line for each file.
+# 3. ';UPDATE all_logs' will set a bookmark on the current last line of each
+#    file.
+# 4. ';SELECT' will pull the log messages after the last converted line in
+#    each file.  The 'log_format_values' column is a JSON object with the
+#    fields that are specific to the format of the log message.
+# 5. ':write-csv-to' will write out the log messages SELECTed in step #4.
+# 6. ':save-session' will save the bookmarks we set so they can be loaded on
 #    future runs of this script.
 
-lnav -nq -d /tmp/lnav.err \
+lnav -nq \
     -c ":load-session" \
-    -c ";CREATE TABLE helper ( start_line int, max_line int )" \
-    -c ";INSERT INTO helper ( start_line, max_line ) VALUES (\
-        (SELECT coalesce(\
-            (SELECT max(log_line) FROM syslog_log where log_mark = 1) + 1,\
-            0)),\
-        (SELECT max(log_line) FROM syslog_log ))" \
-    -c ";UPDATE syslog_log SET log_mark = 1 where log_line = (\
-          SELECT max_line FROM helper)" \
-    -c ";SELECT *,log_text FROM syslog_log where log_line between (\
-        SELECT start_line FROM helper) and (SELECT max_line FROM helper)" \
+    -c ";CREATE TABLE helper AS \
+        SELECT log_path AS path, \
+               max(CASE WHEN log_mark = 1 THEN log_line END) AS done_line, \
+               max(log_line) AS last_line \
+          FROM all_logs GROUP BY log_path" \
+    -c ";UPDATE all_logs SET log_mark = 1 WHERE log_line IN (\
+        SELECT last_line FROM helper)" \
+    -c ";SELECT log_time, log_level, log_format, log_path, log_body, \
+               log_format_values, log_text \
+          FROM all_logs JOIN helper ON path = log_path \
+         WHERE log_line > coalesce(done_line, -1) \
+         ORDER BY log_line" \
     -c ':write-csv-to $OUT_FILE' \
     -c ":save-session" \
-    "$1"
+    "$@"

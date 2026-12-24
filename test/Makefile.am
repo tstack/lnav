@@ -790,6 +790,7 @@ DISTCLEANFILES = \
 	stack-frame-* \
 	not:a:remote:file \
 	rollover_in.0 \
+	since-in-range.log \
 	since-partial-line.log \
 	syslog_log.sql \
 	test-logs.tgz \

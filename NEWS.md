@@ -637,6 +637,11 @@ Bug Fixes:
   custom log format for them.  Now, the regular-expression
   demuxers are skipped if a custom text format matches the
   entire line.
+* In headless mode (`-n`), a file that was entirely outside
+  of the `--since`/`--until` cutoffs was treated as an error
+  and stopped the other files from being processed.  These
+  files are now skipped with a note on stderr, which can be
+  suppressed with `-q`.
 
 
 ## lnav v0.14.1

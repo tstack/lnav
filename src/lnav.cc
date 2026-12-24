@@ -3129,6 +3129,54 @@ print_user_msgs(std::vector<lnav::console::user_message> error_list,
 verbosity_t verbosity = verbosity_t::standard;
 
 /**
+ * Print the errors for the files that could not be opened.  Files that were
+ * intentionally left out, like those outside of the time cutoffs, have an
+ * info-level description and are not errors.
+ *
+ * @return True if there were any errors.
+ */
+static bool
+print_file_errors()
+{
+    auto retval = false;
+    const auto stubs
+        = lnav_data.ld_active_files.fc_name_to_stubs->readAccess();
+
+    for (const auto& pair : *stubs) {
+        const auto& stub = pair.second;
+        if (stub.fsi_description.um_level
+            == lnav::console::user_message::level::info)
+        {
+            continue;
+        }
+        lnav::console::print(
+            stderr,
+            lnav::console::user_message::error(
+                attr_line_t("unable to open file: ")
+                    .append(lnav::roles::file(stub.fsi_display_name)))
+                .with_reason(stub.fsi_description));
+        retval = true;
+    }
+
+    return retval;
+}
+
+/** Print the notes for the files that were intentionally left out. */
+static void
+print_file_notes()
+{
+    const auto stubs
+        = lnav_data.ld_active_files.fc_name_to_stubs->readAccess();
+
+    for (const auto& pair : *stubs) {
+        const auto& um = pair.second.fsi_description;
+        if (um.um_level == lnav::console::user_message::level::info) {
+            lnav::console::print(stderr, um);
+        }
+    }
+}
+
+/**
  * Load the formats and register the vtabs so that the log tables exist.
  * Installing a SQL script or a config file needs them, since either one can
  * refer to a table like "lnav_db.access_log".
@@ -4835,22 +4883,8 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
                 rescan_files(true);
                 exec_phase.completed(lnav::phase_t::scan);
                 rebuild_indexes_repeatedly();
-                {
-                    safe::WriteAccess<safe_name_to_stubs> errs(
-                        *lnav_data.ld_active_files.fc_name_to_stubs);
-                    if (!errs->empty()) {
-                        for (const auto& pair : *errs) {
-                            lnav::console::print(
-                                stderr,
-                                lnav::console::user_message::error(
-                                    attr_line_t("unable to open file: ")
-                                        .append(lnav::roles::file(
-                                            pair.second.fsi_display_name)))
-                                    .with_reason(pair.second.fsi_description));
-                        }
-
-                        return EXIT_FAILURE;
-                    }
+                if (print_file_errors()) {
+                    return EXIT_FAILURE;
                 }
                 init_session();
                 lnav_data.ld_exec_context.set_output("stdout", stdout, nullptr);
@@ -4899,22 +4933,11 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
                 rebuild_indexes_repeatedly();
                 wait_for_children();
                 exec_phase.completed(lnav::phase_t::build);
-                {
-                    safe::WriteAccess<safe_name_to_stubs> errs(
-                        *lnav_data.ld_active_files.fc_name_to_stubs);
-                    if (!errs->empty()) {
-                        for (const auto& pair : *errs) {
-                            lnav::console::print(
-                                stderr,
-                                lnav::console::user_message::error(
-                                    attr_line_t("unable to open file: ")
-                                        .append(lnav::roles::file(
-                                            pair.second.fsi_display_name)))
-                                    .with_reason(pair.second.fsi_description));
-                        }
-
-                        return EXIT_FAILURE;
-                    }
+                if (print_file_errors()) {
+                    return EXIT_FAILURE;
+                }
+                if (verbosity != verbosity_t::quiet) {
+                    print_file_notes();
                 }
 
                 for (const auto& lf : lnav_data.ld_active_files.fc_files) {

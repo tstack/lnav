@@ -1016,6 +1016,22 @@ run_cap_test ${lnav_test} -n \
     -S "2011-11-05 00:19:26.831473" \
     ${test_dir}/logfile_bro_http.log.0
 
+# A file that is outside of the cutoffs should not stop the other files from
+# being processed.
+printf '2011-11-06 01:02:03,000 INFO in range\n' > since-in-range.log
+run_cap_test env TZ=UTC ${lnav_test} -n \
+    -S "2011-11-05 00:19:26.831473" \
+    -c ';SELECT log_time, log_body FROM all_logs' \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_bro_http.log.0 since-in-range.log
+
+# The note about the skipped file is dropped with -q.
+run_cap_test env TZ=UTC ${lnav_test} -nq \
+    -S "2011-11-05 00:19:26.831473" \
+    -c ';SELECT log_time, log_body FROM all_logs' \
+    -c ':write-csv-to -' \
+    ${test_dir}/logfile_bro_http.log.0 since-in-range.log
+
 run_cap_test ${lnav_test} -n \
     -S "2023-03-24T14:26:17" \
     ${test_dir}/logfile_bunyan.0
