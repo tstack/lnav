@@ -112,8 +112,10 @@ lnav_file
 ---------
 
 The :code:`lnav_file` table allows you to examine and perform limited updates to
-the metadata for the files that are currently loaded into **lnav**.  The
-following columns are available in this table:
+the metadata for the files that are currently loaded into **lnav**.  Only the
+:code:`filepath` and :code:`time_offset` columns can be UPDATEd, trying to
+change any other column is an error.  The following columns are available in
+this table:
 
   :device: The device the file is stored on.
   :inode: The inode for the file on the device.
@@ -190,6 +192,10 @@ following columns are available in this table:
     * :code:`invalid-lines` -- For a log file with lines the format didn't
       handle, the :code:`count` of them and the :code:`first` few line
       numbers.
+
+  :format_type: The type of file that the log format is for: :code:`text`,
+    :code:`json` for JSON-lines, or :code:`tabular` for formats like CSV.
+    NULL if the file does not have a log format.
 
 lnav_file_metadata
 ------------------

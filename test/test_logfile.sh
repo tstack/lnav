@@ -228,7 +228,7 @@ EOF
     grep 'reason: the archive' `test_err_filename` > test_logfile.arcupd.out
     mv test_logfile.arcupd.out `test_err_filename`
     check_error_output "archive columns were updated" <<EOF
- reason: the archive_path and archive_member columns cannot be updated
+ reason: the archive_member column cannot be updated
 EOF
 
     # The binary in the archive isn't indexed, and the details say why.

@@ -250,6 +250,9 @@ Features:
   `lnav_file` SQL vtab, with keys `polls`, `reads`,
   `index/wall-us`, `index/cpu-us`, `index/memory-bytes`,
   and `line-buffer-memory-bytes`.
+* Added a `format_type` column to the `lnav_file` table with
+  the type of file the log format is for: `text`, `json`, or
+  `tabular`.
 
 Metrics Support:
 

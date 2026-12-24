@@ -177,6 +177,38 @@ logfile_access_log.0,access_log,3,0
 logfile_access_log.1,access_log,1,0
 EOF
 
+# The format_type is for the log format, so a plain text file has none.
+run_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ";SELECT basename(filepath) AS name, format_type FROM lnav_file ORDER BY name" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_access_log.0 \
+    ${test_dir}/logfile_json.json \
+    ${test_dir}/logfile_plain.0 \
+    ${test_dir}/logfile_tabular.csv
+
+check_output "lnav_file.format_type is not working?" <<EOF
+name,format_type
+logfile_access_log.0,text
+logfile_json.json,json
+logfile_plain.0,<NULL>
+logfile_tabular.csv,tabular
+EOF
+
+# Only the filepath and time_offset can be changed.
+for col in device inode mimetype content_id format lines options_path options \
+    stats archive_path archive_member details format_type content; do
+    run_test env -u YES_COLOR ${lnav_test} -n \
+        -c ";UPDATE lnav_file SET time_offset = 1500, ${col} = NULL" \
+        ${test_dir}/logfile_access_log.0
+
+    grep 'reason: the ' `test_err_filename` > test_sql.fileupd.out
+    mv test_sql.fileupd.out `test_err_filename`
+    check_error_output "lnav_file.${col} was updated" <<EOF
+ reason: the ${col} column cannot be updated
+EOF
+done
+
 # A time offset keeps its milliseconds, whichever way it goes.
 run_cap_test env TEST_COMMENT="lnav_file positive ms offset" ${lnav_test} -n \
     -c ";UPDATE lnav_file SET time_offset = 1500" \

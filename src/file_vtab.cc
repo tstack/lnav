@@ -297,6 +297,7 @@ CREATE TABLE lnav_db.lnav_file (
     archive_path TEXT,    -- The archive the file was extracted from, if any.
     archive_member TEXT,  -- The path of the file within its archive.
     details TEXT,         -- JSON-encoded details from the files panel.
+    format_type TEXT,     -- The type of file the log format is for: 'text', 'json', or 'tabular'.  NULL if the file does not have a log format.
 
     content BLOB HIDDEN   -- The contents of the file.
 );
@@ -308,8 +309,20 @@ CREATE TABLE lnav_db.lnav_file (
 
     iterator end() { return this->lf_collection.fc_files.end(); }
 
+    static constexpr int FILEPATH_COL = 2;
+    static constexpr int TIME_OFFSET_COL = 7;
+
     int get_column(const cursor& vc, sqlite3_context* ctx, int col)
     {
+        // Leaving the result unset lets update_row() tell a read-only column
+        // that is in the SET clause from one that is just being passed along.
+        // The writable columns are always needed by update_row().
+        if (col != FILEPATH_COL && col != TIME_OFFSET_COL
+            && sqlite3_vtab_nochange(ctx))
+        {
+            return SQLITE_OK;
+        }
+
         auto lf = *vc.iter;
         const struct stat& st = lf->get_stat();
         const auto& name = lf->get_filename();
@@ -326,7 +339,7 @@ CREATE TABLE lnav_db.lnav_file (
             case 1:
                 to_sqlite(ctx, (int64_t) st.st_ino);
                 break;
-            case 2:
+            case FILEPATH_COL:
                 to_sqlite(ctx, name);
                 break;
             case 3:
@@ -345,7 +358,7 @@ CREATE TABLE lnav_db.lnav_file (
             case 6:
                 to_sqlite(ctx, (int64_t) lf->size());
                 break;
-            case 7: {
+            case TIME_OFFSET_COL: {
                 auto tv = lf->get_time_offset();
                 int64_t ms = (tv.tv_sec * 1000LL) + tv.tv_usec / 1000LL;
 
@@ -353,10 +366,6 @@ CREATE TABLE lnav_db.lnav_file (
                 break;
             }
             case 8: {
-                if (sqlite3_vtab_nochange(ctx)) {
-                    return SQLITE_OK;
-                }
-
                 auto opts = lf->get_file_options();
                 if (opts) {
                     to_sqlite(ctx, opts.value().first);
@@ -366,10 +375,6 @@ CREATE TABLE lnav_db.lnav_file (
                 break;
             }
             case 9: {
-                if (sqlite3_vtab_nochange(ctx)) {
-                    return SQLITE_OK;
-                }
-
                 auto opts = lf->get_file_options();
                 if (opts) {
                     to_sqlite(ctx, opts.value().second.to_json_string());
@@ -401,18 +406,28 @@ CREATE TABLE lnav_db.lnav_file (
                 break;
             }
             case 13: {
-                if (sqlite3_vtab_nochange(ctx)) {
-                    return SQLITE_OK;
-                }
-
                 to_sqlite(ctx, details_to_json(lf->get_details()));
                 break;
             }
             case 14: {
-                if (sqlite3_vtab_nochange(ctx)) {
-                    return SQLITE_OK;
+                if (format == nullptr) {
+                    sqlite3_result_null(ctx);
+                    break;
                 }
-
+                switch (format->lf_file_type) {
+                    case log_format::file_type_t::TEXT:
+                        to_sqlite(ctx, "text"_frag);
+                        break;
+                    case log_format::file_type_t::JSON:
+                        to_sqlite(ctx, "json"_frag);
+                        break;
+                    case log_format::file_type_t::TABULAR:
+                        to_sqlite(ctx, "tabular"_frag);
+                        break;
+                }
+                break;
+            }
+            case 15: {
                 auto& cfg = injector::get<const file_vtab::config&>();
                 auto lf_stat = lf->get_stat();
 
@@ -479,40 +494,48 @@ CREATE TABLE lnav_db.lnav_file (
 
     int update_row(sqlite3_vtab* tab,
                    sqlite3_int64& rowid,
-                   int64_t device,
-                   int64_t inode,
+                   sqlite3_value* device,
+                   sqlite3_value* inode,
                    std::string path,
-                   const char* text_format,
-                   const char* content_id,
-                   const char* format,
-                   int64_t lines,
+                   sqlite3_value* mimetype,
+                   sqlite3_value* content_id,
+                   sqlite3_value* format,
+                   sqlite3_value* lines,
                    int64_t time_offset,
-                   const char* options_path,
-                   const char* options,
-                   const char* stats,
-                   const char* archive_path,
-                   const char* archive_member,
-                   const char* details,
-                   const char* content)
+                   sqlite3_value* options_path,
+                   sqlite3_value* options,
+                   sqlite3_value* stats,
+                   sqlite3_value* archive_path,
+                   sqlite3_value* archive_member,
+                   sqlite3_value* details,
+                   sqlite3_value* format_type,
+                   sqlite3_value* content)
     {
+        const std::pair<const char*, sqlite3_value*> read_only_columns[] = {
+            {"device", device},
+            {"inode", inode},
+            {"mimetype", mimetype},
+            {"content_id", content_id},
+            {"format", format},
+            {"lines", lines},
+            {"options_path", options_path},
+            {"options", options},
+            {"stats", stats},
+            {"archive_path", archive_path},
+            {"archive_member", archive_member},
+            {"details", details},
+            {"format_type", format_type},
+            {"content", content},
+        };
+        for (const auto& [name, value] : read_only_columns) {
+            if (!sqlite3_value_nochange(value)) {
+                throw sqlite_func_error("the {} column cannot be updated",
+                                        name);
+            }
+        }
+
         auto lf = this->lf_collection.fc_files[rowid];
 
-        // Where the file came from isn't something that can be changed.
-        const auto& open_opts = lf->get_open_options();
-        auto same_path = [](const char* value,
-                            const std::optional<std::filesystem::path>& curr) {
-            if (value == nullptr || curr == std::nullopt) {
-                return value == nullptr && curr == std::nullopt;
-            }
-            return curr->string() == value;
-        };
-        if (!same_path(archive_path, open_opts.loo_archive_path)
-            || !same_path(archive_member, open_opts.loo_archive_member))
-        {
-            throw sqlite_func_error(
-                "the archive_path and archive_member columns cannot be "
-                "updated");
-        }
         // Round toward negative infinity so the microseconds stay positive,
         // which is how a timeval is kept.
         auto offset_secs = time_offset / 1000LL;
