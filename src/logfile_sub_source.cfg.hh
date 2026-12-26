@@ -49,6 +49,7 @@ struct watch_expression {
 struct config {
     std::map<std::string, watch_expression> c_watch_exprs;
     time_column_feature_t c_time_column{time_column_feature_t::Disabled};
+    bool c_show_invalid_warnings{true};
 };
 
 }  // namespace logfile_sub_source_ns

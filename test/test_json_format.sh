@@ -207,6 +207,14 @@ run_cap_test ${lnav_test} -n \
     ${test_dir}/logfile_json_invalid.json
 
 run_cap_test ${lnav_test} -n \
+    -I ${test_dir} \
+    -c ':config /ui/views/log/show-invalid-warnings false' \
+    -c ':goto 9' \
+    ${test_dir}/logfile_json_invalid.json
+
+${lnav_test} -nN -c ':reset-config /ui/views/log/show-invalid-warnings'
+
+run_cap_test ${lnav_test} -n \
     ${test_dir}/logfile_ecs_log.json
 
 run_cap_test ${lnav_test} -n \

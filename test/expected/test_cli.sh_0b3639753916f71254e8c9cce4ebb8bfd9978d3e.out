@@ -9982,7 +9982,8 @@
         },
         "views": {
             "log": {
-                "time-column": "disabled"
+                "time-column": "disabled",
+                "show-invalid-warnings": true
             },
             "db": {
                 "hide-null-columns": true

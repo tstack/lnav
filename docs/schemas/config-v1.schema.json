@@ -1230,6 +1230,11 @@
                                     "examples": [
                                         "enabled"
                                     ]
+                                },
+                                "show-invalid-warnings": {
+                                    "title": "/ui/views/log/show-invalid-warnings",
+                                    "description": "Highlight invalid log messages and show the reason below the selected line.  Turning this off leaves the messages in the log.",
+                                    "type": "boolean"
                                 }
                             },
                             "additionalProperties": false

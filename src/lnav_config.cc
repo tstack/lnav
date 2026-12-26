@@ -1328,6 +1328,13 @@ static const json_path_container log_view_handlers = {
         .with_example("enabled"_frag)
         .for_field(&_lnav_config::lc_log_source,
                    &logfile_sub_source_ns::config::c_time_column),
+    yajlpp::property_handler("show-invalid-warnings")
+        .with_synopsis("bool")
+        .with_description(
+            "Highlight invalid log messages and show the reason below the "
+            "selected line.  Turning this off leaves the messages in the log.")
+        .for_field(&_lnav_config::lc_log_source,
+                   &logfile_sub_source_ns::config::c_show_invalid_warnings),
 };
 
 static const json_path_container db_view_handlers = {
