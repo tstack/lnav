@@ -46,6 +46,34 @@ possibility_collector::possibility_collector(string_fragment search,
 void
 possibility_collector::add(string_fragment key)
 {
+    if (!this->pc_named.empty()
+        && this->pc_named.find(key.to_string_view()) != this->pc_named.end())
+    {
+        return;
+    }
+    this->add_scored(key, {});
+}
+
+void
+possibility_collector::add_named(string_fragment key,
+                                 const std::string& nickname,
+                                 attr_line_t display_value)
+{
+    auto [iter, inserted] = this->pc_named.try_emplace(
+        key.to_string(),
+        named_key{
+            fmt::format(FMT_STRING("{} {}"), nickname, key),
+            std::move(display_value),
+        });
+    if (inserted) {
+        this->add_scored(key, iter->second.nk_search_value);
+    }
+}
+
+void
+possibility_collector::add_scored(string_fragment key,
+                                  const std::string& search_value)
+{
     if (this->pc_search.empty() && this->pc_kept.size() >= this->pc_max_count)
     {
         return;
@@ -55,7 +83,11 @@ possibility_collector::add(string_fragment key)
     if (!this->pc_search.empty()) {
         // fuzzy_match() wants a NUL-terminated string, so reuse one buffer
         // rather than allocate for every key.
-        this->pc_key_buf.assign(key.data(), key.length());
+        if (search_value.empty()) {
+            this->pc_key_buf.assign(key.data(), key.length());
+        } else {
+            this->pc_key_buf = search_value;
+        }
         if (!fts::fuzzy_match(
                 this->pc_search.c_str(), this->pc_key_buf.c_str(), score)
             || score <= 0)
@@ -72,7 +104,7 @@ possibility_collector::add(string_fragment key)
             this->pc_kept.pop_back();
         }
         this->pc_kept.emplace_back(
-            scored_key{score, this->pc_added, this->pc_key_buf});
+            scored_key{score, this->pc_added, key.to_string()});
         std::push_heap(
             this->pc_kept.begin(), this->pc_kept.end(), worse_first{});
     } else {
@@ -97,10 +129,16 @@ possibility_collector::release()
     std::unordered_set<std::string_view> seen;
     for (const auto& sk : this->pc_kept) {
         if (seen.insert(sk.sk_key).second) {
-            retval.emplace_back(sk.sk_key);
+            auto& poss = retval.emplace_back(sk.sk_key);
+            auto named_iter = this->pc_named.find(sk.sk_key);
+            if (named_iter != this->pc_named.end()) {
+                poss.p_display_value = named_iter->second.nk_display_value;
+                poss.p_search_value = named_iter->second.nk_search_value;
+            }
         }
     }
     this->pc_kept.clear();
+    this->pc_named.clear();
 
     return retval;
 }

@@ -862,7 +862,16 @@ found in the log files or set via the :code:`log_opid` column on the log
 vtables.  The information in this table is the same as available through the
 :ref:`TIMELINE<timeline>` view.  The :code:`description` column can be
 :code:`SET` in an :code:`UPDATE` statement to customize the description
-shown in the timeline.
+shown in the timeline.  The :code:`nickname` column can be set as well, to
+give an operation a name that is easier to recognize than its ID.  Both are
+saved in the :ref:`session<sessions>`.  Setting the :code:`nickname` to
+:code:`NULL` removes it, and setting the :code:`description` to :code:`NULL`
+goes back to the one from the log.  For example:
+
+.. code-block:: custsqlite
+
+    ;UPDATE all_opids SET nickname = 'the failed import'
+         WHERE opid = 'job-J3'
 
 The hidden :code:`stmt_fingerprint` column identifies the statements
 logged by this operation across all threads.  See `log_stmt_fingerprints`_.
@@ -875,6 +884,8 @@ identifiers that were found in logs.  Log formats can specify which field
 is a thread identifier with the :code:`thread-id-field` property.
 The messages without a thread have a row with a :code:`NULL`
 :code:`thread_id`, as in :code:`all_logs`.
+The :code:`nickname` column can be :code:`SET` in an :code:`UPDATE` statement
+to name a thread, and is saved in the :ref:`session<sessions>`.
 The hidden :code:`stmt_fingerprint` column identifies the statements
 logged by this thread across all operations.  See `log_stmt_fingerprints`_.
 

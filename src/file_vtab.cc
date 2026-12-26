@@ -511,7 +511,7 @@ CREATE TABLE lnav_db.lnav_file (
                    sqlite3_value* format_type,
                    sqlite3_value* content)
     {
-        const std::pair<const char*, sqlite3_value*> read_only_columns[] = {
+        check_read_only({
             {"device", device},
             {"inode", inode},
             {"mimetype", mimetype},
@@ -526,13 +526,7 @@ CREATE TABLE lnav_db.lnav_file (
             {"details", details},
             {"format_type", format_type},
             {"content", content},
-        };
-        for (const auto& [name, value] : read_only_columns) {
-            if (!sqlite3_value_nochange(value)) {
-                throw sqlite_func_error("the {} column cannot be updated",
-                                        name);
-            }
-        }
+        });
 
         auto lf = this->lf_collection.fc_files[rowid];
 

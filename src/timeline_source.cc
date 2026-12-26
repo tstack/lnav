@@ -53,6 +53,7 @@
 #include "md4cpp.hh"
 #include "pcrepp/pcre2pp.hh"
 #include "readline_highlighters.hh"
+#include "session_data.hh"
 #include "sql_util.hh"
 #include "sysclip.hh"
 #include "tlx/container/btree_map.hpp"
@@ -839,6 +840,27 @@ timeline_source::get_time_bounds_for(int line)
     return {lb, ub};
 }
 
+std::optional<std::string>
+timeline_source::nickname_for(const opid_row& row)
+{
+    switch (row.or_type) {
+        case row_type::opid:
+            return lnav::session::get_id_field(session_data.sd_opid_states,
+                                               row.or_name.to_frag(),
+                                               &id_state::is_nickname);
+        case row_type::thread:
+            return lnav::session::get_id_field(session_data.sd_thread_states,
+                                               row.or_name.to_frag(),
+                                               &id_state::is_nickname);
+        case row_type::logfile:
+        case row_type::tag:
+        case row_type::partition:
+        case row_type::search:
+            break;
+    }
+    return std::nullopt;
+}
+
 size_t
 timeline_source::text_line_count()
 {
@@ -916,8 +938,21 @@ timeline_source::text_value_for_line(textview_curses& tc,
             .append(
                 this->ts_opid_width - truncated_name.utf8_length_or_length(),
                 ' ')
-            .append(" ")
-            .append(truncated_desc);
+            .append(" ");
+        // Looked up for each line drawn, and not when the rows are built, so
+        // that one the user sets shows up without a rebuild.
+        auto nickname = nickname_for(row);
+        if (nickname) {
+            this->ts_rendered_line.append(
+                attr_line_t::from_table_cell_content(
+                    string_fragment::from_str(nickname.value()),
+                    MAX_OPID_WIDTH)
+                    .with_attr_for_all(VC_STYLE.value(text_attrs::with_bold())));
+            if (!truncated_desc.empty()) {
+                this->ts_rendered_line.append(" - ");
+            }
+        }
+        this->ts_rendered_line.append(truncated_desc);
         this->ts_rendered_line.with_attr_for_all(
             VC_ROLE.value(role_t::VCR_COMMENT));
 
@@ -1027,6 +1062,7 @@ timeline_source::rebuild_indexes()
     auto& bm_parts = bm[&textview_curses::BM_PARTITION];
 
     this->ts_rebuild_in_progress = true;
+    this->ts_id_states_seq = lnav::session::id_states_seq;
 
     static const bookmark_type_t* PRESERVE_TYPES[] = {
         &textview_curses::BM_USER,
@@ -1519,6 +1555,16 @@ timeline_source::rebuild_indexes()
         opid_row& row = pair.second;
         opid_time_range& otr = pair.second.or_value;
         std::string full_desc;
+        if (row.or_type == row_type::opid) {
+            auto user_desc
+                = lnav::session::get_id_field(session_data.sd_opid_states,
+                                              pair.first.to_frag(),
+                                              &id_state::is_description);
+            if (user_desc) {
+                row.or_description = string_fragment::from_str(user_desc.value())
+                                         .to_owned(this->ts_allocator);
+            }
+        }
         if (row.or_description.empty()) {
             const auto& desc_defs = row.or_description_defs.odd_defs;
             if (row.or_description_begin) {
@@ -1557,6 +1603,10 @@ timeline_source::rebuild_indexes()
         shared_buffer sb_desc;
         shared_buffer_ref sbr_desc;
         sbr_desc.share(sb_desc, full_desc.c_str(), full_desc.length());
+        const auto nickname = nickname_for(row).value_or("");
+        shared_buffer sb_nickname;
+        shared_buffer_ref sbr_nickname;
+        sbr_nickname.share(sb_nickname, nickname.c_str(), nickname.length());
         if (this->tss_apply_filters) {
             auto filtered_in = false;
             auto filtered_out = false;
@@ -1564,7 +1614,10 @@ timeline_source::rebuild_indexes()
                 if (!filt->is_enabled()) {
                     continue;
                 }
-                for (const auto sbr : {&sbr_opid, &sbr_desc}) {
+                for (const auto sbr : {&sbr_opid, &sbr_desc, &sbr_nickname}) {
+                    if (sbr == &sbr_nickname && nickname.empty()) {
+                        continue;
+                    }
                     if (filt->matches(std::nullopt, *sbr)) {
                         this->ts_filter_hits[filt->get_index()] += 1;
                         switch (filt->get_type()) {
@@ -1658,8 +1711,12 @@ timeline_source::rebuild_indexes()
         if (row_ptr->or_name.to_frag().column_width() > this->ts_opid_width) {
             this->ts_opid_width = row_ptr->or_name.to_frag().column_width();
         }
-        if (cand.rc_full_desc.size() > max_desc_width) {
-            max_desc_width = cand.rc_full_desc.size();
+        auto desc_width = cand.rc_full_desc.size();
+        if (const auto nickname = nickname_for(*row_ptr)) {
+            desc_width += std::min(nickname->size(), MAX_OPID_WIDTH) + 3;
+        }
+        if (desc_width > max_desc_width) {
+            max_desc_width = desc_width;
         }
 
         if (this->ts_lower_bound == 0us
@@ -2088,8 +2145,16 @@ timeline_source::text_clear_marks(const bookmark_type_t* bm)
 bool
 timeline_source::apply_pending_mark_refilter()
 {
-    if (!std::exchange(this->tss_mark_refilter_pending, false)
-        || this->tss_view == nullptr)
+    if (this->tss_view == nullptr) {
+        return false;
+    }
+
+    // The rows have the descriptions and were filtered by the nicknames.  A
+    // rebuild can be slow, so it waits until the view is showing.
+    const auto ids_changed = this->ts_id_states_seq
+        && this->ts_id_states_seq.value() != lnav::session::id_states_seq
+        && lnav_data.ld_view_stack.top().value_or(nullptr) == this->tss_view;
+    if (!std::exchange(this->tss_mark_refilter_pending, false) && !ids_changed)
     {
         return false;
     }

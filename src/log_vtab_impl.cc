@@ -1095,7 +1095,10 @@ vt_next(sqlite3_vtab_cursor* cur)
                  && log_vtab_data.lvd_progress(log_cursor_latest))
                 || log_vtab_stop_requested()))
         {
-            break;
+            // The cursor is on a line that hasn't been checked, which might
+            // not be a row at all (e.g. a continuation), so SQLite must not
+            // read any columns from it.
+            return SQLITE_INTERRUPT;
         }
 
         // Skipping a line has to go through the index too: stepping to the
@@ -1173,7 +1176,10 @@ vt_next_no_rowid(sqlite3_vtab_cursor* cur)
                  && log_vtab_data.lvd_progress(log_cursor_latest))
                 || log_vtab_stop_requested()))
         {
-            break;
+            // The cursor is on a line that hasn't been checked, which might
+            // not be a row at all (e.g. a continuation), so SQLite must not
+            // read any columns from it.
+            return SQLITE_INTERRUPT;
         }
 
         auto vl_before = vc->log_cursor.lc_curr_line;
@@ -3634,7 +3640,7 @@ vt_filter(sqlite3_vtab_cursor* p_vtc,
     {
         p_cur->log_cursor.lc_curr_line -= p_cur->log_cursor.lc_direction;
     }
-    vt->base.pModule->xNext(p_vtc);
+    const auto rc = vt->base.pModule->xNext(p_vtc);
 
 #ifdef DEBUG_INDEXING
     log_debug("vt_filter() -> cursor_range(%d:%d:%d)",
@@ -3643,7 +3649,7 @@ vt_filter(sqlite3_vtab_cursor* p_vtc,
               p_cur->log_cursor.lc_direction);
 #endif
 
-    return SQLITE_OK;
+    return rc;
 }
 
 static int

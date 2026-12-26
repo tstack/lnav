@@ -23,7 +23,7 @@ printf '%s\n' ':progress 0 2 inner step' \
 rm -f "${test_file_base}"_lnav_*.dbg
 lnav_instance=0
 
-# Starts lnav in the background and sets lnav_pid, url, and lnav_dbg, or
+# Starts lnav in the background, on the given file or an access log, and sets lnav_pid, url, and lnav_dbg, or
 # exits.  Each instance must be stopped within five seconds: lnav aborts when
 # a test runs it for longer.
 start_lnav() {
@@ -33,7 +33,7 @@ start_lnav() {
     ${lnav_test} -n \
         -d "${lnav_dbg}" \
         -c ":external-access 0 test-key" \
-        ${test_dir}/logfile_access_log.0 \
+        "${1:-${test_dir}/logfile_access_log.0}" \
         > ext_access_lnav.out 2> ext_access_lnav.err &
     lnav_pid=$!
 
@@ -416,6 +416,32 @@ echo "--- lnav still runs scripts" >> ext_access_stop.out
 exec_stop $':echo alive\n' >> ext_access_stop.out
 
 stop_lnav
+
+# A scan of the log that is stopped can be on a line that isn't a message, like
+# those that a JSON message's other fields are shown on.  lnav used to read a
+# message from there anyway and abort.  It checks whether to stop at every
+# 1024th line, so a message has five lines for most of those to be inside one.
+awk 'BEGIN {
+    for (i = 0; i < 60000; i++) {
+        printf("{\"name\":\"x\",\"hostname\":\"h\",\"pid\":1,\"level\":30,\"time\":\"2026-01-01T%02d:%02d:%02d.000Z\",\"msg\":\"m%d\",\"v\":0,\"a\":%d,\"b\":\"two\",\"c\":\"three\",\"d\":\"four\"}\n",
+               i / 3600, (i / 60) % 60, i % 60, i, i);
+    }
+}' > ext_access_scan.json
+start_lnav ext_access_scan.json
+rm -f ext_access_scan.out
+for lpc in 1 2 3 4 5 6 7 8; do
+    exec_stop $';SELECT log_opid, count(*) FROM all_logs WHERE regexp(\'not there\', log_text) GROUP BY 1\n:write-csv-to -\n' \
+        -H "X-Lnav-Timeout-Ms: ${lpc}" > /dev/null
+done
+exec_stop $':echo alive\n' >> ext_access_scan.out
+stop_lnav
+
+run_test cat ext_access_scan.out
+
+check_output "stopping a scan of the log does not stop lnav" <<EOF
+alive
+ 200
+EOF
 
 run_test cat ext_access_theme.status
 

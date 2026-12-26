@@ -32,10 +32,12 @@
 
 #include <exception>
 #include <filesystem>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <sqlite3.h>
@@ -103,6 +105,18 @@ struct sqlite_func_error : std::exception {
 
     const std::string e_what;
 };
+
+/** Throws if an UPDATE is setting any of the given read-only columns. */
+inline void
+check_read_only(
+    std::initializer_list<std::pair<const char*, sqlite3_value*>> columns)
+{
+    for (const auto& [name, value] : columns) {
+        if (!sqlite3_value_nochange(value)) {
+            throw sqlite_func_error("the {} column cannot be updated", name);
+        }
+    }
+}
 
 namespace vtab_types {
 

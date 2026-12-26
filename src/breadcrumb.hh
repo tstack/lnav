@@ -32,6 +32,7 @@
 
 #include <functional>
 #include <string>
+#include <map>
 #include <vector>
 
 #include "base/attr_line.hh"
@@ -60,6 +61,11 @@ struct possibility {
     {
         static constexpr const char* TOKENS = "[](){}";
 
+        // The ones the user named are easier to get to at the top.
+        if (lhs.p_search_value.empty() != rhs.p_search_value.empty()) {
+            return !lhs.p_search_value.empty();
+        }
+
         auto lhsf = string_fragment::from_str(lhs.p_key).trim(TOKENS);
         auto rhsf = string_fragment::from_str(rhs.p_key).trim(TOKENS);
 
@@ -68,8 +74,17 @@ struct possibility {
             < 0;
     }
 
+    /** @return The text to match a search against. */
+    const std::string& search_value() const
+    {
+        return this->p_search_value.empty() ? this->p_key
+                                            : this->p_search_value;
+    }
+
     std::string p_key;
     attr_line_t p_display_value;
+    /** For a key with a nickname, the text with both; otherwise, empty. */
+    std::string p_search_value;
 };
 
 /**
@@ -89,12 +104,28 @@ public:
     void add(string_fragment key);
 
     /**
+     * Add a key that the user gave a nickname to, which a search can match as
+     * well.  These should be added before the plain keys so they aren't
+     * crowded out; a later add() of the same key is ignored.
+     */
+    void add_named(string_fragment key,
+                   const std::string& nickname,
+                   attr_line_t display_value);
+
+    /**
      * @return The kept possibilities, best match first, or in the order they
      *   were added when there is no search.
      */
     std::vector<possibility> release();
 
 private:
+    void add_scored(string_fragment key, const std::string& search_value);
+
+    struct named_key {
+        std::string nk_search_value;
+        attr_line_t nk_display_value;
+    };
+
     struct scored_key {
         int sk_score;
         size_t sk_order;
@@ -115,6 +146,7 @@ private:
     size_t pc_max_count;
     std::string pc_key_buf;
     std::vector<scored_key> pc_kept;
+    std::map<std::string, named_key, std::less<>> pc_named;
     size_t pc_added{0};
 };
 

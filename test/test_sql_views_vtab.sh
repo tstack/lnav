@@ -601,3 +601,22 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT line, content FROM lnav_view_lines('log', 0, NULL, 'html')" \
     -c ":write-raw-to -" \
     ${test_dir}/logfile_json_opid_extra.json
+
+# The nicknames given to operations and threads are in the LOG view's
+# breadcrumbs, listed first, and in the message details.  One for an ID that
+# isn't in the log is not listed.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_opids SET nickname = 'last login' WHERE opid = 'e3979f6'" \
+    -c ";UPDATE all_opids SET nickname = 'not here' WHERE opid = 'zzz'" \
+    -c ";UPDATE all_thread_ids SET nickname = 'the first' WHERE thread_id = '45715'" \
+    -c ":goto 0" \
+    -c ";SELECT key, jget(value, '/display_value') AS crumb, jget(value, '/possibilities/0/display_value') AS first, jget(value, '/possibilities/1/display_value') AS second FROM lnav_views, json_each(top_meta, '\$.breadcrumbs') WHERE name = 'log' AND key >= 3" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_opids SET nickname = 'first login' WHERE opid = '7e1280cf'" \
+    -c ";UPDATE all_thread_ids SET nickname = 'the first' WHERE thread_id = '45709'" \
+    -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
+    -c ":goto 0" \
+    ${test_dir}/logfile_vpxd.0

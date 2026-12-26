@@ -53,7 +53,7 @@
 #include "spookyhash/SpookyV2.h"
 #include "strnatcmp.h"
 
-unsigned long hash_str(const char* str, size_t len);
+uint64_t hash_str(const char* str, size_t len);
 
 struct string_fragment {
     using iterator = const char*;

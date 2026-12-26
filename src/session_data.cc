@@ -39,6 +39,7 @@
 #include <sys/types.h>
 #include <yajl/api/yajl_tree.h>
 
+#include "base/is_utf8.hh"
 #include "base/fs_util.hh"
 #include "base/isc.hh"
 #include "base/itertools.hh"
@@ -1081,6 +1082,105 @@ static const json_path_container file_states_handlers = {
         .with_children(file_state_handlers),
 };
 
+static const json_path_container id_state_handlers = {
+    yajlpp::property_handler("nickname")
+        .with_description("The user's name for the operation or thread")
+        .for_field(&id_state::is_nickname),
+    yajlpp::property_handler("description")
+        .with_description("The user's description of the operation")
+        .for_field(&id_state::is_description),
+};
+
+static const json_path_container opid_states_handlers = {
+    yajlpp::pattern_property_handler(R"((?<id>[^/]+))")
+        .with_description("Map of operation IDs to what the user set for them")
+        .with_obj_provider<id_state, session_data_t>(
+            [](const auto& ypc, session_data_t* root) {
+                return &root->sd_opid_states[ypc.get_substr("id")];
+            })
+        .with_children(id_state_handlers),
+};
+
+static const json_path_container thread_states_handlers = {
+    yajlpp::pattern_property_handler(R"((?<id>[^/]+))")
+        .with_description("Map of thread IDs to what the user set for them")
+        .with_obj_provider<id_state, session_data_t>(
+            [](const auto& ypc, session_data_t* root) {
+                return &root->sd_thread_states[ypc.get_substr("id")];
+            })
+        .with_children(id_state_handlers),
+};
+
+uint64_t lnav::session::id_states_seq = 0;
+
+static void
+id_states_changed()
+{
+    lnav::session::id_states_seq += 1;
+    // For the external clients that show the nicknames.
+    lnav_data.ld_log_source.lss_notes_seq += 1;
+}
+
+/**
+ * Copies into [loaded] the values in [current], which win over the session's:
+ * they were set, or cleared, since lnav started.
+ */
+static void
+keep_id_states(id_state_map& loaded, const id_state_map& current)
+{
+    for (const auto& [id, state] : current) {
+        auto& dst = loaded[id];
+        if (state.is_nickname) {
+            dst.is_nickname = state.is_nickname;
+        }
+        if (state.is_description) {
+            dst.is_description = state.is_description;
+        }
+    }
+}
+
+static void
+save_id_states(yajl_gen handle, const id_state_map& states)
+{
+    yajlpp_map states_map(handle);
+
+    for (const auto& [id, state] : states) {
+        if (state.empty()) {
+            continue;
+        }
+        // An empty property name isn't matched by the handlers and would make
+        // the whole session file unreadable.
+        if (id.empty()) {
+            log_warning("not saving the state of an empty ID");
+            continue;
+        }
+        // The IDs come from the logs.  One that isn't UTF-8 would make the
+        // whole session file unreadable.
+        if (!is_utf8(string_fragment::from_str(id)).is_valid()
+            || !is_utf8(string_fragment::from_str(
+                            state.is_nickname.value_or("")))
+                    .is_valid()
+            || !is_utf8(string_fragment::from_str(
+                            state.is_description.value_or("")))
+                    .is_valid())
+        {
+            log_warning("not saving the state of an ID that is not UTF-8");
+            continue;
+        }
+        states_map.gen(id);
+
+        yajlpp_map state_map(handle);
+        if (state.has_nickname()) {
+            state_map.gen("nickname");
+            state_map.gen(state.is_nickname.value());
+        }
+        if (state.has_description()) {
+            state_map.gen("description");
+            state_map.gen(state.is_description.value());
+        }
+    }
+}
+
 static const typed_json_path_container<session_data_t> view_info_handlers = {
     yajlpp::property_handler("save-time")
         .for_field(&session_data_t::sd_save_time),
@@ -1088,6 +1188,8 @@ static const typed_json_path_container<session_data_t> view_info_handlers = {
         .for_field(&session_data_t::sd_time_offset),
     json_path_handler("files#", read_files),
     yajlpp::property_handler("file-states").with_children(file_states_handlers),
+    yajlpp::property_handler("opids").with_children(opid_states_handlers),
+    yajlpp::property_handler("threads").with_children(thread_states_handlers),
     yajlpp::property_handler("views").with_children(view_handlers),
 };
 
@@ -1141,7 +1243,11 @@ load_session()
                           .c_str());
             return;
         }
-        session_data = complete_res.unwrap();
+        auto loaded = complete_res.unwrap();
+        keep_id_states(loaded.sd_opid_states, session_data.sd_opid_states);
+        keep_id_states(loaded.sd_thread_states, session_data.sd_thread_states);
+        session_data = std::move(loaded);
+        id_states_changed();
 
         bool log_changes = false;
 
@@ -2287,6 +2393,12 @@ save_session_with_id(const std::string& session_id)
                 }
             }
 
+            root_map.gen("opids");
+            save_id_states(handle, session_data.sd_opid_states);
+
+            root_map.gen("threads");
+            save_id_states(handle, session_data.sd_thread_states);
+
             root_map.gen("views");
 
             {
@@ -2407,6 +2519,54 @@ save_session()
     log_debug("END save_session");
 }
 
+std::optional<std::string>
+lnav::session::get_id_field(const id_state_map& states,
+                            const string_fragment& id,
+                            std::optional<std::string> id_state::*field)
+{
+    // Most logs have none, and this is called for every row of a table.
+    if (states.empty()) {
+        return std::nullopt;
+    }
+    const auto iter = states.find(id.to_string());
+    if (iter == states.end()) {
+        return std::nullopt;
+    }
+    const auto& value = iter->second.*field;
+    if (value && value->empty()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+void
+lnav::session::set_id_field(id_state_map& states,
+                            const string_fragment& id,
+                            std::optional<std::string> id_state::*field,
+                            const std::optional<string_fragment>& value)
+{
+    if (value && !value->empty()) {
+        auto& dst = states[id.to_string()].*field;
+        auto new_value = value->to_string();
+        if (dst != new_value) {
+            dst = std::move(new_value);
+            id_states_changed();
+        }
+        return;
+    }
+
+    const auto iter = states.find(id.to_string());
+    // An UPDATE passes every column, so a NULL for a field without a value
+    // isn't the user clearing it.
+    if (iter == states.end() || !(iter->second.*field)) {
+        return;
+    }
+    if (!(iter->second.*field)->empty()) {
+        iter->second.*field = std::string();
+        id_states_changed();
+    }
+}
+
 void
 reset_session()
 {
@@ -2416,6 +2576,9 @@ reset_session()
 
     lnav_data.ld_session_time = time(nullptr);
     session_data.sd_file_states.clear();
+    session_data.sd_opid_states.clear();
+    session_data.sd_thread_states.clear();
+    id_states_changed();
 
     for (auto& tc : lnav_data.ld_views) {
         auto* ttt = dynamic_cast<text_time_translator*>(tc.get_sub_source());

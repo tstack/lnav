@@ -54,6 +54,7 @@
 #include "pretty_printer.hh"
 #include "ptimec.hh"
 #include "readline_highlighters.hh"
+#include "session_data.hh"
 #include "sql_util.hh"
 #include "vtab_module.hh"
 #include "vtab_module_json.hh"
@@ -262,6 +263,25 @@ field_overlay_source::add_metric_samples(vis_line_t row)
                                             row_info{meta, sl.sl_text});
         this->fos_lines.emplace_back(al);
     }
+}
+
+/** Append the nickname the user gave to an operation or thread, if any. */
+static void
+append_nickname(attr_line_t& al,
+                const id_state_map& states,
+                const string_fragment& id)
+{
+    static constexpr size_t MAX_NICKNAME_WIDTH = 80;
+
+    const auto nickname
+        = lnav::session::get_id_field(states, id, &id_state::is_nickname);
+    if (!nickname) {
+        return;
+    }
+    al.append(" ").append(
+        attr_line_t::from_table_cell_content(
+            string_fragment::from_str(nickname.value()), MAX_NICKNAME_WIDTH)
+            .with_attr_for_all(VC_STYLE.value(text_attrs::with_bold())));
 }
 
 void
@@ -741,6 +761,9 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
         auto opid_str = this->fos_log_helper.ldh_line_values.lvv_opid_value
                             ->to_string();
         opid_al.append(opid_str);
+        append_nickname(opid_al,
+                        session_data.sd_opid_states,
+                        string_fragment::from_str(opid_str));
         switch (this->fos_log_helper.ldh_line_values.lvv_opid_provenance) {
             case logline_value_vector::opid_provenance::none:
                 break;
@@ -754,6 +777,22 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
         this->fos_row_to_field_meta.emplace(this->fos_lines.size(),
                                             row_info{std::nullopt, opid_str});
         this->fos_lines.emplace_back(opid_al);
+    }
+
+    if (this->fos_log_helper.ldh_line_values.lvv_thread_id_value) {
+        auto tid_str = this->fos_log_helper.ldh_line_values.lvv_thread_id_value
+                           ->to_string();
+        auto tid_al = attr_line_t(" ")
+                          .append("Thread ID:"_h2)
+                          .append("    ")
+                          .append(tid_str);
+
+        append_nickname(tid_al,
+                        session_data.sd_thread_states,
+                        string_fragment::from_str(tid_str));
+        this->fos_row_to_field_meta.emplace(this->fos_lines.size(),
+                                            row_info{std::nullopt, tid_str});
+        this->fos_lines.emplace_back(tid_al);
     }
 
     this->build_search_lines(lv, row);

@@ -75,7 +75,7 @@
   Analyze the focused log message and attach annotations
 
   **See Also**
-    :ref:`comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -199,7 +199,7 @@
   Clear the comment attached to the focused log line
 
   **See Also**
-    :ref:`annotate`, :ref:`comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -292,6 +292,19 @@
 ----
 
 
+.. _clear_opid_name:
+
+:clear-opid-name
+^^^^^^^^^^^^^^^^
+
+  Clear the nickname given to the operation of the focused message in the LOG view or the focused row in the TIMELINE view
+
+  **See Also**
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
+
+----
+
+
 .. _clear_partition:
 
 :clear-partition
@@ -300,7 +313,7 @@
   Clear the partition the focused line is a part of
 
   **See Also**
-    :ref:`annotate`, :ref:`comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -314,6 +327,19 @@
 
   **See Also**
     :ref:`alt_msg`, :ref:`cd`, :ref:`echo`, :ref:`eval`, :ref:`export_session_to`, :ref:`external_access_login`, :ref:`external_access`, :ref:`progress`, :ref:`prompt`, :ref:`quit`, :ref:`rebuild`, :ref:`redirect_to`, :ref:`sh`, :ref:`write_csv_to`, :ref:`write_html_to`, :ref:`write_json_cols_to`, :ref:`write_json_to`, :ref:`write_jsonlines_to`, :ref:`write_raw_to`, :ref:`write_screen_to`, :ref:`write_table_to`, :ref:`write_to`, :ref:`write_view_to`
+
+----
+
+
+.. _clear_thread_name:
+
+:clear-thread-name
+^^^^^^^^^^^^^^^^^^
+
+  Clear the nickname given to the thread of the focused message in the LOG view or the focused row in the TIMELINE view
+
+  **See Also**
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -368,7 +394,7 @@
       :comment This is where it all went wrong
 
   **See Also**
-    :ref:`annotate`, :ref:`clear_comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`annotate`, :ref:`clear_comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -619,7 +645,7 @@
       :delete-tags #BUG123 #needs-review
 
   **See Also**
-    :ref:`annotate`, :ref:`comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 
@@ -1379,6 +1405,52 @@
 ----
 
 
+.. _name_opid:
+
+:name-opid *nickname*
+^^^^^^^^^^^^^^^^^^^^^
+
+  Give a nickname to the operation of the focused message in the LOG view or the focused row in the TIMELINE view.  The nickname is saved in the session.
+
+  **Parameters**
+    * **nickname\*** --- The nickname for the operation
+
+  **Examples**
+    To give the focused operation the nickname 'the failed import':
+
+    .. code-block::  lnav
+
+      :name-opid the failed import
+
+  **See Also**
+    :ref:`annotate`, :ref:`clear_opid_name`, :ref:`comment`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
+
+----
+
+
+.. _name_thread:
+
+:name-thread *nickname*
+^^^^^^^^^^^^^^^^^^^^^^^
+
+  Give a nickname to the thread of the focused message in the LOG view or the focused row in the TIMELINE view.  The nickname is saved in the session.
+
+  **Parameters**
+    * **nickname\*** --- The nickname for the thread
+
+  **Examples**
+    To give the focused thread the nickname 'the stuck worker':
+
+    .. code-block::  lnav
+
+      :name-thread the stuck worker
+
+  **See Also**
+    :ref:`annotate`, :ref:`clear_thread_name`, :ref:`comment`, :ref:`name_opid`, :ref:`partition_name`, :ref:`tag`
+
+----
+
+
 .. _next_location:
 
 :next-location
@@ -1500,7 +1572,7 @@
       :partition-name boot #1
 
   **See Also**
-    :ref:`annotate`, :ref:`clear_partition`, :ref:`comment`, :ref:`tag`
+    :ref:`annotate`, :ref:`clear_partition`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`tag`
 
 ----
 
@@ -2140,7 +2212,7 @@
       :tag #BUG123 #needs-review
 
   **See Also**
-    :ref:`annotate`, :ref:`comment`, :ref:`delete_tags`, :ref:`partition_name`, :ref:`untag`
+    :ref:`annotate`, :ref:`comment`, :ref:`delete_tags`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`untag`
 
 ----
 
@@ -2295,7 +2367,7 @@
       :untag #BUG123 #needs-review
 
   **See Also**
-    :ref:`annotate`, :ref:`comment`, :ref:`partition_name`, :ref:`tag`
+    :ref:`annotate`, :ref:`comment`, :ref:`name_opid`, :ref:`name_thread`, :ref:`partition_name`, :ref:`tag`
 
 ----
 

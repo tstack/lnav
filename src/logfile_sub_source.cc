@@ -66,6 +66,7 @@
 #include "md2attr_line.hh"
 #include "ptimec.hh"
 #include "scn/scan.h"
+#include "session_data.hh"
 #include "shlex.hh"
 #include "sql_util.hh"
 #include "sqlitepp.client.hh"
@@ -4510,6 +4511,60 @@ to_display(const std::shared_ptr<logfile>& lf)
     return retval;
 }
 
+/** The crumb text for an operation or thread: its nickname, if any, and ID. */
+static attr_line_t
+id_crumb_display(const string_fragment& id,
+                 const std::optional<std::string>& nickname)
+{
+    static constexpr size_t MAX_NICKNAME_WIDTH = 40;
+
+    attr_line_t retval;
+
+    if (nickname) {
+        retval
+            .append(attr_line_t::from_table_cell_content(
+                string_fragment::from_str(nickname.value()),
+                MAX_NICKNAME_WIDTH))
+            .append(" \u00b7 ");
+    }
+    return retval.append(lnav::roles::identifier(id));
+}
+
+/**
+ * Add the current ID, so the view can select it, and then the IDs that have a
+ * nickname and are in one of the files.
+ *
+ * @param is_loaded Whether a given ID is in one of the files.
+ */
+static void
+add_named_ids(breadcrumb::possibility_collector& collector,
+              const id_state_map& states,
+              const std::string& curr_id,
+              bool searching,
+              const std::function<bool(const string_fragment&)>& is_loaded)
+{
+    auto add_id = [&collector, &states](const std::string& id) {
+        auto id_frag = string_fragment::from_str(id);
+        auto nickname = lnav::session::get_id_field(
+            states, id_frag, &id_state::is_nickname);
+        if (nickname) {
+            collector.add_named(id_frag,
+                                nickname.value(),
+                                id_crumb_display(id_frag, nickname));
+        }
+        return nickname.has_value();
+    };
+
+    if (!searching && !curr_id.empty() && !add_id(curr_id)) {
+        collector.add(string_fragment::from_str(curr_id));
+    }
+    for (const auto& [id, state] : states) {
+        if (state.has_nickname() && is_loaded(string_fragment::from_str(id))) {
+            add_id(id);
+        }
+    }
+}
+
 void
 logfile_sub_source::text_crumbs_for_line(int line,
                                          std::vector<breadcrumb::crumb>& crumbs)
@@ -4680,8 +4735,12 @@ logfile_sub_source::text_crumbs_for_line(int line,
         static constexpr auto ELLIPSIS = "\u22ef"_frag;
 
         auto tid_display = values.lvv_thread_id_value.has_value()
-            ? lnav::roles::identifier(values.lvv_thread_id_value.value())
-            : lnav::roles::hidden(ELLIPSIS);
+            ? id_crumb_display(
+                  values.lvv_thread_id_value.value(),
+                  lnav::session::get_id_field(session_data.sd_thread_states,
+                                              values.lvv_thread_id_value.value(),
+                                              &id_state::is_nickname))
+            : attr_line_t().append(lnav::roles::hidden(ELLIPSIS));
         crumbs.emplace_back(
             (values.lvv_thread_id_value.has_value()
                  ? values.lvv_thread_id_value.value()
@@ -4698,10 +4757,26 @@ logfile_sub_source::text_crumbs_for_line(int line,
                 -> std::vector<breadcrumb::possibility> {
                 breadcrumb::possibility_collector collector(search);
 
-                if (search.empty() && !curr_tid.empty()) {
-                    // First, so the view can select it.
-                    collector.add(string_fragment::from_str(curr_tid));
-                }
+                add_named_ids(
+                    collector,
+                    session_data.sd_thread_states,
+                    curr_tid,
+                    !search.empty(),
+                    [this](const auto& id) {
+                        for (const auto& file_data : this->lss_files) {
+                            if (file_data->get_file_ptr() == nullptr) {
+                                continue;
+                            }
+                            safe::ReadAccess<logfile::safe_thread_id_state> r_map(
+                                file_data->get_file_ptr()->get_thread_ids());
+                            if (r_map->ltis_tid_ranges.find(id)
+                                != r_map->ltis_tid_ranges.end())
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    });
                 for (const auto& file_data : this->lss_files) {
                     if (file_data->get_file_ptr() == nullptr) {
                         continue;
@@ -4737,8 +4812,12 @@ logfile_sub_source::text_crumbs_for_line(int line,
         // A copy, since the possibilities are gathered after values is gone.
         auto curr_opid = values.lvv_opid_value.value_or(""_frag).to_string();
         auto opid_display = values.lvv_opid_value.has_value()
-            ? lnav::roles::identifier(values.lvv_opid_value.value())
-            : lnav::roles::hidden(ELLIPSIS);
+            ? id_crumb_display(
+                  values.lvv_opid_value.value(),
+                  lnav::session::get_id_field(session_data.sd_opid_states,
+                                              values.lvv_opid_value.value(),
+                                              &id_state::is_nickname))
+            : attr_line_t().append(lnav::roles::hidden(ELLIPSIS));
         crumbs.emplace_back(
             curr_opid,
             attr_line_t().append(opid_display),
@@ -4746,10 +4825,26 @@ logfile_sub_source::text_crumbs_for_line(int line,
                 -> std::vector<breadcrumb::possibility> {
                 breadcrumb::possibility_collector collector(search);
 
-                if (search.empty() && !curr_opid.empty()) {
-                    // First, so the view can select it.
-                    collector.add(string_fragment::from_str(curr_opid));
-                }
+                add_named_ids(
+                    collector,
+                    session_data.sd_opid_states,
+                    curr_opid,
+                    !search.empty(),
+                    [this](const auto& id) {
+                        for (const auto& file_data : this->lss_files) {
+                            if (file_data->get_file_ptr() == nullptr) {
+                                continue;
+                            }
+                            safe::ReadAccess<logfile::safe_opid_state> r_map(
+                                file_data->get_file_ptr()->get_opids());
+                            if (r_map->los_opid_ranges.find(id)
+                                != r_map->los_opid_ranges.end())
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    });
                 for (const auto& file_data : this->lss_files) {
                     if (file_data->get_file_ptr() == nullptr) {
                         continue;

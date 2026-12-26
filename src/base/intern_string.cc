@@ -87,7 +87,7 @@ intern_string::get_table_lifetime()
     return retval;
 }
 
-unsigned long
+uint64_t
 hash_str(const char* str, size_t len)
 {
     return XXH3_64bits(str, len);

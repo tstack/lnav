@@ -60,7 +60,8 @@ struct view_states {
      */
     std::string vs_marks;
     /**
-     * Changes when a message's notes (comment, tags, annotations) change,
+     * Changes when a message's notes (comment, tags, annotations) or an
+     * operation's or thread's nickname or description change,
      * so a client can read them again (logfile_sub_source::lss_notes_seq).
      */
     std::string vs_notes;

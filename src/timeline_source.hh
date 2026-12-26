@@ -232,6 +232,9 @@ public:
                                     frag_hasher,
                                     std::equal_to<string_fragment>>;
 
+    /** The user's name for a row's operation or thread, if it has one. */
+    static std::optional<std::string> nickname_for(const opid_row& row);
+
     static std::optional<row_type> row_type_from_string(const std::string& str);
     static const char* row_type_to_string(row_type rt);
 
@@ -302,6 +305,11 @@ public:
     std::chrono::microseconds ts_lower_bound{};
     std::chrono::microseconds ts_upper_bound{};
     size_t ts_filtered_count{0};
+    /**
+     * The lnav::session::id_states_seq the rows were built with, or nullopt
+     * if they haven't been built.
+     */
+    std::optional<uint64_t> ts_id_states_seq;
     std::array<size_t, logfile_filter_state::MAX_FILTERS> ts_filter_hits{};
     exec_context* ts_exec_context{nullptr};
     bool ts_preview_focused{false};

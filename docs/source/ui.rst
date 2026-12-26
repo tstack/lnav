@@ -401,8 +401,16 @@ The breadcrumb bar will show the following crumbs:
 * the timestamp for the focused line;
 * the log format for the focused line;
 * the name of the file the focused line was pulled from;
+* the thread ID of the focused log message, if it is supported by the log
+  format;
 * the "operation ID" of the focused log message, if it is supported by the log
   format.
+
+If an operation or thread was given a nickname, with the :ref:`name_opid` or
+:ref:`name_thread` command or by setting the :code:`nickname` column in the
+:code:`all_opids` or :code:`all_thread_ids` table, its crumb shows the nickname
+before the ID.  The ones with a nickname are listed first in the crumb's menu
+and can be searched for by nickname or ID.
 
 These crumbs are interactive and can be used to navigate to different parts
 of the log view.  For example, selecting a different value in the log format
@@ -608,7 +616,10 @@ Each row in the view shows:
 * The ID of the item.
 * A description of the item.  For operations, the description is captured
   from the log message or a description can be set by doing an
-  :code:`UPDATE` of the :code:`all_opids` table.
+  :code:`UPDATE` of the :code:`all_opids` table.  The nickname given to an
+  operation or thread, with the :ref:`name_opid` or :ref:`name_thread` command
+  or by setting the :code:`nickname` column in the :code:`all_opids` or
+  :code:`all_thread_ids` table, is shown in bold before the description.
 
 The preview panel at the bottom of the display will show the
 messages associated with the focused item.

@@ -34,9 +34,12 @@
 #include "lnav.hh"
 #include "cmds.hh"
 #include "log.annotate.hh"
+#include "log_data_helper.hh"
 #include "logfile_sub_source.hh"
 #include "md2attr_line.hh"
 #include "lnav.commands.hh"
+#include "session_data.hh"
+#include "timeline_source.hh"
 
 static Result<std::string, lnav::console::user_message>
 com_annotate(exec_context& ec,
@@ -448,6 +451,165 @@ com_clear_partition(exec_context& ec,
     return Ok(retval);
 }
 
+/** What the nickname commands need to know to name an operation or thread. */
+struct nickname_target {
+    const char* nt_noun;
+    const char* nt_noun_with_article;
+    id_state_map session_data_t::*nt_states;
+    std::optional<string_fragment> logline_value_vector::*nt_log_value;
+    timeline_source::row_type nt_row_type;
+};
+
+static constexpr nickname_target OPID_TARGET = {
+    "operation",
+    "an operation",
+    &session_data_t::sd_opid_states,
+    &logline_value_vector::lvv_opid_value,
+    timeline_source::row_type::opid,
+};
+
+static constexpr nickname_target THREAD_TARGET = {
+    "thread",
+    "a thread",
+    &session_data_t::sd_thread_states,
+    &logline_value_vector::lvv_thread_id_value,
+    timeline_source::row_type::thread,
+};
+
+/**
+ * @return The ID of the operation or thread for the focused message in the LOG
+ *   view or the focused row in the TIMELINE view; or, the reason there is none.
+ */
+static Result<std::string, std::string>
+find_focused_id(const nickname_target& target)
+{
+    auto* tc = *lnav_data.ld_view_stack.top();
+    const auto sel = tc->get_selection();
+
+    if (tc == &lnav_data.ld_views[LNV_LOG]) {
+        auto& lss = lnav_data.ld_log_source;
+        if (!sel || sel.value() >= vis_line_t(lss.text_line_count())) {
+            return Err(std::string("no focused message"));
+        }
+
+        log_data_helper ldh(lss);
+        ldh.load_line(sel.value(), true);
+        const auto& id = ldh.ldh_line_values.*target.nt_log_value;
+        if (!id || id->empty()) {
+            return Err(
+                fmt::format(FMT_STRING("the focused message does not have {}"),
+                            target.nt_noun_with_article));
+        }
+        return Ok(id->to_string());
+    }
+
+    if (tc == &lnav_data.ld_views[LNV_TIMELINE]) {
+        const auto* ts = dynamic_cast<timeline_source*>(tc->get_sub_source());
+        if (ts == nullptr || !sel
+            || sel.value() >= vis_line_t(ts->ts_time_order.size()))
+        {
+            return Err(std::string("no focused row"));
+        }
+
+        const auto& row = *ts->ts_time_order[sel.value()];
+        if (row.or_type != target.nt_row_type || row.or_name.empty()) {
+            return Err(fmt::format(FMT_STRING("the focused row is not {}"),
+                                   target.nt_noun_with_article));
+        }
+        return Ok(row.or_name.to_string());
+    }
+
+    return Err(std::string(
+        "nicknames can only be changed in the LOG and TIMELINE views"));
+}
+
+static Result<std::string, lnav::console::user_message>
+set_focused_nickname(exec_context& ec,
+                     const nickname_target& target,
+                     const std::optional<std::string>& nickname)
+{
+    auto id_res = find_focused_id(target);
+    if (id_res.isErr()) {
+        return ec.make_error("{}", id_res.unwrapErr());
+    }
+    if (ec.ec_dry_run) {
+        return Ok(std::string());
+    }
+
+    const auto id = id_res.unwrap();
+    std::optional<string_fragment> value;
+    if (nickname) {
+        value = string_fragment::from_str(nickname.value());
+    }
+    lnav::session::set_id_field(session_data.*target.nt_states,
+                                string_fragment::from_str(id),
+                                &id_state::is_nickname,
+                                value);
+    (*lnav_data.ld_view_stack.top())->reload_data();
+
+    return Ok(fmt::format(FMT_STRING("info: {} nickname for {} -- {}"),
+                          nickname ? "set" : "cleared",
+                          target.nt_noun,
+                          id));
+}
+
+static lnav::commands::prompt_result_t
+nickname_prompt(const nickname_target& target, const std::string& cmdline)
+{
+    auto id_res = find_focused_id(target);
+    if (id_res.isErr()) {
+        return {""};
+    }
+
+    const auto id = id_res.unwrap();
+    const auto nickname
+        = lnav::session::get_id_field(session_data.*target.nt_states,
+                                      string_fragment::from_str(id),
+                                      &id_state::is_nickname);
+    if (!nickname) {
+        return {""};
+    }
+    return {trim(cmdline) + " " + nickname.value()};
+}
+
+static Result<std::string, lnav::console::user_message>
+com_name_id(exec_context& ec,
+            std::string cmdline,
+            std::vector<std::string>& args)
+{
+    if (args.size() < 2) {
+        return ec.make_error("expecting a nickname");
+    }
+
+    return set_focused_nickname(
+        ec,
+        args[0] == "name-opid" ? OPID_TARGET : THREAD_TARGET,
+        trim(remaining_args(cmdline, args)));
+}
+
+static Result<std::string, lnav::console::user_message>
+com_clear_id_name(exec_context& ec,
+                  std::string cmdline,
+                  std::vector<std::string>& args)
+{
+    return set_focused_nickname(
+        ec,
+        args[0] == "clear-opid-name" ? OPID_TARGET : THREAD_TARGET,
+        std::nullopt);
+}
+
+static lnav::commands::prompt_result_t
+com_name_opid_prompt(exec_context& ec, const std::string& cmdline)
+{
+    return nickname_prompt(OPID_TARGET, cmdline);
+}
+
+static lnav::commands::prompt_result_t
+com_name_thread_prompt(exec_context& ec, const std::string& cmdline)
+{
+    return nickname_prompt(THREAD_TARGET, cmdline);
+}
+
 static lnav::commands::command_t METADATA_COMMANDS[] = {
 
     {
@@ -565,6 +727,70 @@ static lnav::commands::command_t METADATA_COMMANDS[] = {
             .with_effect(help_effect_t::view)
             .with_summary("Clear the partition the focused line is a part of")
             .with_opposites({"partition-name"})
+            .with_tags({"metadata"}),
+    },
+    {
+        "name-opid",
+        com_name_id,
+
+        help_text(":name-opid")
+            .with_effect(help_effect_t::view)
+            .with_summary("Give a nickname to the operation of the focused "
+                          "message in the LOG view or the focused row in the "
+                          "TIMELINE view.  The nickname is saved in the "
+                          "session.")
+            .with_parameter(
+                help_text("nickname", "The nickname for the operation")
+                    .with_format(help_parameter_format_t::HPF_TEXT))
+            .with_example({"To give the focused operation the nickname "
+                           "'the failed import'",
+                           "the failed import"})
+            .with_tags({"metadata"}),
+
+        com_name_opid_prompt,
+    },
+    {
+        "clear-opid-name",
+        com_clear_id_name,
+
+        help_text(":clear-opid-name")
+            .with_effect(help_effect_t::view)
+            .with_summary("Clear the nickname given to the operation of the "
+                          "focused message in the LOG view or the focused row "
+                          "in the TIMELINE view")
+            .with_opposites({"name-opid"})
+            .with_tags({"metadata"}),
+    },
+    {
+        "name-thread",
+        com_name_id,
+
+        help_text(":name-thread")
+            .with_effect(help_effect_t::view)
+            .with_summary("Give a nickname to the thread of the focused "
+                          "message in the LOG view or the focused row in the "
+                          "TIMELINE view.  The nickname is saved in the "
+                          "session.")
+            .with_parameter(
+                help_text("nickname", "The nickname for the thread")
+                    .with_format(help_parameter_format_t::HPF_TEXT))
+            .with_example({"To give the focused thread the nickname "
+                           "'the stuck worker'",
+                           "the stuck worker"})
+            .with_tags({"metadata"}),
+
+        com_name_thread_prompt,
+    },
+    {
+        "clear-thread-name",
+        com_clear_id_name,
+
+        help_text(":clear-thread-name")
+            .with_effect(help_effect_t::view)
+            .with_summary("Clear the nickname given to the thread of the "
+                          "focused message in the LOG view or the focused row "
+                          "in the TIMELINE view")
+            .with_opposites({"name-thread"})
             .with_tags({"metadata"}),
     },
 };

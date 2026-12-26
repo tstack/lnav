@@ -725,3 +725,174 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_access_log.0 \
     ${test_dir}/logfile_access_log.1
+
+# The nicknames given to operations and threads, and the user's descriptions,
+# are saved in the session.  Setting a nickname alone doesn't keep the log's
+# description as the user's, and a NULL description goes back to the log's.
+NAMED_OPIDS=";SELECT opid, nickname, replace(substr(description, 1, 11), char(10), '+') AS descr FROM all_opids WHERE opid IN ('7e1280cf', 'e3979f6') ORDER BY opid"
+run_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ";UPDATE all_opids SET nickname = 'first login' WHERE opid = '7e1280cf'" \
+    -c ";UPDATE all_opids SET description = 'it''s mine' || char(10) || ':quit' WHERE opid = 'e3979f6'" \
+    -c ";UPDATE all_thread_ids SET nickname = 'the first' WHERE thread_id = '45709'" \
+    -c ":save-session" \
+    -c ":export-session-to exported-nicknames.0.lnav" \
+    ${test_dir}/logfile_vpxd.0
+
+run_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c "${NAMED_OPIDS}" \
+    -c ":write-csv-to -" \
+    -c ";SELECT thread_id, nickname FROM all_thread_ids WHERE nickname IS NOT NULL" \
+    -c ":write-csv-to -" \
+    -c ";UPDATE all_opids SET description = NULL, nickname = '' WHERE opid IN ('7e1280cf', 'e3979f6')" \
+    -c "${NAMED_OPIDS}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+check_output "nicknames and descriptions are not saved in the session?" <<EOF
+opid,nickname,descr
+7e1280cf,first login,vim.Session
+e3979f6,<NULL>,it's mine+:
+thread_id,nickname
+45709,the first
+opid,nickname,descr
+7e1280cf,<NULL>,vim.Session
+e3979f6,<NULL>,vim.Session
+EOF
+
+# A cleared value isn't brought back by loading the session it was saved in.
+run_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";UPDATE all_opids SET description = NULL, nickname = NULL WHERE opid IN ('7e1280cf', 'e3979f6')" \
+    -c ";UPDATE all_thread_ids SET nickname = NULL WHERE thread_id = '45709'" \
+    -c ":load-session" \
+    -c "${NAMED_OPIDS}" \
+    -c ":write-csv-to -" \
+    -c ";SELECT count(*) AS named FROM all_thread_ids WHERE nickname IS NOT NULL" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+check_output "cleared nicknames and descriptions come back?" <<EOF
+opid,nickname,descr
+7e1280cf,<NULL>,vim.Session
+e3979f6,<NULL>,vim.Session
+named
+0
+EOF
+
+# The named ones are looked up instead of listing them all, and an ID to look up
+# still is.
+run_test ${lnav_test} -n \
+    -c ";UPDATE all_opids SET nickname = 'n1' WHERE opid = '7e1280cf'" \
+    -c ";UPDATE all_opids SET nickname = 'n2' WHERE opid = 'e3979f6'" \
+    -c ";UPDATE all_thread_ids SET nickname = 't1' WHERE thread_id = '45709'" \
+    -c ";SELECT (SELECT group_concat(opid || '=' || nickname) FROM (SELECT * FROM all_opids WHERE nickname IS NOT NULL ORDER BY opid)) AS ops, (SELECT count(*) FROM all_opids WHERE nickname IS NOT NULL AND opid = 'e3979f6') AS one, (SELECT count(*) FROM all_opids WHERE nickname IS NOT NULL AND opid = '499b440') AS unnamed, (SELECT count(*) FROM all_opids WHERE nickname IS NULL) AS rest, (SELECT group_concat(thread_id || '=' || nickname) FROM all_thread_ids WHERE nickname IS NOT NULL) AS threads" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+check_output "nickname IS NOT NULL does not find the named ones?" <<EOF
+ops,one,unnamed,rest,threads
+"7e1280cf=n1,e3979f6=n2",1,0,5,45709=t1
+EOF
+
+# The IDs cannot be changed: the nickname would go to another operation or
+# thread.
+run_test env -u YES_COLOR ${lnav_test} -n \
+    -c ";UPDATE all_opids SET opid = 'zz', nickname = 'n' WHERE opid = '7e1280cf'" \
+    ${test_dir}/logfile_vpxd.0
+
+check_error_output "all_opids.opid can be updated?" <<EOF
+  error: SQL statement failed
+ reason: the opid column cannot be updated
+ --> command-option:1
+ | ;UPDATE all_opids SET opid = 'zz', nickname = 'n' WHERE opid = '7e1280cf'
+EOF
+
+run_test env -u YES_COLOR ${lnav_test} -n \
+    -c ";UPDATE all_thread_ids SET thread_id = 'x', nickname = 'n' WHERE thread_id = '45709'" \
+    ${test_dir}/logfile_vpxd.0
+
+check_error_output "all_thread_ids.thread_id can be updated?" <<EOF
+  error: SQL statement failed
+ reason: the thread_id column cannot be updated
+ --> command-option:1
+ | ;UPDATE all_thread_ids SET thread_id = 'x', nickname = 'n' WHERE thread_id = '45709'
+EOF
+
+# Nor can the columns computed from the logs.
+for col in earliest latest duration errors warnings total definition earliest_usecs latest_usecs stmt_fingerprint; do
+    run_test env -u YES_COLOR ${lnav_test} -n \
+        -c ";UPDATE all_opids SET ${col} = 1 WHERE opid = '7e1280cf'" \
+        ${test_dir}/logfile_vpxd.0
+
+    check_error_output "all_opids.${col} was updated" <<EOF
+  error: SQL statement failed
+ reason: the ${col} column cannot be updated
+ --> command-option:1
+ | ;UPDATE all_opids SET ${col} = 1 WHERE opid = '7e1280cf'
+EOF
+done
+
+for col in earliest latest duration errors warnings total earliest_usecs latest_usecs stmt_fingerprint; do
+    run_test env -u YES_COLOR ${lnav_test} -n \
+        -c ";UPDATE all_thread_ids SET ${col} = 1 WHERE thread_id = '45709'" \
+        ${test_dir}/logfile_vpxd.0
+
+    check_error_output "all_thread_ids.${col} was updated" <<EOF
+  error: SQL statement failed
+ reason: the ${col} column cannot be updated
+ --> command-option:1
+ | ;UPDATE all_thread_ids SET ${col} = 1 WHERE thread_id = '45709'
+EOF
+done
+
+# Exported on a line each, whatever is in them: a line of the script that
+# starts with a ":" is a command.
+run_test grep "UPDATE all_[ot]" exported-nicknames.0.lnav
+
+check_output "nicknames and descriptions are not exported?" <<EOF
+;UPDATE all_opids SET nickname = 'first login' WHERE opid = '7e1280cf'
+;UPDATE all_opids SET description = 'it''s mine' || char(10) || ':quit' WHERE opid = 'e3979f6'
+;UPDATE all_thread_ids SET nickname = 'the first' WHERE thread_id = '45709'
+EOF
+
+# An ID can have a "/", which is special in the session file's paths.
+run_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ";UPDATE all_logs SET log_opid = 'a/b~c' WHERE log_line = 0" \
+    -c ";UPDATE all_opids SET nickname = 'slashed' WHERE opid = 'a/b~c'" \
+    -c ":save-session" \
+    ${test_dir}/logfile_generic.0
+
+run_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";SELECT opid, nickname FROM all_opids" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_generic.0
+
+check_output "the nickname of an ID with a slash is not saved?" <<EOF
+opid,nickname
+a/b~c,slashed
+EOF
+
+# An empty ID cannot be saved and must not make the rest of the session
+# unreadable.
+run_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ";UPDATE all_logs SET log_opid = '' WHERE log_line = 0" \
+    -c ";UPDATE all_opids SET nickname = 'nobody' WHERE opid = ''" \
+    -c ":filter-out hello" \
+    -c ":save-session" \
+    ${test_dir}/logfile_generic.0
+
+run_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";SELECT pattern FROM lnav_view_filters" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_generic.0
+
+check_output "an empty ID made the session unreadable?" <<EOF
+pattern
+hello
+EOF

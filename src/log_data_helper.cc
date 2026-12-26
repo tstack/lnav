@@ -127,8 +127,10 @@ log_data_helper::load_line(content_line_t line, bool allow_middle)
                       this->ldh_attr_line.al_string.data(),
                       this->ldh_attr_line.al_string.size());
         }
+        // The user's metadata and the pattern locks are kept under the first line
+        // of the message, which is not the given line if it is a continuation.
         format->annotate(this->ldh_file.get(),
-                         this->ldh_line_index,
+                         std::distance(this->ldh_file->begin(), ll),
                          this->ldh_attr_line.al_attrs,
                          this->ldh_line_values);
 

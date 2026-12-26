@@ -1419,3 +1419,112 @@ run_cap_test ${lnav_test} -n \
 run_cap_test ${lnav_test} -n \
     -c ":clear-progres" \
     ${test_dir}/logfile_access_log.0
+
+# The nickname commands act on the focused message in the LOG view, and only on
+# its operation or its thread.
+NICKNAMES=";SELECT (SELECT group_concat(opid || '=' || nickname) FROM all_opids WHERE nickname IS NOT NULL) AS ops, (SELECT group_concat(thread_id || '=' || nickname) FROM all_thread_ids WHERE nickname IS NOT NULL) AS threads"
+run_test ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":name-opid  first login " \
+    -c ":name-thread the first" \
+    -c "${NICKNAMES}" \
+    -c ":write-csv-to -" \
+    -c ":switch-to-view log" \
+    -c ":name-opid renamed" \
+    -c ":clear-thread-name" \
+    -c "${NICKNAMES}" \
+    -c ":write-csv-to -" \
+    -c ":switch-to-view log" \
+    -c ":clear-opid-name" \
+    -c "${NICKNAMES}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+check_output "the nickname commands do not work in the LOG view?" <<EOF
+ops,threads
+7e1280cf=first login,45715=the first
+ops,threads
+7e1280cf=renamed,<NULL>
+ops,threads
+<NULL>,<NULL>
+EOF
+
+# An operation set by the user is found from any line of its message.
+run_test ${lnav_test} -n \
+    -c ";UPDATE all_logs SET log_opid = 'mine' WHERE log_line = 0" \
+    -c ":goto 1" \
+    -c ":name-opid from the middle" \
+    -c ";SELECT opid, nickname FROM all_opids WHERE nickname IS NOT NULL" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_multiline.0
+
+check_output "a user-set operation is not found from a continuation line?" <<EOF
+opid,nickname
+mine,from the middle
+EOF
+
+# In the TIMELINE view, they act on the focused row.
+run_test ${lnav_test} -n \
+    -c ":switch-to-view timeline" \
+    -c ":show-only-in-timeline opid" \
+    -c ":goto 0" \
+    -c ":name-opid from the timeline" \
+    -c ":show-only-in-timeline thread" \
+    -c ":goto 0" \
+    -c ":name-thread a thread row" \
+    -c "${NICKNAMES}" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_vpxd.0
+
+check_output "the nickname commands do not work in the TIMELINE view?" <<EOF
+ops,threads
+7e1280cf=from the timeline,45715=a thread row
+EOF
+
+run_test env -u YES_COLOR ${lnav_test} -n \
+    -c ":switch-to-view timeline" \
+    -c ":show-only-in-timeline opid" \
+    -c ":goto 0" \
+    -c ":name-thread wrong row" \
+    ${test_dir}/logfile_vpxd.0
+
+check_error_output "a thread nickname was given to an operation?" <<EOF
+  error: the focused row is not a thread
+ --> command-option:4
+ | :name-thread wrong row                  
+ = help: :name-thread nickname
+         ══════════════════════════════════════════════════════════════════════
+           Give a nickname to the thread of the focused message in the LOG
+           view or the focused row in the TIMELINE view.  The nickname is saved
+           in the session.
+EOF
+
+run_test env -u YES_COLOR ${lnav_test} -n \
+    -c ":name-thread nothing here" \
+    ${test_dir}/logfile_access_log.0
+
+check_error_output "a message without a thread was named?" <<EOF
+  error: the focused message does not have a thread
+ --> command-option:1
+ | :name-thread nothing here               
+ = help: :name-thread nickname
+         ══════════════════════════════════════════════════════════════════════
+           Give a nickname to the thread of the focused message in the LOG
+           view or the focused row in the TIMELINE view.  The nickname is saved
+           in the session.
+EOF
+
+run_test env -u YES_COLOR ${lnav_test} -n \
+    -c ":switch-to-view help" \
+    -c ":clear-opid-name" \
+    ${test_dir}/logfile_vpxd.0
+
+check_error_output "nicknames can be changed in other views?" <<EOF
+  error: nicknames can only be changed in the LOG and TIMELINE views
+ --> command-option:2
+ | :clear-opid-name                        
+ = help: :clear-opid-name
+         ══════════════════════════════════════════════════════════════════════
+           Clear the nickname given to the operation of the focused message
+           in the LOG view or the focused row in the TIMELINE view
+EOF

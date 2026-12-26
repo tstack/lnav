@@ -42,6 +42,14 @@
 
 namespace lnav::itertools {
 
+/** What similar_to() does when the only match is exactly the pattern. */
+enum class sole_exact_match_t {
+    /** Leave it out, for completions, since there is nothing to complete. */
+    drop,
+    /** Return it, for lists where the user picks one of the values. */
+    keep,
+};
+
 namespace details {
 
 template<typename F>
@@ -49,6 +57,7 @@ struct similar_to {
     std::optional<F> st_mapper;
     const std::string st_pattern;
     size_t st_count{5};
+    sole_exact_match_t st_sole_exact_match{sole_exact_match_t::drop};
 };
 
 struct identity {
@@ -64,10 +73,13 @@ struct identity {
 
 template<typename F>
 inline details::similar_to<F>
-similar_to(F mapper, std::string pattern, size_t count = 5)
+similar_to(F mapper,
+           std::string pattern,
+           size_t count = 5,
+           sole_exact_match_t sole_exact_match = sole_exact_match_t::drop)
 {
     return lnav::itertools::details::similar_to<F>{
-        mapper, std::move(pattern), count};
+        mapper, std::move(pattern), count, sole_exact_match};
 }
 
 inline auto
@@ -143,7 +155,9 @@ operator|(const T& in, const lnav::itertools::details::similar_to<F>& st)
     }
     std::reverse(retval.begin(), retval.end());
 
-    if (retval.size() == 1 && exact_match) {
+    if (retval.size() == 1 && exact_match
+        && st.st_sole_exact_match == lnav::itertools::sole_exact_match_t::drop)
+    {
         retval.pop_back();
     }
 

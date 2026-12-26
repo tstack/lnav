@@ -517,3 +517,26 @@ run_cap_test ${lnav_test} -n \
     -c ':switch-to-view timeline' \
     -c ':goto 0' \
     “quoted.0
+
+# The nicknames given to operations and threads are shown before the
+# description, including one set after the rows were built.
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_opids SET nickname = 'first login' WHERE opid = '7e1280cf'" \
+    -c ':switch-to-view timeline' \
+    -c ";UPDATE all_thread_ids SET nickname = 'the first' WHERE thread_id = '45709'" \
+    ${test_dir}/logfile_vpxd.0
+
+# filters match the nickname
+run_cap_test ${lnav_test} -n \
+    -c ";UPDATE all_opids SET nickname = 'first login' WHERE opid = '7e1280cf'" \
+    -c ':switch-to-view timeline' \
+    -c ':filter-in first login' \
+    ${test_dir}/logfile_vpxd.0
+
+# a nickname and description set after the rows were built are filtered on and
+# shown
+run_cap_test ${lnav_test} -n \
+    -c ':switch-to-view timeline' \
+    -c ':filter-in first login' \
+    -c ";UPDATE all_opids SET nickname = 'first login', description = 'my desc' WHERE opid = '7e1280cf'" \
+    ${test_dir}/logfile_vpxd.0

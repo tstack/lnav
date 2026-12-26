@@ -52,8 +52,8 @@
 #include "ArenaAlloc/arenaalloc.h"
 #include "base/auto_fd.hh"
 #include "base/auto_mem.hh"
-#include "base/log_level_enum.hh"
 #include "base/lnav_log.hh"
+#include "base/log_level_enum.hh"
 #include "base/map_util.hh"
 #include "base/progress.hh"
 #include "base/result.h"
@@ -62,9 +62,9 @@
 #include "file_options.hh"
 #include "line_buffer.hh"
 #include "log_format_fwd.hh"
-#include "metric_cache.hh"
 #include "logfile_fwd.hh"
 #include "mapbox/variant.hpp"
+#include "metric_cache.hh"
 #include "safe/safe.h"
 #include "shared_buffer.hh"
 #include "type_safe/strong_typedef.hpp"
@@ -414,7 +414,8 @@ public:
         /** An offset into si_frame_ids. */
         struct frame_ids_offset
             : type_safe::strong_typedef<frame_ids_offset, uint32_t>
-            , type_safe::strong_typedef_op::equality_comparison<frame_ids_offset>
+            , type_safe::strong_typedef_op::equality_comparison<
+                  frame_ids_offset>
             , type_safe::strong_typedef_op::subtraction<frame_ids_offset> {
             using strong_typedef::strong_typedef;
         };
@@ -1284,12 +1285,10 @@ public:
 
     void set_logline_opid(uint32_t line_number, string_fragment opid);
 
-    void set_opid_description(string_fragment opid, string_fragment desc);
-
     /**
      * Bumped when a file's opid map is changed outside of indexing (a line's
-     * opid or an opid's description set by the user), which the LOG view's
-     * index doesn't record.  The all_opids table keys its cache on it.
+     * opid set by the user), which the LOG view's index doesn't record.  The
+     * all_opids table keys its cache on it.
      */
     static std::atomic<uint64_t> ID_EDITS;
 
@@ -1396,7 +1395,8 @@ public:
         return this->lf_time_rollovers;
     }
 
-    /** The date rollovers found since the file was last indexed from the top. */
+    /** The date rollovers found since the file was last indexed from the top.
+     */
     struct time_rollover_info {
         static constexpr size_t MAX_ROLLOVERS = 10;
 
@@ -1619,10 +1619,9 @@ private:
         logline_value_meta cmm_meta;
         const logline_value_meta* cmm_hidden_source;
     };
-    mutable std::unordered_map<intern_string_t,
-                               cached_metric_meta,
-                               intern_ptr_hasher>
-        lf_metric_cache_name_metas;
+    mutable std::
+        unordered_map<intern_string_t, cached_metric_meta, intern_ptr_hasher>
+            lf_metric_cache_name_metas;
     /** The format lf_metric_cache_name_metas points into. */
     mutable const log_format* lf_metric_cache_names_format{nullptr};
 
@@ -1644,7 +1643,8 @@ private:
         size_t mdw_line;
         std::vector<metric_display_column> mdw_columns;
     };
-    /** The widths of display entries by name, for a generation of lf_metrics. */
+    /** The widths of display entries by name, for a generation of lf_metrics.
+     */
     mutable std::pair<size_t,
                       std::unordered_map<std::string, metric_display_widths>>
         lf_metric_display_widths;

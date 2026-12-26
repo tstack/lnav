@@ -46,6 +46,7 @@
 #include "logfile.hh"
 #include "logfile_sub_source.hh"
 #include "robin_hood/robin_hood.h"
+#include "session_data.hh"
 #include "vtab_module.hh"
 
 namespace {
@@ -86,6 +87,17 @@ struct merge_key {
                         rhs.mk_edits);
     }
 };
+
+/**
+ * The rowid for the row of an ID.  It comes from the ID and not the row's
+ * position, which depends on the query, so that an UPDATE, which is only given
+ * the rowid and the new column values, can tell if the ID is being changed.
+ */
+sqlite3_int64
+rowid_for_id(const string_fragment& id)
+{
+    return static_cast<sqlite3_int64>(hash_str(id.data(), id.length()));
+}
 
 /**
  * A table's rows merged across every file, kept between queries until the
@@ -138,7 +150,8 @@ struct all_opids {
     static constexpr const char* CREATE_STMT = R"(
 -- One row per operation ID across every open file, with its times and level
 -- counts.  It reads the files, not the LOG view, so it doesn't follow lnav's
--- filters.  UPDATE the description column to give an operation a description.
+-- filters.  UPDATE the nickname or description column to give an operation
+-- either; they're saved in the session, and NULL removes them.
 -- Tags: navigation
 CREATE TABLE lnav_db.all_opids (
     opid TEXT PRIMARY KEY,         -- The operation ID
@@ -149,7 +162,8 @@ CREATE TABLE lnav_db.all_opids (
     warnings INTEGER,              -- The number of warning messages associated with this ID
     total INTEGER,                 -- The total number of messages associated with this ID
     definition TEXT,               -- The name of the opid description from the log format, if available
-    description TEXT,              -- A description of the operation
+    description TEXT,              -- A description of the operation, the user's or else the log format's
+    nickname TEXT,                 -- The user's name for the operation
     earliest_usecs INTEGER HIDDEN, -- The earliest column, in microseconds since the epoch
     latest_usecs INTEGER HIDDEN,   -- The latest column, in microseconds since the epoch
     stmt_fingerprint TEXT HIDDEN   -- A hash of the distinct log_stmt_schemas of the operation's messages, which is the same for operations that logged the same statements; NULL when none of its messages has been mapped to one yet
@@ -185,7 +199,20 @@ CREATE TABLE lnav_db.all_opids (
                 return this->otp_time < rhs.otp_time;
             }
 
+            /** The user's description, or else the one from the logs. */
             std::string description() const
+            {
+                auto user_desc = lnav::session::get_id_field(
+                    session_data.sd_opid_states,
+                    this->otp_opid.to_frag(),
+                    &id_state::is_description);
+                if (user_desc) {
+                    return user_desc.value();
+                }
+                return this->file_description();
+            }
+
+            std::string file_description() const
             {
                 if (this->otp_desc_file == nullptr) {
                     return {};
@@ -275,7 +302,7 @@ CREATE TABLE lnav_db.all_opids (
             // another file's, whose opid map isn't the one locked here.
             if (pair.otp_desc_file != nullptr
                 && !(om.otr_range < pair.otp_desc_time)
-                && !pair.description().empty())
+                && !pair.file_description().empty())
             {
                 return;
             }
@@ -303,7 +330,7 @@ CREATE TABLE lnav_db.all_opids (
             const auto sorted = (idxNum & OPID_UNSORTED) == 0;
             idxNum &= ~OPID_UNSORTED;
 
-            if (idxNum == OPID_ALL || argc < 1) {
+            if (idxNum == OPID_ALL || (idxNum != OPID_NAMED && argc < 1)) {
                 this->c_opids = merged().get(sorted, [&active_files]() {
                     pair_map all_map;
                     for (const auto& lf : active_files.fc_files) {
@@ -334,7 +361,13 @@ CREATE TABLE lnav_db.all_opids (
                     keys.emplace_back((const char*) text,
                                       sqlite3_value_bytes(val));
                 };
-                if (idxNum == OPID_IN) {
+                if (idxNum == OPID_NAMED) {
+                    for (const auto& [id, state] : session_data.sd_opid_states) {
+                        if (state.has_nickname()) {
+                            keys.emplace_back(id);
+                        }
+                    }
+                } else if (idxNum == OPID_IN) {
                     sqlite3_value* val = nullptr;
                     for (auto rc = sqlite3_vtab_in_first(argv[0], &val);
                          rc == SQLITE_OK && val != nullptr;
@@ -389,7 +422,7 @@ CREATE TABLE lnav_db.all_opids (
 
         int get_rowid(sqlite_int64& rowid_out) const
         {
-            rowid_out = std::distance(this->c_opids->begin(), this->c_iter);
+            rowid_out = rowid_for_id(this->c_iter->otp_opid.to_frag());
 
             return SQLITE_OK;
         }
@@ -398,6 +431,8 @@ CREATE TABLE lnav_db.all_opids (
     static constexpr int OPID_ALL = 0;
     static constexpr int OPID_EQ = 1;
     static constexpr int OPID_IN = 2;
+    /** `nickname IS NOT NULL`: just the ones the user has named. */
+    static constexpr int OPID_NAMED = 3;
     /**
      * Or'd in when the query has an ORDER BY, which SQLite sorts itself: the
      * rows needn't be put in time order first.
@@ -414,6 +449,15 @@ CREATE TABLE lnav_db.all_opids (
         p_info->estimatedCost = 1000000.0;
         for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
             const auto& cons = p_info->aConstraint[lpc];
+            if (cons.usable && cons.iColumn == 9
+                && cons.op == SQLITE_INDEX_CONSTRAINT_ISNOTNULL)
+            {
+                // Not consumed, so SQLite checks the rows too.  An ID to look
+                // up is better still, so keep going.
+                p_info->idxNum = OPID_NAMED;
+                p_info->estimatedCost = 100.0;
+                continue;
+            }
             if (!cons.usable || cons.iColumn != 0
                 || cons.op != SQLITE_INDEX_CONSTRAINT_EQ)
             {
@@ -441,8 +485,21 @@ CREATE TABLE lnav_db.all_opids (
         return SQLITE_OK;
     }
 
+    static constexpr int OPID_COL = 0;
+    static constexpr int DESCRIPTION_COL = 8;
+    static constexpr int NICKNAME_COL = 9;
+
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
     {
+        // Leaving the result unset lets update_row() tell a read-only column
+        // that is in the SET clause from one that is just being passed along.
+        // The other columns are always needed by update_row().
+        if (col != OPID_COL && col != DESCRIPTION_COL && col != NICKNAME_COL
+            && sqlite3_vtab_nochange(ctx))
+        {
+            return SQLITE_OK;
+        }
+
         switch (col) {
             case 0: {
                 to_sqlite(ctx, vc.c_iter->otp_opid);
@@ -486,19 +543,45 @@ CREATE TABLE lnav_db.all_opids (
                 break;
             }
             case 9: {
-                to_sqlite(ctx, (int64_t) vc.c_iter->otp_time.tr_begin.count());
+                to_sqlite(ctx,
+                          lnav::session::get_id_field(
+                              session_data.sd_opid_states,
+                              vc.c_iter->otp_opid.to_frag(),
+                              &id_state::is_nickname));
                 break;
             }
             case 10: {
+                to_sqlite(ctx, (int64_t) vc.c_iter->otp_time.tr_begin.count());
+                break;
+            }
+            case 11: {
                 to_sqlite(ctx, (int64_t) vc.c_iter->otp_time.tr_end.count());
                 break;
             }
-            case 11:
+            case 12:
                 to_sqlite(ctx, vc.c_fingerprints.for_opid(vc.c_iter->otp_opid));
                 break;
         }
 
         return SQLITE_OK;
+    }
+
+    /** The opid's description, across every file. */
+    static std::string describe_opid(const string_key& opid)
+    {
+        if (!opid.is_valid()) {
+            return {};
+        }
+        const auto& active_files = injector::get<file_collection&>();
+        cursor::opid_time_pair pair{opid};
+        for (const auto& lf : active_files.fc_files) {
+            auto opids = lf->get_opids().readAccess();
+            auto iter = opids->los_opid_ranges.find(opid);
+            if (iter != opids->los_opid_ranges.end()) {
+                cursor::choose_description(pair, lf, iter->second);
+            }
+        }
+        return pair.description();
     }
 
     int delete_row(sqlite3_vtab* tab, sqlite3_int64 rowid)
@@ -517,26 +600,53 @@ CREATE TABLE lnav_db.all_opids (
 
     int update_row(sqlite3_vtab* tab,
                    sqlite3_int64& index,
-                   string_fragment opid,
-                   string_fragment earliest,
-                   string_fragment latest,
-                   int64_t duration,
-                   int64_t errors,
-                   int64_t warnings,
-                   int64_t total,
-                   std::optional<string_fragment> definition,
+                   std::optional<string_fragment> opid,
+                   sqlite3_value* earliest,
+                   sqlite3_value* latest,
+                   sqlite3_value* duration,
+                   sqlite3_value* errors,
+                   sqlite3_value* warnings,
+                   sqlite3_value* total,
+                   sqlite3_value* definition,
                    std::optional<string_fragment> description,
-                   std::optional<int64_t> earliest_usecs,
-                   std::optional<int64_t> latest_usecs,
-                   std::optional<string_fragment> stmt_fingerprint)
+                   std::optional<string_fragment> nickname,
+                   sqlite3_value* earliest_usecs,
+                   sqlite3_value* latest_usecs,
+                   sqlite3_value* stmt_fingerprint)
     {
-        if (description) {
-            const auto& active_files = injector::get<file_collection&>();
-
-            for (const auto& lf : active_files.fc_files) {
-                lf->set_opid_description(opid, description.value());
-            }
+        check_read_only({
+            {"earliest", earliest},
+            {"latest", latest},
+            {"duration", duration},
+            {"errors", errors},
+            {"warnings", warnings},
+            {"total", total},
+            {"definition", definition},
+            {"earliest_usecs", earliest_usecs},
+            {"latest_usecs", latest_usecs},
+            {"stmt_fingerprint", stmt_fingerprint},
+        });
+        if (!opid || rowid_for_id(opid.value()) != index) {
+            tab->zErrMsg
+                = sqlite3_mprintf("the opid column cannot be updated");
+            return SQLITE_ERROR;
         }
+
+        // An UPDATE passes every column.  The log's own description isn't to
+        // be kept as the user's when only the nickname was set.
+        const auto old_description = describe_opid(string_key::from(opid.value()));
+        if (description.value_or(string_fragment{}).to_string()
+            != old_description)
+        {
+            lnav::session::set_id_field(session_data.sd_opid_states,
+                                        opid.value(),
+                                        &id_state::is_description,
+                                        description);
+        }
+        lnav::session::set_id_field(session_data.sd_opid_states,
+                                    opid.value(),
+                                    &id_state::is_nickname,
+                                    nickname);
         return SQLITE_OK;
     }
 };
@@ -546,7 +656,8 @@ struct all_thread_ids {
     static constexpr const char* CREATE_STMT = R"(
 -- One row per thread ID across every open file, with its times and level
 -- counts.  It reads the files, not the LOG view, so it doesn't follow lnav's
--- filters.
+-- filters.  UPDATE the nickname column to give a thread a nickname; it's saved
+-- in the session, and NULL removes it.
 -- Tags: navigation
 CREATE TABLE lnav_db.all_thread_ids (
     thread_id TEXT PRIMARY KEY,    -- The thread ID
@@ -556,6 +667,7 @@ CREATE TABLE lnav_db.all_thread_ids (
     errors INTEGER,                -- The number of error messages associated with this ID
     warnings INTEGER,              -- The number of warning messages associated with this ID
     total INTEGER,                 -- The total number of messages associated with this ID
+    nickname TEXT,                 -- The user's name for the thread
     earliest_usecs INTEGER HIDDEN, -- The earliest column, in microseconds since the epoch
     latest_usecs INTEGER HIDDEN,   -- The latest column, in microseconds since the epoch
     stmt_fingerprint TEXT HIDDEN   -- A hash of the distinct statements logged by the thread, or NULL when none have been mapped yet
@@ -628,7 +740,7 @@ CREATE TABLE lnav_db.all_thread_ids (
             const auto sorted = (idxNum & TID_UNSORTED) == 0;
             idxNum &= ~TID_UNSORTED;
 
-            if (idxNum == TID_ALL || argc < 1) {
+            if (idxNum == TID_ALL || (idxNum != TID_NAMED && argc < 1)) {
                 this->c_thread_ids = merged().get(sorted, [&active_files]() {
                     pair_map all_map;
                     for (const auto& lf : active_files.fc_files) {
@@ -664,7 +776,13 @@ CREATE TABLE lnav_db.all_thread_ids (
                     keys.emplace_back((const char*) text,
                                       sqlite3_value_bytes(val));
                 };
-                if (idxNum == TID_IN) {
+                if (idxNum == TID_NAMED) {
+                    for (const auto& [id, state] : session_data.sd_thread_states) {
+                        if (state.has_nickname()) {
+                            keys.emplace_back(id);
+                        }
+                    }
+                } else if (idxNum == TID_IN) {
                     sqlite3_value* val = nullptr;
                     for (auto rc = sqlite3_vtab_in_first(argv[0], &val);
                          rc == SQLITE_OK && val != nullptr;
@@ -719,8 +837,7 @@ CREATE TABLE lnav_db.all_thread_ids (
 
         int get_rowid(sqlite_int64& rowid_out) const
         {
-            rowid_out
-                = std::distance(this->c_thread_ids->begin(), this->c_iter);
+            rowid_out = rowid_for_id(this->c_iter->titp_thread_id.to_frag());
 
             return SQLITE_OK;
         }
@@ -729,6 +846,8 @@ CREATE TABLE lnav_db.all_thread_ids (
     static constexpr int TID_ALL = 0;
     static constexpr int TID_EQ = 1;
     static constexpr int TID_IN = 2;
+    /** `nickname IS NOT NULL`: just the ones the user has named. */
+    static constexpr int TID_NAMED = 3;
     /**
      * Or'd in when the query has an ORDER BY, which SQLite sorts itself: the
      * rows needn't be put in time order first.
@@ -745,6 +864,15 @@ CREATE TABLE lnav_db.all_thread_ids (
         p_info->estimatedCost = 1000000.0;
         for (int lpc = 0; lpc < p_info->nConstraint; lpc++) {
             const auto& cons = p_info->aConstraint[lpc];
+            if (cons.usable && cons.iColumn == 7
+                && cons.op == SQLITE_INDEX_CONSTRAINT_ISNOTNULL)
+            {
+                // Not consumed, so SQLite checks the rows too.  An ID to look
+                // up is better still, so keep going.
+                p_info->idxNum = TID_NAMED;
+                p_info->estimatedCost = 100.0;
+                continue;
+            }
             if (!cons.usable || cons.iColumn != 0
                 || cons.op != SQLITE_INDEX_CONSTRAINT_EQ)
             {
@@ -772,8 +900,20 @@ CREATE TABLE lnav_db.all_thread_ids (
         return SQLITE_OK;
     }
 
+    static constexpr int THREAD_ID_COL = 0;
+    static constexpr int NICKNAME_COL = 7;
+
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
     {
+        // Leaving the result unset lets update_row() tell a read-only column
+        // that is in the SET clause from one that is just being passed along.
+        // The other columns are always needed by update_row().
+        if (col != THREAD_ID_COL && col != NICKNAME_COL
+            && sqlite3_vtab_nochange(ctx))
+        {
+            return SQLITE_OK;
+        }
+
         const auto& row = *vc.c_iter;
         switch (col) {
             case 0: {
@@ -813,20 +953,87 @@ CREATE TABLE lnav_db.all_thread_ids (
             }
             case 7: {
                 to_sqlite(ctx,
-                          (int64_t) row.titp_range.titr_range.tr_begin.count());
+                          lnav::session::get_id_field(
+                              session_data.sd_thread_states,
+                              row.titp_thread_id.to_frag(),
+                              &id_state::is_nickname));
                 break;
             }
             case 8: {
                 to_sqlite(ctx,
+                          (int64_t) row.titp_range.titr_range.tr_begin.count());
+                break;
+            }
+            case 9: {
+                to_sqlite(ctx,
                           (int64_t) row.titp_range.titr_range.tr_end.count());
                 break;
             }
-            case 9:
+            case 10:
                 to_sqlite(ctx,
                           vc.c_fingerprints.for_thread(row.titp_thread_id));
                 break;
         }
 
+        return SQLITE_OK;
+    }
+
+    int delete_row(sqlite3_vtab* tab, sqlite3_int64 rowid)
+    {
+        tab->zErrMsg = sqlite3_mprintf(
+            "Rows cannot be deleted from the all_thread_ids table");
+        return SQLITE_ERROR;
+    }
+
+    int insert_row(sqlite3_vtab* tab, sqlite3_int64& rowid_out)
+    {
+        tab->zErrMsg = sqlite3_mprintf(
+            "Rows cannot be inserted into the all_thread_ids table");
+        return SQLITE_ERROR;
+    }
+
+    int update_row(sqlite3_vtab* tab,
+                   sqlite3_int64& index,
+                   std::optional<string_fragment> thread_id,
+                   sqlite3_value* earliest,
+                   sqlite3_value* latest,
+                   sqlite3_value* duration,
+                   sqlite3_value* errors,
+                   sqlite3_value* warnings,
+                   sqlite3_value* total,
+                   std::optional<string_fragment> nickname,
+                   sqlite3_value* earliest_usecs,
+                   sqlite3_value* latest_usecs,
+                   sqlite3_value* stmt_fingerprint)
+    {
+        check_read_only({
+            {"earliest", earliest},
+            {"latest", latest},
+            {"duration", duration},
+            {"errors", errors},
+            {"warnings", warnings},
+            {"total", total},
+            {"earliest_usecs", earliest_usecs},
+            {"latest_usecs", latest_usecs},
+            {"stmt_fingerprint", stmt_fingerprint},
+        });
+        if (rowid_for_id(thread_id.value_or(string_fragment{})) != index) {
+            tab->zErrMsg
+                = sqlite3_mprintf("the thread_id column cannot be updated");
+            return SQLITE_ERROR;
+        }
+        if (!thread_id || thread_id->empty()) {
+            if (!nickname) {
+                return SQLITE_OK;
+            }
+            tab->zErrMsg = sqlite3_mprintf(
+                "The messages without a thread cannot be given a nickname");
+            return SQLITE_ERROR;
+        }
+        lnav::session::set_id_field(session_data.sd_thread_states,
+                                    thread_id.value(),
+                                    &id_state::is_nickname,
+                                    nickname);
         return SQLITE_OK;
     }
 };
@@ -1156,24 +1363,6 @@ CREATE TABLE lnav_db.all_thread_opids (
         return SQLITE_OK;
     }
 
-    /** The opid's description, as all_opids shows it. */
-    static std::string description(const string_key& opid)
-    {
-        if (!opid.is_valid()) {
-            return {};
-        }
-        const auto& active_files = injector::get<file_collection&>();
-        all_opids::cursor::opid_time_pair pair{opid};
-        for (const auto& lf : active_files.fc_files) {
-            auto opids = lf->get_opids().readAccess();
-            auto iter = opids->los_opid_ranges.find(opid);
-            if (iter != opids->los_opid_ranges.end()) {
-                all_opids::cursor::choose_description(pair, lf, iter->second);
-            }
-        }
-        return pair.description();
-    }
-
     int get_column(cursor& vc, sqlite3_context* ctx, int col)
     {
         const auto& r = vc.current();
@@ -1203,7 +1392,7 @@ CREATE TABLE lnav_db.all_thread_opids (
                 to_sqlite(ctx, r.r_stats.lls_total_count);
                 break;
             case 8: {
-                auto desc = description(r.r_opid);
+                auto desc = all_opids::describe_opid(r.r_opid);
                 if (desc.empty()) {
                     sqlite3_result_null(ctx);
                 } else {
@@ -1230,7 +1419,7 @@ CREATE TABLE lnav_db.all_thread_opids (
 auto all_vtabs_binder
     = injector::bind_multiple<vtab_module_base>()
           .add<vtab_module<all_opids>>()
-          .add<vtab_module<tvt_no_update<all_thread_ids>>>()
+          .add<vtab_module<all_thread_ids>>()
           .add<vtab_module<tvt_no_update<all_thread_opids>>>();
 
 }  // namespace

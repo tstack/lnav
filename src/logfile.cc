@@ -4922,21 +4922,6 @@ logfile::set_logline_opid(uint32_t line_number, string_fragment opid)
 }
 
 void
-logfile::set_opid_description(string_fragment opid, string_fragment desc)
-{
-    ID_EDITS += 1;
-    auto opid_guard = this->lf_opids.writeAccess();
-
-    auto opid_iter = opid_guard->los_opid_ranges.find(opid);
-    if (opid_iter == opid_guard->los_opid_ranges.end()) {
-        return;
-    }
-    opid_iter->second.otr_description.lod_index = std::nullopt;
-    opid_iter->second.otr_description.lod_elements.clear();
-    opid_iter->second.otr_description.lod_elements.insert(0, desc.to_string());
-}
-
-void
 logfile::clear_logline_opid(uint32_t line_number)
 {
     ID_EDITS += 1;

@@ -415,6 +415,21 @@ SQLite Changes:
   when log2src finds a statement, so navigating to a
   breakpoint and clicking its marker still work after
   adding source paths.
+* Operations and threads can now be given a nickname with
+  the `:name-opid` and `:name-thread` commands, which act on
+  the focused message in the LOG view or the focused row in
+  the TIMELINE view, or by setting the new `nickname` column
+  in the `all_opids` and `all_thread_ids` tables.  The
+  `:clear-opid-name` and `:clear-thread-name` commands
+  remove them.  The TIMELINE view shows them after the ID,
+  where they can be searched for and filtered on.
+  In the LOG view, they are shown in the breadcrumb bar and
+  the message details, and the operation and thread crumbs
+  can be searched by nickname.  Nicknames, and the
+  descriptions set in `all_opids`, are saved in the session
+  and included in the output of `:export-session-to`.
+  Setting a description to `NULL` goes back to the one from
+  the log.
 * The hidden `stmt_fingerprint` column in `all_opids`,
   `all_thread_ids`, and `all_thread_opids` identifies the
   distinct statements logged by an operation, a thread, or
@@ -619,6 +634,9 @@ Deprecations:
 Bug Fixes:
 * The PRETTY view only showed the first line of a message
   if the top row of the LOG view was in the middle of it.
+* Typing the whole value for a breadcrumb, like a pasted
+  operation ID, and pressing Enter did nothing if it was
+  the only match.
 * Bookmarks in the TEXT view should be more stable.
   The marks now include a reference to the nearest
   anchor (e.g. header in Markdown) and use it as a

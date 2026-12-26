@@ -152,9 +152,10 @@ breadcrumb_curses::reload_data()
     std::optional<size_t> selected_value;
     this->bc_similar_values = this->bc_possible_values
         | lnav::itertools::similar_to(
-                                  [](const auto& elem) { return elem.p_key; },
+                                  [](const auto& elem) { return elem.search_value(); },
                                   this->bc_current_search,
-                                  128)
+                                  128,
+                                  lnav::itertools::sole_exact_match_t::keep)
         | lnav::itertools::sort_with(breadcrumb::possibility::sort_cmp);
     for (auto& al : this->bc_similar_values) {
         al.p_display_value.highlight_fuzzy_matches(this->bc_current_search);
@@ -173,7 +174,17 @@ breadcrumb_curses::reload_data()
             selected_value = std::distance(this->bc_similar_values.begin(),
                                            found_poss_opt.value());
         } else if (!this->bc_current_search.empty()) {
-            selected_value = 0;
+            // The ones with a nickname are listed first, so the value that
+            // was typed in full might not be at the top.
+            auto exact_opt = this->bc_similar_values
+                | lnav::itertools::find_if([this](const auto& elem) {
+                                 return elem.p_key == this->bc_current_search;
+                             });
+
+            selected_value = exact_opt
+                ? std::distance(this->bc_similar_values.begin(),
+                                exact_opt.value())
+                : 0;
         }
     }
 

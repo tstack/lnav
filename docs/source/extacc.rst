@@ -206,7 +206,8 @@ The following routes are available:
     are marked or unmarked, by a hotkey, a command, SQL, or a session being
     restored, and :code:`view_states/notes`, which changes when a message's
     comment, tags, or annotations change, the same ways, or when a format
-    tags newly loaded messages.  The :code:`log_index_seq` field is the :code:`log_index.seq`
+    tags newly loaded messages, or when the nickname or description of an
+    operation or thread changes.  The :code:`log_index_seq` field is the :code:`log_index.seq`
     from the previous response.
   * :code:`background_tasks` - A list of background task progress updates.
   * :code:`log_index` - What changed in the LOG view's index since the

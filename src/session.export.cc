@@ -34,6 +34,7 @@
 #include "bound_tags.hh"
 #include "lnav.hh"
 #include "log_vtab_impl.hh"
+#include "session_data.hh"
 #include "sqlitepp.client.hh"
 #include "sqlitepp.hh"
 #include "textview_curses.hh"
@@ -191,6 +192,26 @@ replace_home_dir(std::string path)
     return path;
 }
 
+/**
+ * [str] as a SQL string on a single line: the script would read a line in it
+ * that starts with a ':' or ';' as a command.
+ */
+static std::string
+quote_line(const std::string& str)
+{
+    std::string retval = sqlitepp::quote(str).in();
+
+    for (size_t pos = 0; (pos = retval.find_first_of("\r\n", pos))
+         != std::string::npos;)
+    {
+        const std::string repl = retval[pos] == '\n' ? "' || char(10) || '"
+                                                    : "' || char(13) || '";
+        retval.replace(pos, 1, repl);
+        pos += repl.size();
+    }
+    return retval;
+}
+
 Result<void, lnav::console::user_message>
 export_to(FILE* file)
 {
@@ -272,6 +293,13 @@ SELECT content_id, format, time_offset FROM lnav_file
 # files in the session.
 
 ;SELECT total_changes() AS before_file_changes
+)";
+
+    static const char* ID_HEADER = R"(
+
+# The following SQL statements will restore the nicknames and
+# descriptions given to operations and threads.
+
 )";
 
     static const char* FIELD_HEADER = R"(
@@ -505,6 +533,39 @@ SELECT content_id, format, time_offset FROM lnav_file
     if (file_count > 0) {
         fmt::print(file, FMT_STRING(FILE_FOOTER), file_count);
     }
+
+    auto id_count = 0;
+    const auto export_ids = [file, &id_count](const id_state_map& states,
+                                              const char* table,
+                                              const char* id_column) {
+        for (const auto& [id, state] : states) {
+            if (state.empty()) {
+                continue;
+            }
+            if (id_count == 0) {
+                fmt::print(file, FMT_STRING("{}"), ID_HEADER);
+            }
+            id_count += 1;
+
+            std::vector<std::string> sets;
+            if (state.has_nickname()) {
+                sets.emplace_back("nickname = "
+                                  + quote_line(state.is_nickname.value()));
+            }
+            if (state.has_description()) {
+                sets.emplace_back("description = "
+                                  + quote_line(state.is_description.value()));
+            }
+            fmt::print(file,
+                       FMT_STRING(";UPDATE {} SET {} WHERE {} = {}\n"),
+                       table,
+                       fmt::join(sets, ", "),
+                       id_column,
+                       quote_line(id));
+        }
+    };
+    export_ids(session_data.sd_opid_states, "all_opids", "opid");
+    export_ids(session_data.sd_thread_states, "all_thread_ids", "thread_id");
 
     for (auto view_index : {LNV_LOG, LNV_TEXT}) {
         auto& tc = lnav_data.ld_views[view_index];

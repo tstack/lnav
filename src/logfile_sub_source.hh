@@ -884,7 +884,8 @@ public:
     /**
      * Changes whenever a message's notes (comment, tags, annotations) change:
      * set_line_meta_changed(), by a command, SQL, or a session being
-     * restored, or a format's tag on newly indexed lines.  External clients
+     * restored, or a format's tag on newly indexed lines.  Also when the
+     * nickname or description of an operation or thread does.  External clients
      * get it through /api/poll so they can re-read them.
      */
     uint64_t lss_notes_seq{0};

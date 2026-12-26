@@ -474,6 +474,21 @@ TEST_CASE("data_scanner quote3")
     }
 }
 
+TEST_CASE("similar_to with an exact match")
+{
+    using lnav::itertools::similar_to;
+    using lnav::itertools::sole_exact_match_t;
+
+    const std::vector<std::string> ids = {"499b440", "55a419df"};
+    auto self = [](const auto& elem) { return elem; };
+
+    // There is nothing left to complete.
+    CHECK((ids | similar_to(self, "499b440", 5)).empty());
+    // But, it can still be picked from a list, like the breadcrumb's.
+    CHECK((ids | similar_to(self, "499b440", 5, sole_exact_match_t::keep))
+          == std::vector<std::string>{"499b440"});
+}
+
 TEST_CASE("possibility_collector")
 {
     auto keys_of = [](const std::vector<breadcrumb::possibility>& poss) {
@@ -545,6 +560,35 @@ TEST_CASE("possibility_collector")
         std::sort(expected_scores.begin(), expected_scores.end());
         std::sort(actual_scores.begin(), actual_scores.end());
         CHECK(actual_scores == expected_scores);
+    }
+
+    SUBCASE("a nickname is matched along with the key")
+    {
+        for (const auto& search : {"bad guy"_frag, "guy"_frag, "thread-8"_frag})
+        {
+            breadcrumb::possibility_collector pc(search);
+
+            pc.add_named("thread-8"_frag, "bad guy", attr_line_t("shown"));
+            pc.add("thread-7"_frag);
+            pc.add("thread-8"_frag);
+            auto actual = pc.release();
+            REQUIRE(actual.size() == 1);
+            CHECK(actual[0].p_key == "thread-8");
+            CHECK(actual[0].p_display_value.get_string() == "shown");
+            CHECK(actual[0].search_value() == "bad guy thread-8");
+        }
+    }
+
+    SUBCASE("named keys sort first")
+    {
+        breadcrumb::possibility_collector pc(string_fragment{});
+
+        pc.add_named("b"_frag, "bad guy", attr_line_t("shown"));
+        pc.add("a"_frag);
+        auto actual = pc.release();
+        std::sort(
+            actual.begin(), actual.end(), breadcrumb::possibility::sort_cmp);
+        CHECK(keys_of(actual) == std::vector<std::string>{"b", "a"});
     }
 
     SUBCASE("no matches")
