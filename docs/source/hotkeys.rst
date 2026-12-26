@@ -58,6 +58,10 @@ The majority of these hotkeys should be available in all views.
      -
      -
      - Up by half a page
+   * - :kbd:`]`
+     - :kbd:`[`
+     -
+     - Down/up by a tenth of the content height.
    * - :kbd:`9`
      - :kbd:`(`
      -
