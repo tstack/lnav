@@ -1095,7 +1095,11 @@ logfile_sub_source::text_attrs_for_line(textview_curses& lv,
         this->lss_token_al.al_attrs.emplace_back(lr, VC_STYLE.value(attrs));
     }
 
-    if (this->lss_token_line->get_msg_level() == log_level_t::LEVEL_INVALID) {
+    static const auto& cfg
+        = injector::get<const logfile_sub_source_ns::config&>();
+    if (cfg.c_show_invalid_warnings
+        && this->lss_token_line->get_msg_level() == log_level_t::LEVEL_INVALID)
+    {
         this->lss_token_al.al_attrs.emplace_back(
             line_range{0, -1}, VC_ROLE.value(role_t::VCR_INVALID_MSG));
     }

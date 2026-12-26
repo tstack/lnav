@@ -47,6 +47,7 @@
 #include "log_format_ext.hh"
 #include "log_search_table.hh"
 #include "log_vtab_impl.hh"
+#include "logfile_sub_source.cfg.hh"
 #include "logline_window.hh"
 #include "md2attr_line.hh"
 #include "metric_names.hh"
@@ -284,13 +285,11 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
     auto file = lss.find(cl);
     auto ll = file->begin() + cl;
     auto format = file->get_format();
-    bool display = false;
-
-    if (ll->is_time_skewed()
-        || ll->get_msg_level() == log_level_t::LEVEL_INVALID || ll->has_ansi())
-    {
-        display = true;
-    }
+    static const auto& cfg
+        = injector::get<const logfile_sub_source_ns::config&>();
+    const auto show_invalid
+        = cfg.c_show_invalid_warnings && ll->get_msg_level() == LEVEL_INVALID;
+    bool display = ll->is_time_skewed() || show_invalid || ll->has_ansi();
     if (!this->fos_contexts.empty()) {
         display = display || this->fos_contexts.top().c_show;
     }
@@ -335,7 +334,7 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
         return;
     }
 
-    if (ll->get_msg_level() == LEVEL_INVALID) {
+    if (show_invalid) {
         for (const auto& sattr : this->fos_log_helper.ldh_attr_line.al_attrs) {
             if (sattr.sa_type != &SA_INVALID) {
                 continue;

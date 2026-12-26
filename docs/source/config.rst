@@ -86,6 +86,8 @@ your liking.  The options can be changed using the :code:`:config` command.
 
 .. jsonschema:: ../schemas/config-v1.schema.json#/properties/ui/properties/views/properties/log/properties/time-column
 
+.. jsonschema:: ../schemas/config-v1.schema.json#/properties/ui/properties/views/properties/log/properties/show-invalid-warnings
+
 .. _config_db_hide_null_columns:
 
 .. jsonschema:: ../schemas/config-v1.schema.json#/properties/ui/properties/views/properties/db/properties/hide-null-columns
