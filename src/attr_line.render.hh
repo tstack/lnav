@@ -94,6 +94,11 @@ struct styled_run {
     /** The source location the run shows (SA_SRC_LOC_VALUE), or nullptr. */
     const std::string* sr_src{nullptr};
     /**
+     * The named searches that matched the run (SA_SEARCH_MATCH), sorted and
+     * without duplicates.
+     */
+    std::vector<std::string> sr_searches;
+    /**
      * Notes from the attributes that are not drawn, like the file a line
      * came from, but only the ones that do not cover the whole line.  Those
      * are returned by line_notes() instead.

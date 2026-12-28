@@ -27,9 +27,12 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
+
 #include <assert.h>
 #include <map>
 #include <set>
+#include <tuple>
 #include <vector>
 
 #include <stdio.h>
@@ -121,6 +124,20 @@ private:
     bool mws_done{false};
 };
 
+/** A source that takes several requests to get through. */
+class my_big_source : public grep_proc_source<vis_line_t> {
+public:
+    static constexpr int STEP = 100;
+
+    std::optional<line_info> grep_value_for_line(vis_line_t line_number,
+                                                 string& value_out) override
+    {
+        value_out = (line_number % STEP) == 0 ? "foobar" : "nothing here";
+
+        return line_info{};
+    }
+};
+
 class my_sleeper_source : public grep_proc_source<vis_line_t> {
     std::optional<line_info> grep_value_for_line(vis_line_t line_number,
                                                  string& value_out) override
@@ -141,6 +158,14 @@ public:
         this->ms_begin_starts.push_back(start);
     }
 
+    void grep_reset(grep_proc<vis_line_t>& gp,
+                    vis_line_t start,
+                    vis_line_t stop,
+                    grep_pattern_mask_t patterns) override
+    {
+        this->ms_resets.emplace_back(start, stop, patterns);
+    }
+
     void grep_match(grep_proc<vis_line_t>& gp,
                     vis_line_t line,
                     grep_pattern_mask_t patterns) override
@@ -159,6 +184,8 @@ public:
     }
 
     std::vector<vis_line_t> ms_begin_starts;
+    std::vector<std::tuple<vis_line_t, vis_line_t, grep_pattern_mask_t>>
+        ms_resets;
     std::set<int> ms_matches;
     std::map<grep_pattern_mask_t, std::set<int>> ms_matches_for_pattern;
     int ms_outstanding{0};
@@ -330,6 +357,168 @@ main(int argc, char* argv[])
             retval = EXIT_FAILURE;
         }
         assert(msink.ms_outstanding == 0);
+    }
+
+    {
+        // Asking again for some of the lines in a waiting request only drops
+        // the results for those lines.  The rest can have results from another
+        // proc that isn't going to search them again.  An added pattern is
+        // searched for in the whole request.
+        my_source ms;
+        my_sink msink;
+        grep_proc<vis_line_t> gp(code, ms, psuperv);
+        const auto first_pattern = grep_pattern_bit(0);
+        const auto second_pattern = gp.set_pattern(1, code);
+
+        gp.set_sink(&msink);
+        gp.queue_request(0_vl, vis_line_t(MS_LINE_COUNT), first_pattern);
+        msink.ms_resets.clear();
+        gp.queue_request(4_vl, 5_vl, first_pattern);
+        assert(msink.ms_resets.size() == 1);
+        assert(msink.ms_resets[0] == std::make_tuple(4_vl, 5_vl, first_pattern));
+
+        msink.ms_resets.clear();
+        gp.queue_request(4_vl, 5_vl, first_pattern | second_pattern);
+        assert(msink.ms_resets.size() == 2);
+        assert(msink.ms_resets[0]
+               == std::make_tuple(
+                   0_vl, vis_line_t(MS_LINE_COUNT), second_pattern));
+        assert(msink.ms_resets[1] == std::make_tuple(4_vl, 5_vl, first_pattern));
+
+        gp.start();
+        looper(gp, msink);
+        assert(msink.ms_outstanding == 0);
+    }
+
+    {
+        // The unfinished requests say what is left to do, under IDs that last
+        // until the work is done.
+        static constexpr int CHUNK = 100'000;
+        static constexpr int LINES = CHUNK * 3;
+
+        my_big_source ms;
+        my_sink msink;
+        grep_proc<vis_line_t> gp(code, ms, psuperv);
+        auto second_pattern = gp.set_pattern(1, code);
+
+        gp.set_sink(&msink);
+        gp.queue_request(0_vl, vis_line_t(LINES), grep_pattern_bit(0));
+
+        auto queued = gp.unfinished_requests(grep_pattern_bit(0));
+        assert(queued.size() == 3);
+        for (size_t lpc = 0; lpc < queued.size(); lpc++) {
+            assert(queued[lpc].r_start == vis_line_t(lpc * CHUNK));
+            assert(queued[lpc].r_stop == vis_line_t((lpc + 1) * CHUNK));
+            assert(queued[lpc].r_searched == 0_vl);
+            assert(lpc == 0 || queued[lpc].r_id > queued[lpc - 1].r_id);
+        }
+        assert(gp.unfinished_requests(second_pattern).empty());
+
+        gp.start();
+        assert(gp.unfinished_requests(grep_pattern_bit(0)).size() == 3);
+
+        // Whatever order the children get through their lines in, everything
+        // outside of what is reported as left has to have been matched.
+        auto check_searched = [&](auto& proc) {
+            auto left = proc.unfinished_requests(grep_pattern_bit(0));
+
+            for (int line = 0; line < LINES; line += my_big_source::STEP) {
+                auto is_left
+                    = std::any_of(left.begin(), left.end(), [line](auto& req) {
+                          return req.r_start + req.r_searched <= line
+                              && line < req.r_stop;
+                      });
+                if (!is_left && msink.ms_matches.count(line) == 0) {
+                    fprintf(stderr,
+                            "error: line %d counts as searched, but its match "
+                            "was not reported\n",
+                            line);
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto poll_once = [&gp]() {
+            vector<struct pollfd> pollfds;
+
+            gp.update_poll_set(pollfds);
+            if (!pollfds.empty()) {
+                poll(&pollfds[0], pollfds.size(), -1);
+                gp.check_poll_set(pollfds);
+            }
+        };
+        auto searched_lines = [&gp]() {
+            auto retval = LINES;
+            for (const auto& req : gp.unfinished_requests(grep_pattern_bit(0)))
+            {
+                retval -= (int) (req.r_stop - req.r_start - req.r_searched);
+            }
+            return retval;
+        };
+
+        auto last_searched = searched_lines();
+        while (last_searched == 0) {
+            poll_once();
+            last_searched = searched_lines();
+        }
+        assert(check_searched(gp));
+
+        // Dropping another pattern kills the children.  The requests go on
+        // under their old IDs, from where they were.
+        const auto before = gp.unfinished_requests(grep_pattern_bit(0));
+        gp.invalidate(second_pattern);
+        const auto after = gp.unfinished_requests(grep_pattern_bit(0));
+        assert(after.size() == before.size());
+        for (const auto& req : after) {
+            assert(std::any_of(
+                before.begin(), before.end(), [&req](const auto& prev) {
+                    return prev.r_id == req.r_id
+                        && prev.r_searched == req.r_searched;
+                }));
+        }
+
+        // New work has a higher ID than anything asked for before it.
+        gp.queue_request(
+            vis_line_t(LINES), vis_line_t(LINES + 10), grep_pattern_bit(0));
+        for (const auto& req : gp.unfinished_requests(grep_pattern_bit(0))) {
+            assert(req.r_start < LINES ? req.r_id <= queued.back().r_id
+                                       : req.r_id > queued.back().r_id);
+        }
+
+        while (!gp.unfinished_requests(grep_pattern_bit(0)).empty()) {
+            poll_once();
+            assert(check_searched(gp));
+        }
+        looper(gp, msink);
+        assert(msink.ms_outstanding == 0);
+        assert(msink.ms_ended == 4);
+    }
+
+    {
+        // Work that is folded into a newer request on its way back to the
+        // queue leaves its older ID there.
+        my_source ms;
+        my_sink msink;
+        grep_proc<vis_line_t> gp(code, ms, psuperv);
+        auto second_pattern = gp.set_pattern(1, code);
+
+        gp.set_sink(&msink);
+        gp.queue_request(5_vl, 10_vl, grep_pattern_bit(0));
+        const auto old_id
+            = gp.unfinished_requests(grep_pattern_bit(0))[0].r_id;
+        gp.start();
+        gp.queue_request(0_vl, vis_line_t(MS_LINE_COUNT), second_pattern);
+        assert(gp.unfinished_requests(second_pattern)[0].r_id > old_id);
+
+        gp.set_pattern(2, code);
+        gp.invalidate(grep_pattern_bit(2));
+        const auto merged = gp.unfinished_requests(grep_pattern_bit(0));
+        assert(merged.size() == 1);
+        assert(merged[0].r_id == old_id);
+        assert(merged[0].r_start == 0_vl);
+        looper(gp, msink);
+        assert(msink.ms_outstanding == 0);
+        assert(gp.unfinished_requests(~0U).empty());
     }
 
     {

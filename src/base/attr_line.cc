@@ -731,6 +731,19 @@ attr_line_t::apply_hide(bool enabled)
                 if (attr.sa_type == &VC_STYLE && lr.contains(attr.sa_range)) {
                     attr.sa_type = &SA_REMOVED;
                 }
+                // A match with any of the hidden text covers the whole icon.
+                if (attr.sa_type == &SA_SEARCH_MATCH
+                    && lr.intersects(attr.sa_range))
+                {
+                    auto& match_lr = attr.sa_range;
+
+                    match_lr.lr_start = lr.contains(match_lr.lr_start)
+                        ? lr.lr_start
+                        : match_lr.lr_start;
+                    if (match_lr.lr_end != -1) {
+                        match_lr.lr_end = std::max(match_lr.lr_end, lr.lr_end);
+                    }
+                }
             });
 
             this->al_string.replace(lr.lr_start, lr.length(), "\xE2\x8B\xAE");

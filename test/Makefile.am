@@ -743,7 +743,11 @@ DISTCLEANFILES = \
 	capture.btsnoop \
 	ext_access_*.status \
 	ext_access_page.html \
+	ext_access_live.log \
+	ext_access_live_a.log \
+	ext_access_live_b.log \
 	ext_access_scan.json \
+	named_search_unfinished.lnav \
 	ext_access_theme.css \
 	ext_access_hide.lnav \
 	ext_access_echo_file.lnav \

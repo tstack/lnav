@@ -71,6 +71,12 @@ struct instance_info {
     /** The raw API key, before Base64 encoding. */
     std::string ii_api_key;
     std::string ii_name;
+    /**
+     * When the instance was first registered, in seconds since the epoch.
+     * Set by register_instance() and kept when the server is restarted, so
+     * that, with the PID, it identifies this run of lnav.
+     */
+    int64_t ii_started{0};
 };
 
 /**

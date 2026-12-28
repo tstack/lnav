@@ -1737,7 +1737,11 @@ CREATE TABLE lnav_db.lnav_view_searches (
     enabled   INTEGER,   -- Indicates whether this search is enabled or disabled.
     name      TEXT,      -- The name of the search.
     pattern   TEXT,      -- The regular expression being searched for.
-    hits      INTEGER    -- The number of lines that matched this search.
+    hits      INTEGER,   -- The number of lines that matched this search.
+    requests  TEXT,      -- A JSON object with the ranges of lines that are left to search, by request ID. Each has the "start" and "stop" line numbers and how many of the lines have been "searched". It is empty when the search is up-to-date.
+    generation INTEGER,  -- Incremented when lines need to be searched again since they changed, like after filtering, but not when lines are added to the end.
+    first_line INTEGER,  -- The first line in the view that matched this search, or NULL if there are no hits.
+    last_line INTEGER    -- The last line in the view that matched this search, or NULL if there are no hits.
 );
 )";
 
@@ -1766,6 +1770,48 @@ CREATE TABLE lnav_db.lnav_view_searches (
                     ctx,
                     (int64_t) tc.search_matches_for_slot(ns.ns_slot).size());
                 break;
+            case 5: {
+                yajlpp_gen gen;
+
+                yajl_gen_config(gen, yajl_gen_beautify, false);
+                {
+                    yajlpp_map reqs(gen);
+
+                    for (const auto& req :
+                         tc.unfinished_search_requests(ns.ns_slot))
+                    {
+                        reqs.gen(fmt::to_string(req.r_id));
+
+                        yajlpp_map req_map(gen);
+                        req_map.gen("start");
+                        req_map.gen((int64_t) req.r_start);
+                        req_map.gen("stop");
+                        req_map.gen((int64_t) req.r_stop);
+                        req_map.gen("searched");
+                        req_map.gen((int64_t) req.r_searched);
+                    }
+                }
+                to_sqlite(ctx, gen.to_string_fragment());
+                sqlite3_result_subtype(ctx, JSON_SUBTYPE);
+                break;
+            }
+            case 6:
+                to_sqlite(ctx, (int64_t) tc.get_search_generation());
+                break;
+            case 7:
+            case 8: {
+                const auto& hits
+                    = tc.search_matches_for_slot(ns.ns_slot).bv_tree;
+
+                if (hits.empty()) {
+                    sqlite3_result_null(ctx);
+                } else {
+                    to_sqlite(ctx,
+                              (int64_t) (col == 7 ? *hits.begin()
+                                                  : *hits.rbegin()));
+                }
+                break;
+            }
         }
 
         return SQLITE_OK;
@@ -1777,7 +1823,11 @@ CREATE TABLE lnav_db.lnav_view_searches (
                    std::optional<bool> enabled,
                    const char* name,
                    const char* pattern,
-                   std::optional<int64_t> hits)
+                   std::optional<int64_t> hits,
+                   const char* requests,
+                   std::optional<int64_t> generation,
+                   std::optional<int64_t> first_line,
+                   std::optional<int64_t> last_line)
     {
         auto& tc = lnav_data.ld_views[view_index];
 
@@ -1824,7 +1874,11 @@ CREATE TABLE lnav_db.lnav_view_searches (
                    std::optional<bool> enabled,
                    const char* new_name,
                    const char* new_pattern,
-                   std::optional<int64_t> hits)
+                   std::optional<int64_t> hits,
+                   const char* requests,
+                   std::optional<int64_t> generation,
+                   std::optional<int64_t> first_line,
+                   std::optional<int64_t> last_line)
     {
         auto view_index = lnav_view_t(rowid >> 32);
         size_t slot = rowid & 0xffffffffLL;
@@ -2037,6 +2091,8 @@ struct view_lines_options {
     bool vlo_pretty{false};
     /** Keep what is drawn to the left of a log message's text ("margin"). */
     bool vlo_margin{true};
+    /** Mark the text that the view's named searches matched ("searches"). */
+    bool vlo_searches{false};
 };
 
 const typed_json_path_container<view_lines_options>&
@@ -2076,6 +2132,13 @@ get_view_lines_options_handlers()
                 "message's text: the bar that groups a file's lines and, "
                 "as the screen draws them, the file-name and time columns")
             .for_field(&view_lines_options::vlo_margin),
+        yajlpp::property_handler("searches")
+            .with_description(
+                "Mark the text that each of the view's named searches "
+                "matched, including the disabled ones, with a "
+                "data-lnav-search attribute in the 'html' format that has "
+                "the names of the searches, separated by spaces")
+            .for_field(&view_lines_options::vlo_searches),
     };
 
     return retval;
@@ -2154,7 +2217,7 @@ CREATE TABLE lnav_db.lnav_view_lines (
     first_line INTEGER HIDDEN,
     last_line INTEGER HIDDEN,
     format TEXT HIDDEN,     -- 'ansi', 'html', or 'text'.
-    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it; "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out; "margin" false leaves out what is drawn to the left of a log message's text, like the bar that groups a file's lines.
+    options TEXT HIDDEN     -- A JSON object: "display" is 'default' to render the lines with the view's display options at their defaults or 'screen' as the screen draws them; "meta" true adds the lines drawn under each line about it; "pretty" true renders a whole log message, in the row for its first line, as the PRETTY view lays it out; "margin" false leaves out what is drawn to the left of a log message's text, like the bar that groups a file's lines; "searches" true marks the text that the view's named searches matched with their names in the 'html' format.
 );
 )";
 
@@ -2218,8 +2281,15 @@ CREATE TABLE lnav_db.lnav_view_lines (
                                 this->c_options.vlo_display
                                     == view_lines_display::screen,
                                 this->c_format != view_lines_format::html,
+                                this->c_options.vlo_searches,
                             },
                             this->c_meta);
+                    }
+                    if (this->c_options.vlo_searches) {
+                        // Comments and tags are searched as well.
+                        for (auto& al : this->c_meta) {
+                            this->c_tc->mark_meta_search_matches(al);
+                        }
                     }
                     if (!this->c_options.vlo_margin) {
                         for (auto& al : this->c_meta) {
@@ -2309,8 +2379,13 @@ CREATE TABLE lnav_db.lnav_view_lines (
                 this->c_batch.clear();
                 this->c_batch.resize(count);
                 this->c_batch_start = this->c_line;
-                const text_sub_source::line_flags_t flags
-                    = this->c_options.vlo_pretty ? text_sub_source::RF_FULL : 0;
+                text_sub_source::line_flags_t flags = 0;
+                if (this->c_options.vlo_pretty) {
+                    flags |= text_sub_source::RF_FULL;
+                }
+                if (this->c_options.vlo_searches) {
+                    flags |= text_sub_source::RF_MARK_SEARCHES;
+                }
                 if (this->c_options.vlo_display == view_lines_display::screen)
                 {
                     this->c_tc->textview_value_for_rows(
@@ -2679,9 +2754,14 @@ CREATE VIEW lnav_db.lnav_view_filters_and_stats AS
                             "columns.  The time column replaces the "
                             "message's own timestamp and level, so they are "
                             "left out with it.  "
+                            "\"searches\" true marks the text that the "
+                            "view's named searches matched, whether they are "
+                            "enabled or not, with a data-lnav-search "
+                            "attribute in the 'html' format that has the "
+                            "names of the searches, separated by spaces.  "
                             "Defaults to {\"display\": \"default\", "
                             "\"meta\": false, \"pretty\": false, "
-                            "\"margin\": true}."}
+                            "\"margin\": true, \"searches\": false}."}
                       .optional())
               .with_result({"line",
                             "The number of the line in the view, or NULL for "

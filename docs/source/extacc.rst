@@ -55,6 +55,9 @@ started in the current directory, or the closest one beneath it:
 
 The :code:`GET /api/version` response also includes the :code:`name` and
 :code:`cwd` so a client can check that it reached the instance it expected.
+The :code:`pid` and :code:`started` values in the response are the same as the
+ones in the discovery file.  Taken together, they identify one run of lnav, so
+a client that uses a fixed port can tell when a different lnav is answering.
 
 Authentication
 --------------
@@ -207,7 +210,12 @@ The following routes are available:
     restored, and :code:`view_states/notes`, which changes when a message's
     comment, tags, or annotations change, the same ways, or when a format
     tags newly loaded messages, or when the nickname or description of an
-    operation or thread changes.  The :code:`log_index_seq` field is the :code:`log_index.seq`
+    operation or thread changes, and :code:`view_states/searches`, which
+    changes when a named search in the LOG view is created, deleted, enabled,
+    or disabled, when the hits of an enabled one change, or when the enabled
+    ones are done searching, even if there were no new hits.  While lines are
+    being searched, changes to the hits are reported at most once a second.
+    The :code:`log_index_seq` field is the :code:`log_index.seq`
     from the previous response.
   * :code:`background_tasks` - A list of background task progress updates.
   * :code:`log_index` - What changed in the LOG view's index since the
@@ -339,6 +347,12 @@ The following routes are available:
   like an IDE, can find and open the file itself.  When the path is a file on
   this machine, the element also has an :code:`href` with a :code:`file://`
   link to that line.
+
+  With the :code:`searches` option, the text that a view's named searches
+  matched is in :code:`<span data-lnav-search="...">` elements.  The attribute
+  has the names of the searches, separated by spaces, including the ones that
+  are disabled.  A match can be split over several elements when parts of it
+  are styled differently.
 
 .. note::
 

@@ -172,14 +172,14 @@ log_search_table::next(log_cursor& lc, logfile_sub_source& lss)
         }
 
         this->lst_attrs_cache.clear();
-        this->lst_line_values_cache.lvv_values.clear();
+        this->lst_line_values_cache.clear();
         this->lst_remaining.clear();
         this->lst_match_index = -1;
         return false;
     }
 
     this->lst_attrs_cache.clear();
-    this->lst_line_values_cache.lvv_values.clear();
+    this->lst_line_values_cache.clear();
     this->lst_match_index = -1;
 
     if (lc.is_eof()) {
@@ -204,9 +204,13 @@ log_search_table::next(log_cursor& lc, logfile_sub_source& lss)
     }
 
     auto& sbr = this->lst_line_values_cache.lvv_sbr;
-    lf->read_full_message(lf_iter,
-                          sbr,
-                          logfile::read_message_options::erasing_ansi());
+    auto read_opts = logfile::read_message_options::erasing_ansi();
+    if (lc.lc_direction < 0) {
+        // Otherwise, each message is read along with the block after it, which
+        // is of no use for the next one.
+        read_opts.rmo_direction = line_buffer::scan_direction::backward;
+    }
+    lf->read_full_message(lf_iter, sbr, read_opts);
 
     // Annotating a structured message replaces the buffer with its rendered
     // form, and that is the text the regex has to match.  A plain text
@@ -253,6 +257,20 @@ log_search_table::extract(const log_cursor::extract_context& ec,
     auto& line = values.lvv_sbr;
     if (this->lst_format != nullptr) {
         values = this->lst_line_values_cache;
+    } else {
+        // The common columns, like log_opid, are read from these.
+        const auto& msg_values = this->lst_line_values_cache;
+
+        values.lvv_thread_id_value
+            = to_owned(msg_values.lvv_thread_id_value, values.lvv_allocator);
+        values.lvv_opid_value
+            = to_owned(msg_values.lvv_opid_value, values.lvv_allocator);
+        values.lvv_opid_provenance = msg_values.lvv_opid_provenance;
+        values.lvv_src_file_value
+            = to_owned(msg_values.lvv_src_file_value, values.lvv_allocator);
+        values.lvv_src_line_value
+            = to_owned(msg_values.lvv_src_line_value, values.lvv_allocator);
+        values.lvv_duration_value = msg_values.lvv_duration_value;
     }
     auto curr_col = this->lst_format_column_count;
     values.lvv_values.emplace_back(this->lst_column_metas[curr_col],
@@ -342,6 +360,27 @@ log_search_table::get_primary_keys(std::vector<std::string>& keys_out) const
     keys_out.emplace_back("match_index");
 }
 
+/**
+ * All of the lines in a message have the same time, but they are not always in
+ * consecutive rows since lines from other files with that time can be between
+ * them.
+ *
+ * @return The first row with the same time as the given one.  A message with a
+ * line at or after the given row cannot start before it.
+ */
+static vis_line_t
+first_row_with_time_of(logfile_sub_source& lss, vis_line_t vl)
+{
+    auto cl = lss.at(vl);
+    const auto* lf = lss.find_file_ptr(cl);
+
+    if (lf == nullptr) {
+        return vl;
+    }
+    const auto row_opt = lss.find_from_time((lf->begin() + cl)->get_timeval());
+    return std::min(vl, row_opt.value_or(vl));
+}
+
 void
 log_search_table::filter(log_cursor& lc, logfile_sub_source& lss)
 {
@@ -369,7 +408,20 @@ log_search_table::filter(log_cursor& lc, logfile_sub_source& lss)
         this->lst_mismatch_bitmap
             = auto_buffer::alloc_bitmap(lss.text_line_count());
         this->lst_index_generation = lss.lss_index_generation;
+        this->lst_checked_lines = 0;
     }
+
+    const auto line_count = lss.text_line_count();
+    if (this->lst_checked_lines > 0 && this->lst_checked_lines < line_count) {
+        // The lines added since the last query can continue a message that was
+        // at the end of its file then, so it has to be looked at again.
+        const auto checked = vis_line_t(this->lst_checked_lines);
+        for (auto vl = first_row_with_time_of(lss, checked); vl < checked; ++vl)
+        {
+            this->lst_mismatch_bitmap.clear_bit(vl);
+        }
+    }
+    this->lst_checked_lines = line_count;
 
     if (this->lst_mismatch_bitmap.bitmap_size() < lss.text_line_count()) {
         this->lst_mismatch_bitmap.expand_bitmap_to(lss.text_line_count());
@@ -380,8 +432,7 @@ log_search_table::filter(log_cursor& lc, logfile_sub_source& lss)
     if (!lc.lc_indexed_lines.empty()
         && lc.lc_indexed_lines_range.contains(lc.lc_curr_line))
     {
-        lc.lc_curr_line = lc.lc_indexed_lines.back();
-        lc.lc_indexed_lines.pop_back();
+        lc.take_indexed_line(lc.lc_curr_line);
     }
 }
 
@@ -401,23 +452,9 @@ log_search_table::drive_from_named_search(log_cursor& lc,
         return;
     }
 
-    if (lc.lc_direction <= 0) {
-        log_debug("%s: not using named search hits, scan is in reverse",
-                  this->vi_name.c_str());
-        return;
-    }
-
     auto* tc = lss.get_view();
     if (tc == nullptr) {
         log_debug("%s: not using named search hits, no view",
-                  this->vi_name.c_str());
-        return;
-    }
-
-    if (tc->is_searching()) {
-        // The hits are still being collected, so falling back to the scan is
-        // the only way to get a complete answer.
-        log_debug("%s: not using named search hits, search in progress",
                   this->vi_name.c_str());
         return;
     }
@@ -429,58 +466,154 @@ log_search_table::drive_from_named_search(log_cursor& lc,
         return;
     }
 
-    // The hits are kept in a tree, so seek to the first one in the range
-    // rather than walking past the ones before it.
-    const auto& matches = tc->search_matches_for_slot(ns->ns_slot);
-    const auto hit_range = matches.equal_range(lc.lc_curr_line, lc.lc_end_line);
-
-    std::vector<vis_line_t> msg_lines;
-    std::optional<vis_line_t> prev_hit;
-    for (auto iter = hit_range.first; iter != hit_range.second; ++iter) {
-        const auto vl = *iter;
-
-        // The hit can be on a continuation line, so walk back to the start
-        // of the message that owns it.  next() only does its work on the
-        // first line of a message.  The hits are in ascending order, so
-        // reaching the previous hit means this one is in the same message
-        // and the walk for that hit already found where it starts.
-        auto msg_line = vl;
-        while (msg_line > 0_vl) {
-            if (prev_hit && msg_line == prev_hit.value()) {
-                msg_line = msg_lines.back();
-                break;
-            }
-
-            auto cl = lss.at(msg_line);
-            auto* lf = lss.find_file_ptr(cl);
-
-            if (lf == nullptr || !(lf->begin() + cl)->is_continued()) {
-                break;
-            }
-            msg_line -= 1_vl;
-        }
-        if (msg_lines.empty() || msg_lines.back() != msg_line) {
-            msg_lines.push_back(msg_line);
-        }
-        prev_hit = vl;
+    const auto forward = lc.lc_direction > 0;
+    // The lines of the scan, whichever way it goes, as [start, stop).
+    const auto scan_start = forward ? lc.lc_curr_line : lc.lc_end_line + 1_vl;
+    const auto scan_stop = forward ? lc.lc_end_line : lc.lc_curr_line + 1_vl;
+    if (scan_start >= scan_stop) {
+        return;
     }
+
+    const auto line_count = vis_line_t(lss.text_line_count());
+
+    // The hits are only complete outside of what the search has yet to get to,
+    // so look at every line there.  That can start in the middle of a message,
+    // and the whole message is what the pattern is run on.
+    auto unsearched = std::vector<std::pair<vis_line_t, vis_line_t>>{};
+    size_t unsearched_lines = 0;
+    for (auto [start, stop] : tc->unsearched_ranges(ns->ns_slot)) {
+        if (start >= line_count) {
+            continue;
+        }
+        start = first_row_with_time_of(lss, start);
+        start = std::max(start, scan_start);
+        if (!unsearched.empty()) {
+            // The walk can go back into the range before.
+            start = std::max(start, unsearched.back().second);
+        }
+        stop = std::min(stop, scan_stop);
+        if (start < stop) {
+            unsearched_lines += stop - start;
+            unsearched.emplace_back(start, stop);
+        }
+    }
+
+    // The hits are kept in a tree, so seek to the first one in the range
+    // rather than walking past the ones before it.  A message can start
+    // before the scan does, but then it isn't a row of the scan.
+    const auto& matches = tc->search_matches_for_slot(ns->ns_slot);
+    // On the other end, a hit past the scan can be in one of its messages.
+    auto hit_stop = scan_stop;
+    if (scan_stop < line_count) {
+        auto cl = lss.at(scan_stop - 1_vl);
+        const auto* lf = lss.find_file_ptr(cl);
+
+        if (lf != nullptr) {
+            const auto after = (lf->begin() + cl)->get_time<std::chrono::microseconds>()
+                + std::chrono::microseconds{1};
+            hit_stop = std::max(
+                scan_stop,
+                lss.find_from_time(to_timeval(after)).value_or(line_count));
+        }
+    }
+    const auto hit_range = matches.equal_range(scan_start, hit_stop);
+
+    // The hits can be on a continuation line, so find the start of the message
+    // that owns it.  next() only does its work on the first line of a message.
+    std::vector<vis_line_t> msg_lines;
+    std::optional<content_line_t> prev_hit;
+    for (auto iter = hit_range.first; iter != hit_range.second; ++iter) {
+        const auto hit_cl = lss.at(*iter);
+        auto file_line = hit_cl;
+        auto* lf = lss.find_file_ptr(file_line);
+        if (lf == nullptr) {
+            continue;
+        }
+
+        // The walk is done in the file since the row before this one can be
+        // from another file.  Reaching the previous hit means this one is in
+        // the same message, which has been handled already.
+        auto start_cl = hit_cl;
+        auto ll = lf->begin() + file_line;
+        auto same_msg = false;
+        while (ll != lf->begin() && ll->is_continued()) {
+            --ll;
+            start_cl -= content_line_t(1);
+            if (prev_hit && start_cl == prev_hit.value()) {
+                same_msg = true;
+                break;
+            }
+        }
+        prev_hit = hit_cl;
+        if (same_msg) {
+            continue;
+        }
+
+        const auto msg_time = ll->get_time<std::chrono::microseconds>();
+        for (auto vl = *iter;; vl -= 1_vl) {
+            auto row_cl = lss.at(vl);
+            if (row_cl == start_cl) {
+                if (vl >= scan_start && vl < scan_stop) {
+                    msg_lines.push_back(vl);
+                }
+                break;
+            }
+            const auto* row_lf = lss.find_file_ptr(row_cl);
+            if (vl == 0_vl || row_lf == nullptr
+                || (row_lf->begin() + row_cl)
+                        ->get_time<std::chrono::microseconds>()
+                    < msg_time)
+            {
+                // The start of the message is not in the view.
+                break;
+            }
+        }
+    }
+
+    // Messages with the same time can have their lines interleaved, so the
+    // hits don't always lead to them in order or only once.
+    std::sort(msg_lines.begin(), msg_lines.end());
+    msg_lines.erase(std::unique(msg_lines.begin(), msg_lines.end()),
+                    msg_lines.end());
+
+    // The messages in the unsearched ranges will be found by looking at the
+    // lines there.
+    auto unsearched_iter = unsearched.begin();
+    msg_lines.erase(
+        std::remove_if(msg_lines.begin(),
+                       msg_lines.end(),
+                       [&unsearched, &unsearched_iter](vis_line_t msg_line) {
+                           while (unsearched_iter != unsearched.end()
+                                  && unsearched_iter->second <= msg_line)
+                           {
+                               ++unsearched_iter;
+                           }
+                           return unsearched_iter != unsearched.end()
+                               && unsearched_iter->first <= msg_line;
+                       }),
+        msg_lines.end());
+
+    log_debug("%s: using %zu named search hits and scanning %zu lines in "
+              "[%d:%d)",
+              this->vi_name.c_str(),
+              msg_lines.size(),
+              unsearched_lines,
+              (int) scan_start,
+              (int) scan_stop);
 
     // The set is popped from the back, so the first line to visit has to be
     // last.  The end of the scan goes in as a sentinel: once it is popped the
     // set is empty and the cursor is at the end, which is how is_eof() knows
     // to stop instead of walking the rest of the file.
-    msg_lines.push_back(lc.lc_end_line);
-    std::reverse(msg_lines.begin(), msg_lines.end());
+    if (forward) {
+        std::reverse(msg_lines.begin(), msg_lines.end());
+        std::reverse(unsearched.begin(), unsearched.end());
+    }
+    msg_lines.insert(msg_lines.begin(), lc.lc_end_line);
 
-    auto range = msg_range::empty();
-    range.expand_to(lc.lc_curr_line);
-    range.expand_to(lc.lc_end_line);
-
-    log_debug("%s: using %zu named search hits in [%d:%d)",
-              this->vi_name.c_str(),
-              msg_lines.size() - 1,
-              (int) lc.lc_curr_line,
-              (int) lc.lc_end_line);
+    lc.lc_indexed_lines_range = msg_range::empty()
+                                    .expand_to(lc.lc_curr_line)
+                                    .expand_to(lc.lc_end_line);
     lc.lc_indexed_lines = std::move(msg_lines);
-    lc.lc_indexed_lines_range = range;
+    lc.lc_unindexed_ranges = std::move(unsearched);
 }

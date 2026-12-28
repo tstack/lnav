@@ -225,6 +225,8 @@ struct html_style {
     const std::string* hs_level{nullptr};
     /** The source location the text shows (SA_SRC_LOC_VALUE), or nullptr. */
     const std::string* hs_src{nullptr};
+    /** The named searches that matched the text (SA_SEARCH_MATCH). */
+    std::vector<std::string> hs_searches;
     std::vector<std::string> hs_notes;
 
     /** @return True if the text is a part of something a client can act on. */
@@ -268,7 +270,9 @@ struct html_style {
     {
         return this->hs_classes == other.hs_classes
             && this->hs_attrs == other.hs_attrs
-            && this->same_target(other) && this->hs_notes == other.hs_notes;
+            && this->same_target(other)
+            && this->hs_searches == other.hs_searches
+            && this->hs_notes == other.hs_notes;
     }
 };
 
@@ -376,6 +380,7 @@ to_html_style(const lnav::render::styled_run& sr, html_style& out)
     out.hs_thread = sr.sr_thread;
     out.hs_level = sr.sr_level;
     out.hs_src = sr.sr_src;
+    out.hs_searches = sr.sr_searches;
     out.hs_notes = sr.sr_notes;
 }
 
@@ -396,6 +401,18 @@ open_span(std::string& out, const html_style& hs)
         out.append("\"");
     }
     append_title(out, hs.hs_notes);
+    // The names are SQL identifiers, so a space can separate them.
+    if (!hs.hs_searches.empty()) {
+        auto sep = "";
+
+        out.append(" data-lnav-search=\"");
+        for (const auto& name : hs.hs_searches) {
+            out.append(sep);
+            append_escaped_attr(out, string_fragment::from_str(name));
+            sep = " ";
+        }
+        out.append("\"");
+    }
 
     if (!hs.hs_classes.empty()) {
         auto sep = "";

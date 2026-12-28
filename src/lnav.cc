@@ -1402,6 +1402,74 @@ run_cleanup_tasks()
                                file_converter_manager::cleanup());
 }
 
+/**
+ * What a client has to know to notice that the named searches in the LOG
+ * view, or the hits of the enabled ones, are not what they were, or that
+ * lines are done being searched.
+ */
+static std::string
+named_searches_state()
+{
+    // Hits come in with every pass through the loop while lines are searched.
+    static constexpr auto SEARCHING_INTERVAL = 1s;
+    static std::string last_searches;
+    static std::string last_hits;
+    static std::chrono::steady_clock::time_point last_update;
+
+    const auto& tc = lnav_data.ld_views[LNV_LOG];
+    auto& lss = lnav_data.ld_log_source;
+    hasher searches_hash;
+    hasher hits_hash;
+    auto searching = false;
+
+    for (const auto& ns : tc.get_named_searches()) {
+        searches_hash.update((int64_t) ns.ns_name.length());
+        searches_hash.update(ns.ns_name);
+        searches_hash.update((int64_t) ns.ns_pattern.length());
+        searches_hash.update(ns.ns_pattern);
+        searches_hash.update((int64_t) (ns.ns_enabled ? 1 : 0));
+        if (!ns.ns_enabled) {
+            continue;
+        }
+
+        const auto& hits = tc.search_matches_for_slot(ns.ns_slot).bv_tree;
+        // The generation covers hits that moved between the first and last.
+        hits_hash.update((int64_t) tc.get_search_generation());
+        hits_hash.update((int64_t) hits.size());
+        if (!hits.empty()) {
+            for (const auto vl : {*hits.begin(), *hits.rbegin()}) {
+                hits_hash.update((int64_t) vl);
+                if (vl < vis_line_t(lss.text_line_count())) {
+                    const auto* ll = lss.find_line(lss.at(vl));
+                    if (ll != nullptr) {
+                        hits_hash.update(
+                            (int64_t) ll->get_time<std::chrono::microseconds>()
+                                .count());
+                    }
+                }
+            }
+        }
+        const auto unfinished = !tc.unsearched_ranges(ns.ns_slot).empty()
+            || !tc.unfinished_search_requests(ns.ns_slot).empty();
+        // A search can finish without any new hits, or start and finish
+        // between calls to this function, so the flag is not enough.
+        hits_hash.update((int64_t) (unfinished ? 1 : 0));
+        hits_hash.update((int64_t) tc.finished_search_requests(ns.ns_slot));
+        searching = searching || unfinished;
+    }
+
+    auto searches = searches_hash.to_string();
+    const auto now = std::chrono::steady_clock::now();
+    if (!searching || searches != last_searches
+        || now - last_update >= SEARCHING_INTERVAL)
+    {
+        last_searches = std::move(searches);
+        last_hits = hits_hash.to_string();
+        last_update = now;
+    }
+    return last_searches + last_hits;
+}
+
 static void
 looper()
 {
@@ -2502,6 +2570,7 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                             });
                     }
                 }
+                vs.vs_searches = named_searches_state();
                 lnav::ext::notify_pollers(vs);
             }
             if (top_source->update_user_msg()) {
@@ -2998,6 +3067,27 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
     }
 
     save_session();
+}
+
+/**
+ * Handle what the background children, like the ones doing a search, have
+ * written so far, without waiting for more.
+ */
+static void
+poll_children(ui_clock::time_point deadline)
+{
+    static auto* ps = injector::get<pollable_supervisor*>();
+    std::vector<pollfd> pollfds;
+
+    do {
+        pollfds.clear();
+        if (ps->update_poll_set(pollfds).ur_background == 0
+            || poll(pollfds.data(), pollfds.size(), 0) <= 0)
+        {
+            break;
+        }
+        ps->check_poll_set(pollfds);
+    } while (ui_clock::now() < deadline);
 }
 
 void
@@ -4981,6 +5071,7 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
                     while (lnav_data.ld_looping) {
                         mlooper.process_for(50ms);
                         mlooper.loop_body();
+                        poll_children(ui_clock::now() + 50ms);
                         rescan_files();
                         auto deadline = ui_clock::now() + 1s;
                         wait_for_pipers(deadline);

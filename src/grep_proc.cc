@@ -88,38 +88,46 @@ request_covers(const typename grep_proc<LineType>::request_t& req,
     return req.r_stop >= stop;
 }
 
-template<typename LineType>
-bool
-grep_proc<LineType>::merge_into_queue(LineType start,
-                                      LineType stop,
-                                      grep_pattern_mask_t patterns)
+/** Source of request_t::r_id, shared so that the IDs of different procs that
+ * search the same view can be compared. */
+static uint64_t
+next_request_id()
 {
-    // Fold the patterns into a request that is already waiting to cover this
-    // ground instead of scanning it a second time.  Only the pending queue can
-    // take them: a dispatched request belongs to a forked child that cannot be
-    // told about a new pattern.  The sink is told to drop what the added
-    // patterns found before, but not that another run is starting, since the
-    // request that absorbed them still ends exactly once.
-    for (auto& req : this->gp_queue) {
-        if (!request_covers<LineType>(req, start, stop)) {
-            continue;
-        }
-        if ((req.r_patterns & patterns) == patterns) {
-            return true;
-        }
+    static uint64_t last_id = 0;
 
-        req.r_patterns |= patterns;
-        if (this->gp_sink) {
-            // The added patterns will be scanned over the whole of the
-            // absorbing request, so that is the range whose old results are
-            // being replaced.
-            this->gp_sink->grep_reset(
-                *this, req.r_start, req.r_stop, patterns);
+    return ++last_id;
+}
+
+template<typename LineType>
+typename grep_proc<LineType>::request_t*
+grep_proc<LineType>::find_queued_cover(LineType start, LineType stop)
+{
+    // Only the pending queue is looked at: a dispatched request belongs to a
+    // forked child that cannot be told about a new pattern.
+    for (auto& req : this->gp_queue) {
+        if (request_covers<LineType>(req, start, stop)) {
+            return &req;
         }
-        return true;
     }
 
-    return false;
+    return nullptr;
+}
+
+template<typename LineType>
+std::vector<typename grep_proc<LineType>::request_t>
+grep_proc<LineType>::unfinished_requests(grep_pattern_mask_t patterns) const
+{
+    std::vector<request_t> retval;
+
+    for (const auto* reqs : {&this->gp_dispatched, &this->gp_queue}) {
+        for (const auto& req : *reqs) {
+            if (!req.r_finished && (req.r_patterns & patterns)) {
+                retval.emplace_back(req);
+            }
+        }
+    }
+
+    return retval;
 }
 
 template<typename LineType>
@@ -136,8 +144,43 @@ grep_proc<LineType>::queue_request(LineType start,
         return *this;
     }
 
-    auto merge_into_queue = [this, mask](LineType r_start, LineType r_stop) {
-        return this->merge_into_queue(r_start, r_stop, mask);
+    auto queue_range = [this, mask](LineType r_start, LineType r_stop) {
+        // Fold the patterns into a request that is already waiting to cover
+        // this ground instead of scanning it a second time.
+        auto* cover = this->find_queued_cover(r_start, r_stop);
+        if (cover != nullptr) {
+            const auto known = cover->r_patterns & mask;
+            const auto added = mask & ~known;
+
+            cover->r_patterns |= mask;
+            // The request can be one that was cut short, but all of it has to
+            // be searched for what is being asked for now.
+            cover->r_searched = LineType{0};
+            if (this->gp_sink) {
+                // The added patterns will be scanned over the whole of the
+                // absorbing request, so that is the range whose old results
+                // are being replaced.  For the ones it already had, only the
+                // lines that were asked for can have changed.  The results
+                // for the rest have to stay, since another proc can have added
+                // its own and it might not be searching them again.  The sink
+                // isn't told that another run is starting, since the request
+                // still ends exactly once.
+                if (added != 0) {
+                    this->gp_sink->grep_reset(
+                        *this, cover->r_start, cover->r_stop, added);
+                }
+                if (known != 0) {
+                    this->gp_sink->grep_reset(*this, r_start, r_stop, known);
+                }
+            }
+            return;
+        }
+
+        this->gp_queue.push_back(
+            request_t{next_request_id(), r_start, r_stop, mask});
+        if (this->gp_sink) {
+            this->gp_sink->grep_begin(*this, r_start, r_stop, mask);
+        }
     };
 
     if (start < LineType(0) || start > stop) {
@@ -154,22 +197,12 @@ grep_proc<LineType>::queue_request(LineType start,
     auto total_lines = stop - start;
     while (total_lines > CHUNK_SIZE) {
         auto chunk_stop = start + CHUNK_SIZE;
-        if (!merge_into_queue(start, chunk_stop)) {
-            this->gp_queue.push_back(request_t{start, chunk_stop, mask});
-            if (this->gp_sink) {
-                this->gp_sink->grep_begin(*this, start, chunk_stop, mask);
-            }
-        }
+        queue_range(start, chunk_stop);
         start += CHUNK_SIZE;
         total_lines -= CHUNK_SIZE;
     }
     if (total_lines > 0) {
-        if (!merge_into_queue(start, stop)) {
-            this->gp_queue.push_back(request_t{start, stop, mask});
-            if (this->gp_sink) {
-                this->gp_sink->grep_begin(*this, start, stop, mask);
-            }
-        }
+        queue_range(start, stop);
     }
 
     return *this;
@@ -272,6 +305,10 @@ grep_proc<LineType>::start()
         auto cs_ptr = std::make_unique<child_state>(std::move(child));
         cs_ptr->cs_line_buffer.set_fd(out_pipe.read_end());
         cs_ptr->cs_err_pipe = std::move(err_pipe.read_end());
+        // The same round-robin that filled sub_queues.
+        for (size_t j = i; j < this->gp_queue.size(); j += num_children) {
+            cs_ptr->cs_requests.push_back(j);
+        }
 
         log_debug("grep_proc(%p): started child[%zu] %d with %zu request(s)",
                   this,
@@ -333,7 +370,8 @@ grep_proc<LineType>::child_loop()
     };
     while (!this->gp_queue.empty()) {
         auto req = this->gp_queue.front();
-        auto start_line = req.r_start;
+        // A request whose last child was killed picks up where that one got to.
+        auto start_line = req.r_start + req.r_searched;
         auto stop_line = req.r_stop;
         bool done = false;
         LineType line;
@@ -397,11 +435,15 @@ grep_proc<LineType>::child_loop()
             if (((line + 1) % 10000) == 0) {
                 /* Periodically flush the buffer so the parent sees progress */
                 flush_batch();
+                // After the matches, so that they've been handed to the sink
+                // by the time the lines count as searched.
+                fprintf(stdout, "+%d\n", (int) line + 1);
                 this->child_batch();
             }
         }
 
         flush_batch();
+        fputs("=\n", stdout);
         this->child_term();
     }
 }
@@ -443,7 +485,44 @@ grep_proc<LineType>::cleanup()
 
 template<typename LineType>
 void
-grep_proc<LineType>::dispatch_line(const string_fragment& line)
+grep_proc<LineType>::dispatch_progress(child_state& cs,
+                                       const string_fragment& line)
+{
+    if (cs.cs_current_request >= cs.cs_requests.size()) {
+        log_error("grep child %d reported on more requests than it was given",
+                  cs.cs_child.in());
+        return;
+    }
+
+    auto& req = this->gp_dispatched[cs.cs_requests[cs.cs_current_request]];
+    if (line[0] == '=') {
+        req.r_searched = req.r_stop - req.r_start;
+        req.r_finished = true;
+        for (size_t slot = 0; slot < GREP_MAX_PATTERNS; slot++) {
+            if (req.r_patterns & grep_pattern_bit(slot)) {
+                this->gp_finished_counts[slot] += 1;
+            }
+        }
+        cs.cs_current_request += 1;
+        return;
+    }
+
+    int next_line = 0;
+    auto num_res = std::from_chars(
+        line.data() + 1, line.data() + line.length(), next_line);
+    if (num_res.ec != std::errc{}) {
+        log_error("bad progress from child -- %.*s", line.length(), line.data());
+        return;
+    }
+    // A source that does its own walk can start from before the request.
+    if (LineType{next_line} > req.r_start) {
+        req.r_searched = std::min(LineType{next_line}, req.r_stop) - req.r_start;
+    }
+}
+
+template<typename LineType>
+void
+grep_proc<LineType>::dispatch_line(child_state& cs, const string_fragment& line)
 {
     require(line.is_valid());
 
@@ -457,6 +536,10 @@ grep_proc<LineType>::dispatch_line(const string_fragment& line)
 
     if (begin == end) {
         log_error("empty line from child");
+        return;
+    }
+    if (*begin == '+' || *begin == '=') {
+        this->dispatch_progress(cs, line);
         return;
     }
 
@@ -572,9 +655,9 @@ grep_proc<LineType>::check_poll_set(const std::vector<struct pollfd>& pollfds)
 
                     cs.cs_pipe_range = li.li_file_range;
                     cs.cs_line_buffer.read_range(li.li_file_range)
-                        .then([this](auto sbr) {
+                        .then([this, &cs](auto sbr) {
                             sbr.rtrim(is_line_ending);
-                            this->dispatch_line(sbr.to_string_fragment());
+                            this->dispatch_line(cs, sbr.to_string_fragment());
                         });
 
                     loop_count += 1;
@@ -674,25 +757,29 @@ grep_proc<LineType>::invalidate(grep_pattern_mask_t patterns)
 
     // cleanup() is about to kill the children, which cannot be told to drop
     // just one pattern.  Queue their work again for the patterns that are not
-    // being invalidated.  Re-scanning a range that had already partly finished
-    // is harmless: the sink records matches idempotently and grep_begin()
-    // clears the range first.
+    // being invalidated, from where the child got to.  The sink keeps the
+    // matches it was given, so it isn't told to reset anything: they are still
+    // right, and another proc can have added its own to the same range.
     for (auto& req : this->gp_dispatched) {
         req.r_patterns &= ~patterns;
-        if (req.r_patterns == 0) {
+        if (req.r_patterns == 0 || req.r_finished) {
             continue;
         }
-        if (this->merge_into_queue(req.r_start, req.r_stop, req.r_patterns)) {
-            // A request that is still waiting covers this ground, so there is
-            // no run of its own to announce.
+        auto* cover = this->find_queued_cover(req.r_start, req.r_stop);
+        if (cover != nullptr) {
+            // A request that is still waiting covers this ground.  It takes
+            // the older ID, so that this work doesn't look like it is done,
+            // and has to look at every line for the patterns it was given.
+            cover->r_patterns |= req.r_patterns;
+            cover->r_id = std::min(cover->r_id, req.r_id);
+            cover->r_searched = LineType{0};
             continue;
         }
 
         this->gp_queue.push_back(req);
-        if (this->gp_sink) {
-            this->gp_sink->grep_begin(
-                *this, req.r_start, req.r_stop, req.r_patterns);
-        }
+        // The run that was announced for this request goes on, so cleanup()
+        // must not end it.
+        this->gp_child_queue_size -= 1;
     }
     this->gp_dispatched.clear();
 

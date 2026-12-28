@@ -334,6 +334,13 @@ search is deleted, but is left in place when the search is only disabled.
 Searches in the other views do not get a table, since a search table is
 built out of log messages.
 
+.. note::
+
+   Searches are done one line at a time, so a pattern for a named search
+   should not try to match text that spans multiple lines.  Use the
+   :ref:`:create-search-table<create_search_table>` command to match against
+   the whole text of a message.
+
 A search that is not interesting at the moment can be turned off with the
 :ref:`:disable-named-search<disable_named_search>` command instead of being
 deleted.  A disabled search keeps its hits up-to-date, so the

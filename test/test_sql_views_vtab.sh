@@ -480,6 +480,56 @@ run_cap_test ${lnav_test} -n \
     -c ":write-raw-to -" \
     ${test_dir}/logfile_multiline.0
 
+# With "searches", the text that the named searches matched has their names,
+# whether they're enabled or not, several where they overlap, on a message's
+# later lines and in its comment too.  Without it, nothing is marked.
+run_cap_test ${lnav_test} -n \
+    -c ":create-named-search words How are you" \
+    -c ":create-named-search start ^\\s+how" \
+    -c ":create-named-search twice twice" \
+    -c ":disable-named-search start" \
+    -c ":goto 0" \
+    -c ":comment Seen **twice**" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, 2, 'html', json_object('meta', json('true'), 'margin', json('false'), 'searches', json('true')))" \
+    -c ":write-raw-to -" \
+    -c ";SELECT count(*) AS marked FROM lnav_view_lines('log', 0, 2, 'html') WHERE content LIKE '%data-lnav-search%'" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_multiline.0
+
+# A "pretty" message has all of its lines in one row, but each is matched on
+# its own, like when searching.
+run_cap_test ${lnav_test} -n \
+    -c ":create-named-search start ^\\s+how" \
+    -c ":create-named-search tail_end world!$" \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, 2, 'html', json_object('pretty', json('true'), 'margin', json('false'), 'searches', json('true')))" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_multiline.0
+
+# Only the text of a comment, tag, or annotation is matched, not what lnav
+# draws around it.
+run_cap_test ${lnav_test} -n \
+    -c ":create-named-search start ^seen" \
+    -c ":create-named-search tag #retry" \
+    -c ":create-named-search lead ^\\s*[└├]" \
+    -c ":goto 0" \
+    -c ":comment Seen twice" \
+    -c ":tag #retry" \
+    -c ";UPDATE all_logs SET log_annotations = json_object('seen-by', 'seen it') WHERE log_line = 0" \
+    -c ";SELECT line, overlay, content FROM lnav_view_lines('log', 0, 1, 'html', json_object('meta', json('true'), 'searches', json('true')))" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_multiline.0
+
+# The text of a hidden field is searched, so a match in it, across it, or that
+# starts or ends in it is on the icon that replaces it on the screen.
+run_cap_test ${lnav_test} -n \
+    -c ":hide-fields c_ip" \
+    -c ":create-named-search across 192.168.202.254 - -" \
+    -c ":create-named-search inside 168" \
+    -c ":create-named-search tail 254 -" \
+    -c ";SELECT line, content FROM lnav_view_lines('log', 0, 1, 'html', json_object('display', 'screen', 'margin', json('false'), 'searches', json('true')))" \
+    -c ":write-raw-to -" \
+    ${test_dir}/logfile_access_log.0
+
 run_cap_test ${lnav_test} -n \
     -c ":config /ui/views/log/time-column default" \
     -c ";UPDATE lnav_views SET options = json_object('row-time-offset', 'show') WHERE name = 'log'" \

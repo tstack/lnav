@@ -763,6 +763,41 @@ columns are available in this table:
   :name: The name of the search.
   :pattern: The regular expression being searched for.
   :hits: The number of lines that matched this search.
+  :requests: A JSON object with the ranges of lines that are left to search.
+    The keys are the IDs of the requests and the values are objects with the
+    :code:`start` and :code:`stop` (exclusive) line numbers and the number of
+    lines in the range that have been :code:`searched` so far.  The object is
+    empty when the search is up-to-date.  The text of the messages and their
+    metadata, like comments and tags, are searched separately, so there can
+    be two requests for the same range.
+  :generation: A number that is incremented when lines need to be searched
+    again because the lines in the view have changed, like after adding a
+    filter.  It is not incremented when lines are added to the end.
+  :first_line: The first line in the view that matched this search, or NULL if
+    there are no hits.  In the LOG view, this can be any line of a message.
+  :last_line: The last line in the view that matched this search.
+
+Searches run in the background, so a new search has requests for the whole
+view and lines that are added later get requests of their own.  A later
+request always has a higher ID and a request keeps its ID until it is done.
+So, to wait for a new search, get the highest ID after the :code:`INSERT`, in
+the same script, and then check for how much of the work up to that ID is
+left.  For example, if the highest ID was 42:
+
+.. code-block:: custsqlite
+
+    SELECT s.generation,
+           (SELECT ifnull(sum(value ->> 'stop' - value ->> 'start'
+                              - value ->> 'searched'), 0)
+              FROM json_each(s.requests)
+             WHERE CAST(key AS INTEGER) <= 42) AS lines_left
+      FROM lnav_view_searches AS s
+     WHERE s.view_name = 'log' AND s.name = 'my_search'
+
+If the :code:`generation` has changed, the requests were replaced by new ones,
+so get the highest ID again.  The table for a named search in the LOG view can
+be queried at any time: it uses the matches that were found and looks at the
+lines that are left to search itself.
 
 This table supports :code:`SELECT`, :code:`INSERT`, and :code:`DELETE` on the
 table rows to read, create, and delete named searches for the views.  Only the

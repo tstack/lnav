@@ -27,13 +27,16 @@ lnav_instance=0
 # exits.  Each instance must be stopped within five seconds: lnav aborts when
 # a test runs it for longer.
 start_lnav() {
+    if test $# -eq 0; then
+        set -- "${test_dir}/logfile_access_log.0"
+    fi
     lnav_instance=$((lnav_instance + 1))
     lnav_dbg="${test_file_base}_lnav_${lnav_instance}.dbg"
     rm -f "${lnav_dbg}"
     ${lnav_test} -n \
         -d "${lnav_dbg}" \
         -c ":external-access 0 test-key" \
-        "${1:-${test_dir}/logfile_access_log.0}" \
+        "$@" \
         > ext_access_lnav.out 2> ext_access_lnav.err &
     lnav_pid=$!
 
@@ -84,6 +87,12 @@ curl -s -o ext_access_theme.css \
 curl -s -o /dev/null \
     -w '%{http_code}\n' \
     "${url}/assets/css/theme.css" > ext_access_no_key.status
+
+# The PID and start time say which run of lnav is answering, as in the discovery file.
+curl -s -H "${api_key_header}" "${url}/api/version" \
+    | grep -oE '"(pid|started)": ?[0-9]+' | tr -d ' ' > ext_access_version.out
+grep -oE '"(pid|started)": ?[0-9]+' "${HOME}/.lnav/external-access/${lnav_pid}.json" \
+    | tr -d ' ' > ext_access_discovery.out
 
 curl -s -o ext_access_page.html \
     -H "${api_key_header}" \
@@ -436,11 +445,145 @@ done
 exec_stop $':echo alive\n' >> ext_access_scan.out
 stop_lnav
 
+# A named search on a log that grows: the table has to give the same rows
+# before the search has gotten to the new lines and after.
+cat > ext_access_live.log <<'EOF'
+Dec  1 10:00:01 host app[1]: needle one
+Dec  1 10:00:02 host app[1]: nothing
+Dec  1 10:00:03 host app[1]: the last one
+EOF
+start_lnav ext_access_live.log
+rm -f ext_access_live.out
+live_rows=$';SELECT (SELECT group_concat(log_line) FROM live) AS fwd, (SELECT group_concat(log_line) FROM (SELECT log_line FROM live ORDER BY log_line DESC)) AS rev\n:write-csv-to -\n'
+wait_for_search() {
+    for lpc in $(seq 1 40); do
+        if exec_stop $';SELECT \'left=\' || requests AS r FROM lnav_view_searches\n:write-csv-to -\n' \
+            | grep -q 'left={}'; then
+            return
+        fi
+        sleep 0.05
+    done
+    echo "the search did not finish" >> ext_access_live.out
+}
+# Nothing is searched until the script is done, so the table looks at every line.
+exec_stop $':create-named-search live needle\n'"${live_rows}" >> ext_access_live.out
+wait_for_search
+exec_stop "${live_rows}" >> ext_access_live.out
+exec_stop $';CREATE TABLE gens AS SELECT generation FROM lnav_view_searches\n' > /dev/null
+# The first of these continues the message that was the last.
+cat >> ext_access_live.log <<'EOF'
+  with a needle in it
+Dec  1 10:00:04 host app[1]: nothing
+Dec  1 10:00:05 host app[1]: another needle
+EOF
+# lnav can have noticed and searched the new lines by itself already, so only
+# the rows are checked and not whether the search is done.
+exec_stop $':rebuild\n'"${live_rows}" >> ext_access_live.out
+wait_for_search
+exec_stop "${live_rows}" >> ext_access_live.out
+# A filter means the lines are searched again, unlike adding some.
+search_again=$';SELECT lvs.generation > gens.generation AS again FROM lnav_view_searches AS lvs, gens\n:write-csv-to -\n'
+exec_stop "${search_again}" >> ext_access_live.out
+exec_stop $':filter-out nothing\n:rebuild\n' > /dev/null
+exec_stop "${search_again}" >> ext_access_live.out
+wait_for_search
+exec_stop "${live_rows}" >> ext_access_live.out
+stop_lnav
+
+run_test cat ext_access_live.out
+
+check_output "the rows of a named search are wrong while a log grows" <<EOF
+fwd,rev
+0,0
+ 200
+fwd,rev
+0,0
+ 200
+fwd,rev
+"0,2,5","5,2,0"
+ 200
+fwd,rev
+"0,2,5","5,2,0"
+ 200
+again
+0
+ 200
+again
+1
+ 200
+fwd,rev
+"0,1,3","3,1,0"
+ 200
+EOF
+
+# A line can continue the last message in its file and still come after a
+# message from another file, if that one has the same time.
+cat > ext_access_live_a.log <<'EOF'
+Dec  1 10:00:01 host app[1]: first
+Dec  1 10:00:03 host app[1]: last in a
+EOF
+cat > ext_access_live_b.log <<'EOF'
+Dec  1 10:00:02 host app[2]: first
+Dec  1 10:00:03 host app[2]: last in b
+EOF
+start_lnav ext_access_live_a.log ext_access_live_b.log
+rm -f ext_access_live.out
+exec_stop $':create-named-search live needle\n'"${live_rows}" >> ext_access_live.out
+wait_for_search
+exec_stop "${live_rows}" >> ext_access_live.out
+echo "  with a needle in it" >> ext_access_live_a.log
+exec_stop $':rebuild\n'"${live_rows}" >> ext_access_live.out
+wait_for_search
+exec_stop "${live_rows}" >> ext_access_live.out
+exec_stop $';SELECT hits, (SELECT log_body FROM all_logs WHERE log_line = (SELECT log_line FROM live)) AS body FROM lnav_view_searches\n:write-csv-to -\n' >> ext_access_live.out
+# The hit is on the second line of its message.
+exec_stop $';SELECT first_line, last_line, (SELECT count(*) FROM all_logs WHERE log_line = first_line) AS messages FROM lnav_view_searches\n:write-csv-to -\n' >> ext_access_live.out
+exec_stop $':create-named-search absent zzz\n;SELECT first_line, last_line FROM lnav_view_searches WHERE name = \'absent\'\n:write-csv-to -\n' >> ext_access_live.out
+stop_lnav
+
+run_test cat ext_access_live.out
+
+check_output "a hit is credited to a message in another file" <<EOF
+fwd,rev
+<NULL>,<NULL>
+ 200
+fwd,rev
+<NULL>,<NULL>
+ 200
+fwd,rev
+2,2
+ 200
+fwd,rev
+2,2
+ 200
+hits,body
+1,"last in a
+  with a needle in it"
+ 200
+first_line,last_line,messages
+4,4,0
+ 200
+first_line,last_line
+<NULL>,<NULL>
+ 200
+EOF
+
 run_test cat ext_access_scan.out
 
 check_output "stopping a scan of the log does not stop lnav" <<EOF
 alive
  200
+EOF
+
+run_test cmp ext_access_version.out ext_access_discovery.out
+
+check_output "/api/version and the discovery file identify different runs?" <<EOF
+EOF
+
+run_test grep -c -E '"(pid|started)":[1-9]' ext_access_version.out
+
+check_output "/api/version does not have the PID and start time?" <<EOF
+2
 EOF
 
 run_test cat ext_access_theme.status

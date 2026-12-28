@@ -294,10 +294,43 @@ public:
     grep_proc_sink<LineType>* get_sink() { return this->gp_sink; }
 
     struct request_t {
+        /**
+         * Identifies the request for as long as any of its work is left, even
+         * if a child is killed and the work is queued again.  The IDs only go
+         * up and come from one counter for every grep_proc, so everything
+         * queued up to some point has an ID at or below the highest one seen
+         * then.
+         */
+        uint64_t r_id;
         LineType r_start;
         LineType r_stop;
         grep_pattern_mask_t r_patterns;
+        /**
+         * How many of the lines from r_start on have been searched, with the
+         * sink having been told of every match in them.
+         */
+        LineType r_searched{0};
+        /** The child has reported everything there was to find. */
+        bool r_finished{false};
     };
+
+    /**
+     * @return The requests for any of the given patterns that are waiting for
+     * a child or being worked on by one.
+     */
+    std::vector<request_t> unfinished_requests(
+        grep_pattern_mask_t patterns) const;
+
+    /**
+     * @return How many requests for the pattern in the given slot have been
+     * searched to their end.  This only goes up.
+     */
+    uint64_t finished_request_count(size_t slot) const
+    {
+        require(slot < GREP_MAX_PATTERNS);
+
+        return this->gp_finished_counts[slot];
+    }
 
     /**
      * Queue a request to search the input between the given line numbers.
@@ -350,6 +383,12 @@ public:
         line_buffer cs_line_buffer;
         file_range cs_pipe_range;
         std::chrono::steady_clock::time_point cs_start_time;
+        /**
+         * The requests in gp_dispatched that this child works through, in
+         * order, and which of them it is on.
+         */
+        std::vector<size_t> cs_requests;
+        size_t cs_current_request{0};
 
         explicit child_state(auto_pid<process_state::running> child)
             : cs_child(std::move(child)),
@@ -367,20 +406,19 @@ public:
 
 protected:
     /**
-     * Add the given patterns to a queued request that already covers
-     * [start, stop) instead of queueing a run of its own.
-     *
-     * @return True if the request was folded into a queued one, in which case
-     * the caller must not tell the sink that another run is beginning.
+     * Find a queued request that already covers [start, stop), so that
+     * patterns can be added to it instead of queueing a run of its own.
      */
-    bool merge_into_queue(LineType start,
-                          LineType stop,
-                          grep_pattern_mask_t patterns);
+    request_t* find_queued_cover(LineType start, LineType stop);
 
     /**
-     * Dispatch a line received from the child.
+     * Dispatch a line received from the child, which is either a batch of
+     * matches or a marker saying how far it got.
      */
-    void dispatch_line(const string_fragment& line);
+    void dispatch_line(child_state& cs, const string_fragment& line);
+
+    /** Handle a marker for the request that the child is working on. */
+    void dispatch_progress(child_state& cs, const string_fragment& line);
 
     /**
      * Free any resources used by the object and make sure the child has been
@@ -399,6 +437,7 @@ protected:
     /** The patterns to match, indexed by slot. */
     std::array<std::shared_ptr<lnav::pcre2pp::code>, GREP_MAX_PATTERNS>
         gp_patterns;
+    std::array<uint64_t, GREP_MAX_PATTERNS> gp_finished_counts{};
     grep_proc_source<LineType>& gp_source; /*< The data source delegate. */
 
     std::vector<std::unique_ptr<child_state>> gp_children;

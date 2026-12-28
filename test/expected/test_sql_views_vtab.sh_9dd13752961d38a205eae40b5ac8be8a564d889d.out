@@ -1,0 +1,6 @@
+0<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log">2009-07-20 22:59:27,672:<span data-lnav-level="debug">DEBUG</span>:Hello, World!</span>
+00└ <span class="-lnav_syntax-styles_comment">Seen </span><span data-lnav-search="twice" class="-lnav_syntax-styles_comment" style="font-weight: bold">twice</span>
+1<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span data-lnav-search="start">  </span><span data-lnav-search="start words">How</span><span data-lnav-search="words"> are you</span> today?</span>
+2<NULL><span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span class="-lnav_log-level-styles_error">2009-07-20 22:59:30,221:</span><span data-lnav-level="error"><span class="-lnav_log-level-styles_error">ERROR</span></span><span class="-lnav_log-level-styles_error">:Goodbye, World!</span></span>
+marked
+0

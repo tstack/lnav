@@ -119,6 +119,15 @@ Features:
     from SQL and the `enabled` column can be `UPDATE`d
     to turn them on and off.  The `hits` column has the
     number of lines that matched.
+    The `requests` column has the ranges of lines that
+    are left to search and how far along each one is, so
+    a script can tell when a search is done.  The
+    `generation` column says when the lines need to be
+    searched again, like after adding a filter.
+    The `first_line` and `last_line` columns have where
+    the first and last hits are.  External-access
+    clients can tell when any of this changes from
+    `view_states/searches` in the `/api/poll` response.
   In the LOG view, a named search also creates a search
   table of the same name that contains the messages it
   matched, with a column for each capture in the
@@ -370,7 +379,10 @@ SQLite Changes:
   for its other lines are left out.  Setting the `margin`
   option to `false` leaves out what is drawn to the left
   of a log message's text, like the bar that groups a
-  file's lines.  For example, the lines currently shown in
+  file's lines.  The `searches` option marks the text that
+  the view's named searches matched with a
+  `data-lnav-search` attribute in the `html` format that
+  has the names of the searches.  For example, the lines currently shown in
   the LOG view can be retrieved with:
   ```
   SELECT content FROM lnav_views,
@@ -579,7 +591,10 @@ Interface Changes:
   can find a running instance, each one writes a discovery
   file to `~/.lnav/external-access/<pid>.json` that
   contains its URL, API key, name, current directory, and
-  the paths given on the command-line.  The
+  the paths given on the command-line.  The `pid` and
+  `started` values in the file are also in the
+  `/api/version` response, so a client can tell when a
+  different lnav is answering on a port.  The
   `lnav -m instances list` management command prints the
   running instances and can narrow them down by name,
   directory, or path.  An editor plugin that polls lnav

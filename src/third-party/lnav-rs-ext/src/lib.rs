@@ -301,6 +301,9 @@ mod ffi {
         /// Changes when a LOG view message's notes change (its comment,
         /// tags, or annotations), so a client can read them again.
         pub notes: String,
+        /// Changes when the named searches in the LOG view or the enabled ones'
+        /// hits change, so a client can read them again.
+        pub searches: String,
     }
 
     #[derive(Serialize, Deserialize, Default)]

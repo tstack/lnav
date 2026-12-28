@@ -576,6 +576,7 @@ struct vtab_cursor {
         opts.rmo_erase_ansi = true;
         line_buffer::read_ahead_hint hint;
         if (!this->log_cursor.lc_indexed_lines.empty()
+            && this->log_cursor.lc_unindexed_ranges.empty()
             && this->log_cursor.lc_direction >= 0)
         {
             hint = [this, lf](file_off_t after) {
@@ -2116,6 +2117,34 @@ log_cursor::reset(vis_line_t line_count)
     this->lc_indexed_columns.clear();
     this->lc_indexed_lines.clear();
     this->lc_indexed_lines_range = msg_range::empty();
+    this->lc_unindexed_ranges.clear();
+}
+
+void
+log_cursor::take_indexed_line(vis_line_t from)
+{
+    const auto indexed = this->lc_indexed_lines.back();
+
+    while (!this->lc_unindexed_ranges.empty()) {
+        const auto& range = this->lc_unindexed_ranges.back();
+        const auto forward = this->lc_direction > 0;
+
+        if (forward ? from >= range.second : from < range.first) {
+            this->lc_unindexed_ranges.pop_back();
+            continue;
+        }
+
+        const auto vl = forward ? std::max(from, range.first)
+                                : std::min(from, range.second - 1_vl);
+        if (forward ? vl < indexed : vl > indexed) {
+            this->lc_curr_line = vl;
+            return;
+        }
+        break;
+    }
+
+    this->lc_curr_line = indexed;
+    this->lc_indexed_lines.pop_back();
 }
 
 void
@@ -2186,8 +2215,7 @@ log_cursor::advance()
 #ifdef DEBUG_INDEXING
         log_debug("going to next line from index %d", (int) this->lc_curr_line);
 #endif
-        this->lc_curr_line = this->lc_indexed_lines.back();
-        this->lc_indexed_lines.pop_back();
+        this->take_indexed_line(this->lc_curr_line + this->lc_direction);
     } else {
 #ifdef DEBUG_INDEXING
         log_debug("stepping to next line %d + %d",
@@ -2195,6 +2223,13 @@ log_cursor::advance()
                   (int) this->lc_direction);
 #endif
         this->lc_curr_line += this->lc_direction;
+        // A scan that starts outside of the indexed range can step onto the
+        // first of the indexed lines, which must not be visited again.
+        if (!this->lc_indexed_lines.empty()
+            && this->lc_indexed_lines.back() == this->lc_curr_line)
+        {
+            this->lc_indexed_lines.pop_back();
+        }
     }
     this->lc_sub_index = 0;
 }
@@ -3635,8 +3670,13 @@ vt_filter(sqlite3_vtab_cursor* p_vtc,
     log_debug("before initial next [%d:%d)",
               (int) p_cur->log_cursor.lc_curr_line,
               (int) p_cur->log_cursor.lc_end_line);
+    // vt_next() moves before it looks at a line.  From inside of the indexed
+    // range, that goes to the first indexed line, otherwise it would skip the
+    // line the scan starts on.
     if (vt->base.pModule->xNext != vt_next_no_rowid
-        && p_cur->log_cursor.lc_indexed_lines.empty())
+        && (p_cur->log_cursor.lc_indexed_lines.empty()
+            || !p_cur->log_cursor.lc_indexed_lines_range.contains(
+                p_cur->log_cursor.lc_curr_line)))
     {
         p_cur->log_cursor.lc_curr_line -= p_cur->log_cursor.lc_direction;
     }

@@ -1516,6 +1516,13 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
                       .append(" Op ID: "_table_header)
                       .append(lnav::roles::identifier(line_meta.bm_opid))
                       .move();
+        if (mr.mr_mark_text) {
+            al.al_attrs.emplace_back(
+                line_range{(int) (al.al_string.length()
+                                  - line_meta.bm_opid.length()),
+                           (int) al.length()},
+                SA_META_TEXT.value());
+        }
 
         dst.emplace_back(al);
     }
@@ -1558,6 +1565,9 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
                 continue;
             }
             comment_line.with_attr_for_all(VC_ROLE.value(role_t::VCR_COMMENT));
+            if (mr.mr_mark_text) {
+                comment_line.with_attr_for_all(SA_META_TEXT.value());
+            }
             comment_line.insert(
                 0, lpc == comment_lines.size() - 1 ? lead : " \u2502 ");
             comment_line.insert(0, filename_width, ' ');
@@ -1579,8 +1589,16 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
 
         al.with_string(" \u2514");
         for (const auto& entry : line_meta.bm_tags) {
-            al.append(1, ' ').append(
-                entry.te_tag, VC_STYLE.value(vc.attrs_for_ident(entry.te_tag)));
+            al.append(1, ' ');
+
+            const auto tag_start = (int) al.length();
+            al.append(entry.te_tag,
+                      VC_STYLE.value(vc.attrs_for_ident(entry.te_tag)));
+            if (mr.mr_mark_text) {
+                al.al_attrs.emplace_back(
+                    line_range{tag_start, (int) al.length()},
+                    SA_META_TEXT.value());
+            }
         }
 
         al.insert(0, filename_width, ' ');
@@ -1605,11 +1623,20 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
             if (!mr.mr_url_footnotes) {
                 mdal.without_url_footnotes();
             }
-            dst.push_back(
-                attr_line_t()
-                    .append(filename_width, ' ')
-                    .appendf(FMT_STRING(" \u251c {}:"), anno_pair.first)
-                    .with_attr_for_all(VC_ROLE.value(role_t::VCR_COMMENT)));
+            auto key_al
+                = attr_line_t()
+                      .append(filename_width, ' ')
+                      .appendf(FMT_STRING(" \u251c {}:"), anno_pair.first)
+                      .with_attr_for_all(VC_ROLE.value(role_t::VCR_COMMENT))
+                      .move();
+            if (mr.mr_mark_text) {
+                const auto key_end = (int) key_al.length() - 1;
+                key_al.al_attrs.emplace_back(
+                    line_range{key_end - (int) anno_pair.first.length(),
+                               key_end},
+                    SA_META_TEXT.value());
+            }
+            dst.emplace_back(std::move(key_al));
 
             auto parse_res = md4cpp::parse(anno_pair.second, mdal);
             if (parse_res.isOk()) {
@@ -1632,6 +1659,9 @@ field_overlay_source::build_meta_line(const listview_curses& lv,
                     continue;
                 }
                 // anno_line.with_attr_for_all(VC_ROLE.value(role_t::VCR_COMMENT));
+                if (mr.mr_mark_text) {
+                    anno_line.with_attr_for_all(SA_META_TEXT.value());
+                }
                 anno_line.insert(0,
                                  lpc == anno_lines.size() - 1
                                      ? " \u2570 "_comment

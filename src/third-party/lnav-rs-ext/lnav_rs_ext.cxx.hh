@@ -1202,6 +1202,9 @@ struct ViewStates final {
   // Changes when a LOG view message's notes change (its comment,
   // tags, or annotations), so a client can read them again.
   ::rust::String notes;
+  // Changes when the named searches in the LOG view or the enabled ones'
+  // hits change, so a client can read them again.
+  ::rust::String searches;
 
   using IsRelocatable = ::std::true_type;
 };

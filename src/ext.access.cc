@@ -51,7 +51,6 @@ namespace {
 struct registration {
     instance_info r_info;
     std::filesystem::path r_path;
-    time_t r_started{0};
     bool r_metadata_needs_write{true};
     /** A retry was made after the last failed write; do not try again. */
     bool r_retried{false};
@@ -107,7 +106,7 @@ write_registration(registry_state& rs)
         reg.r_info.ii_url,
         reg.r_info.ii_port,
         reg.r_info.ii_api_key,
-        reg.r_started,
+        reg.r_info.ii_started,
         rs.rs_log_formats,
     };
     auto content = instance_record::handlers.to_string(rec);
@@ -241,12 +240,13 @@ register_instance(instance_info ii)
     prune_dead_instances(dir);
 
     if (rs->rs_registration) {
+        ii.ii_started = rs->rs_registration->r_info.ii_started;
         rs->rs_registration->r_info = std::move(ii);
     } else {
+        ii.ii_started = time(nullptr);
         rs->rs_registration = registration{
             std::move(ii),
             dir / fmt::format(FMT_STRING("{}.json"), getpid()),
-            time(nullptr),
         };
     }
     rs->rs_registration->r_metadata_needs_write = true;

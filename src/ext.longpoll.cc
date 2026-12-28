@@ -334,6 +334,7 @@ longpoll(const PollInput& pi)
             && pi.view_states.fields == p->p_latest_state.vs_fields
             && pi.view_states.marks == p->p_latest_state.vs_marks
             && pi.view_states.notes == p->p_latest_state.vs_notes
+            && pi.view_states.searches == p->p_latest_state.vs_searches
             && pi.log_index_seq == p->p_latest_state.vs_log_index_seq
             && pi.loading_seq == p->p_loading.ls_seq;
         auto tasks_are_same = true;
@@ -406,6 +407,7 @@ longpoll(const PollInput& pi)
             ::rust::String::lossy(p->p_latest_state.vs_fields),
             ::rust::String::lossy(p->p_latest_state.vs_marks),
             ::rust::String::lossy(p->p_latest_state.vs_notes),
+            ::rust::String::lossy(p->p_latest_state.vs_searches),
         };
 
         p->refresh_loading();
@@ -549,6 +551,7 @@ notify_pollers(const view_states& vs)
             || poller.view_states.fields != vs.vs_fields
             || poller.view_states.marks != vs.vs_marks
             || poller.view_states.notes != vs.vs_notes
+            || poller.view_states.searches != vs.vs_searches
             || poller.log_index_seq != vs.vs_log_index_seq)
         {
             p->p_condvar.notify_all();

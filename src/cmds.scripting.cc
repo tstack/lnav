@@ -685,6 +685,8 @@ version_info()
         if (inst) {
             root.gen("name");
             root.gen(inst->ii_name);
+            root.gen("started");
+            root.gen(inst->ii_started);
         }
         std::error_code cwd_ec;
         auto cwd = std::filesystem::current_path(cwd_ec);

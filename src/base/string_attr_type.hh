@@ -513,6 +513,16 @@ extern const string_attr_type<std::string> SA_LEVEL_VALUE;
  * leave the text out.
  */
 extern const string_attr_type<std::string> SA_SRC_LOC_VALUE;
+/**
+ * The name of the named search that matched the text.  The HTML output carries
+ * it for clients that draw the matches themselves.
+ */
+extern const string_attr_type<std::string> SA_SEARCH_MATCH;
+/**
+ * The text of a comment, tag, annotation, or operation ID in a line drawn
+ * under a message, which is what is searched, and not what is drawn around it.
+ */
+extern const string_attr_type<void> SA_META_TEXT;
 
 extern const string_attr_type<std::string> VC_ANCHOR;
 extern const string_attr_type<role_t> VC_ROLE;

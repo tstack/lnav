@@ -531,12 +531,18 @@ public:
         RB_RAW,
         RB_FULL,
         RB_REWRITE,
+        RB_MARK_SEARCHES,
     };
 
     enum {
         RF_RAW = (1UL << RB_RAW),
         RF_FULL = (1UL << RB_FULL),
         RF_REWRITE = (1UL << RB_REWRITE),
+        /**
+         * Mark what the named searches matched (SA_SEARCH_MATCH).  This is
+         * handled by textview_curses and not passed on to the sub-source.
+         */
+        RF_MARK_SEARCHES = (1UL << RB_MARK_SEARCHES),
     };
 
     typedef long line_flags_t;
@@ -1126,6 +1132,53 @@ public:
         return this->tc_named_searches;
     }
 
+    /**
+     * Mark the text in a range of a rendered line that each named search
+     * matched with the search's name (SA_SEARCH_MATCH).  The disabled ones
+     * are included since nothing is drawn for the marks, the user of them can
+     * tell which they want by the names.  The text can have several lines,
+     * each is matched on its own, like when searching.
+     */
+    void mark_named_search_matches(attr_line_t& al, const line_range& lr) const;
+
+    /**
+     * Like mark_named_search_matches(), but for a line from
+     * list_overlay_source::list_meta_for_row(), where only the SA_META_TEXT
+     * is searched.
+     */
+    void mark_meta_search_matches(attr_line_t& al) const;
+
+    /**
+     * The work that is left for the search in the given slot, in both the
+     * lines' text and their metadata (comments, tags, ...).
+     */
+    std::vector<grep_proc<vis_line_t>::request_t> unfinished_search_requests(
+        size_t slot) const;
+
+    /**
+     * How many requests have been finished for the search in the given slot,
+     * in both the lines' text and their metadata.
+     */
+    uint64_t finished_search_requests(size_t slot) const;
+
+    /**
+     * The ranges of lines whose text has yet to be searched for the pattern in
+     * the given slot, sorted and without overlaps.  Outside of them,
+     * search_matches_for_slot() has every match.
+     */
+    std::vector<std::pair<vis_line_t, vis_line_t>> unsearched_ranges(
+        size_t slot) const;
+
+    /**
+     * Goes up whenever lines that have been searched are searched over again
+     * because the view's lines changed, like after a filter is added, but not
+     * when lines are only added at the end.
+     */
+    uint32_t get_search_generation() const
+    {
+        return this->tc_search_generation;
+    }
+
     /** @return nullptr if there is no search with the given name. */
     const named_search* find_named_search(const std::string& name) const;
 
@@ -1461,6 +1514,7 @@ protected:
      * ranges, so this is kept here rather than in either of them.
      */
     vis_line_t tc_searched_through{0_vl};
+    uint32_t tc_search_generation{0};
     timeval tc_follow_deadline{0, 0};
     vis_line_t tc_follow_selection{-1_vl};
     std::function<bool()> tc_follow_func;

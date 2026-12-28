@@ -314,6 +314,13 @@ struct log_cursor {
     std::vector<column_constraint> lc_indexed_columns;
     std::vector<vis_line_t> lc_indexed_lines;
     msg_range lc_indexed_lines_range = msg_range::empty();
+    /**
+     * Ranges, [first, second), inside of lc_indexed_lines_range that the index
+     * says nothing about, so every line in them has to be visited.  They're in
+     * the order the cursor takes them, from the back, don't overlap, and have
+     * no line that is also in lc_indexed_lines.
+     */
+    std::vector<std::pair<vis_line_t, vis_line_t>> lc_unindexed_ranges;
 
     size_t lc_scanned_rows{0};
 
@@ -341,6 +348,13 @@ struct log_cursor {
      * line in the scan direction.
      */
     void advance();
+
+    /**
+     * Move to the first of the indexed lines and the lines of
+     * lc_unindexed_ranges that is at or after the given one in the scan
+     * direction.  There must be indexed lines left.
+     */
+    void take_indexed_line(vis_line_t from);
 
     void set_eof() { this->lc_curr_line = this->lc_end_line = 0_vl; }
 

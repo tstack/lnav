@@ -149,6 +149,11 @@ public:
          * for output that keeps the link itself, like HTML.
          */
         bool mr_url_footnotes{true};
+        /**
+         * Whether to put SA_META_TEXT on the text that is searched, for
+         * textview_curses::mark_meta_search_matches().
+         */
+        bool mr_mark_text{false};
     };
 
     /**

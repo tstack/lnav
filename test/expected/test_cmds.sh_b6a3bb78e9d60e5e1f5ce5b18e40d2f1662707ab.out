@@ -4574,9 +4574,13 @@ For support questions, email:
                groups a file's lines and, with the 'screen' display,
                the file-name, time, and time-offset columns.  The time
                column replaces the message's own timestamp and level,
-               so they are left out with it.  Defaults to {"display":
-               "default", "meta": false, "pretty": false, "margin":
-               true}.
+               so they are left out with it.  "searches" true marks
+               the text that the view's named searches matched,
+               whether they are enabled or not, with a
+               data-lnav-search attribute in the 'html' format that
+               has the names of the searches, separated by spaces.
+               Defaults to {"display": "default", "meta": false,
+               "pretty": false, "margin": true, "searches": false}.
 [4mResults[0m
   [4mline[0m      The number of the line in the view, or NULL
             for a header line.

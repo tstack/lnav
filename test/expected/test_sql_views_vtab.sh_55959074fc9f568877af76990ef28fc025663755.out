@@ -1,0 +1,3 @@
+0<span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log">2009-07-20 22:59:27,672:<span data-lnav-level="debug">DEBUG</span>:Hello, <span data-lnav-search="tail_end">World!</span>
+<span data-lnav-search="start">  How</span> are you today?</span>
+2<span title="File: {test_dir}/logfile_multiline.0&#10;Format: generic_log"><span class="-lnav_log-level-styles_error">2009-07-20 22:59:30,221:</span><span data-lnav-level="error"><span class="-lnav_log-level-styles_error">ERROR</span></span><span class="-lnav_log-level-styles_error">:Goodbye, </span><span data-lnav-search="tail_end" class="-lnav_log-level-styles_error">World!</span></span>

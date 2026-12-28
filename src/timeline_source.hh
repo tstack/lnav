@@ -135,6 +135,8 @@ public:
     timeline_status_source& ts_preview_status_source;
     ArenaAlloc::Alloc<char> ts_allocator{64 * 1024};
     bool ts_rebuild_in_progress{false};
+    /** The last rebuild was cancelled, so there are no rows to show. */
+    bool ts_rebuild_interrupted{false};
 
     struct opid_description_def_key {
         intern_string_t oddk_format_name;

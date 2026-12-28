@@ -334,6 +334,7 @@ for_each_run(const attr_line_t& al,
         run.sr_thread = nullptr;
         run.sr_level = nullptr;
         run.sr_src = nullptr;
+        run.sr_searches.clear();
         run.sr_notes.clear();
         run.sr_text.clear();
 
@@ -450,6 +451,14 @@ for_each_run(const attr_line_t& al,
                 run.sr_level = &attr.sa_value.get<std::string>();
             } else if (attr.sa_type == &SA_SRC_LOC_VALUE) {
                 run.sr_src = &attr.sa_value.get<std::string>();
+            } else if (attr.sa_type == &SA_SEARCH_MATCH) {
+                const auto& name = attr.sa_value.get<std::string>();
+                auto iter = std::lower_bound(
+                    run.sr_searches.begin(), run.sr_searches.end(), name);
+
+                if (iter == run.sr_searches.end() || *iter != name) {
+                    run.sr_searches.insert(iter, name);
+                }
             } else if (attr.sa_type == &VC_ANCHOR) {
                 if (start == static_cast<size_t>(attr_range.lr_start)) {
                     run.sr_id = &attr.sa_value.get<std::string>();

@@ -65,6 +65,11 @@ struct view_states {
      * so a client can read them again (logfile_sub_source::lss_notes_seq).
      */
     std::string vs_notes;
+    /**
+     * Changes when the named searches in the LOG view change or where the
+     * hits of the enabled ones are does, so a client can read them again.
+     */
+    std::string vs_searches;
     /** logfile_sub_source::lss_index_change_seq */
     uint64_t vs_log_index_seq{0};
     uint64_t vs_log_row_count{0};

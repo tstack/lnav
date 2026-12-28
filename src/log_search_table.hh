@@ -55,9 +55,9 @@ public:
 
     /**
      * Point the cursor at the messages that the named search behind this
-     * table already found, so that the scan does not have to look at
-     * anything else.  Does nothing for tables that did not come from a
-     * named search.
+     * table already found and at the lines it has yet to search, so that the
+     * scan does not have to look at anything else.  Does nothing for tables
+     * that did not come from a named search.
      */
     void drive_from_named_search(log_cursor& lc, logfile_sub_source& lss);
 
@@ -128,6 +128,8 @@ public:
     logline_value_vector lst_line_values_cache;
     auto_buffer lst_mismatch_bitmap{auto_buffer::alloc_bitmap(0)};
     uint32_t lst_index_generation{0};
+    /** The view's line count when lst_mismatch_bitmap was last extended. */
+    size_t lst_checked_lines{0};
     int64_t lst_rowid{-1};
 };
 

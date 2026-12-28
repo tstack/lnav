@@ -797,6 +797,132 @@ textview_curses::named_search_matches(vis_line_t start, vis_line_t end) const
     return retval;
 }
 
+void
+textview_curses::mark_named_search_matches(attr_line_t& al,
+                                           const line_range& lr) const
+{
+    // The same limit as the highlighting on the screen, but for each line.
+    static constexpr auto MAX_LINE_LENGTH = size_t{8192};
+
+    if (this->tc_named_searches.empty() || !lr.is_valid()) {
+        return;
+    }
+
+    const auto& str = al.get_string();
+    const auto stop = lr.lr_end == -1
+        ? str.size()
+        : std::min((size_t) lr.lr_end, str.size());
+
+    for (auto start = (size_t) lr.lr_start; start < stop;) {
+        const auto eol = std::min(str.find('\n', start), stop);
+        const auto sf = string_fragment::from_str_range(
+            str, start, std::min(eol, start + MAX_LINE_LENGTH));
+
+        start = eol + 1;
+        if (!sf.is_valid() || sf.empty()) {
+            continue;
+        }
+        for (const auto& ns : this->tc_named_searches) {
+            if (ns.ns_code == nullptr) {
+                continue;
+            }
+            ns.ns_code->capture_from(sf).for_each<PCRE2_NO_UTF_CHECK>(
+                [&al, &ns](lnav::pcre2pp::match_data& md) {
+                    const auto match_lr = to_line_range(md[0].value());
+
+                    if (!match_lr.empty()) {
+                        al.al_attrs.emplace_back(
+                            match_lr, SA_SEARCH_MATCH.value(ns.ns_name));
+                    }
+                });
+        }
+    }
+}
+
+void
+textview_curses::mark_meta_search_matches(attr_line_t& al) const
+{
+    // Marking adds attributes, so the ranges are collected first.
+    std::vector<line_range> ranges;
+
+    for (const auto& attr : al.get_attrs()) {
+        if (attr.sa_type == &SA_META_TEXT) {
+            ranges.emplace_back(attr.sa_range);
+        }
+    }
+    for (const auto& lr : ranges) {
+        this->mark_named_search_matches(al, lr);
+    }
+}
+
+std::vector<grep_proc<vis_line_t>::request_t>
+textview_curses::unfinished_search_requests(size_t slot) const
+{
+    std::vector<grep_proc<vis_line_t>::request_t> retval;
+
+    for (const auto& gp : {this->tc_search_proc, this->tc_meta_search_proc}) {
+        if (gp == nullptr) {
+            continue;
+        }
+        auto reqs = gp->unfinished_requests(grep_pattern_bit(slot));
+        retval.insert(retval.end(), reqs.begin(), reqs.end());
+    }
+
+    return retval;
+}
+
+uint64_t
+textview_curses::finished_search_requests(size_t slot) const
+{
+    uint64_t retval = 0;
+
+    for (const auto& gp : {this->tc_search_proc, this->tc_meta_search_proc}) {
+        if (gp != nullptr) {
+            retval += gp->finished_request_count(slot);
+        }
+    }
+
+    return retval;
+}
+
+std::vector<std::pair<vis_line_t, vis_line_t>>
+textview_curses::unsearched_ranges(size_t slot) const
+{
+    std::vector<std::pair<vis_line_t, vis_line_t>> ranges;
+
+    if (this->tc_search_proc != nullptr) {
+        for (const auto& req :
+             this->tc_search_proc->unfinished_requests(grep_pattern_bit(slot)))
+        {
+            ranges.emplace_back(req.r_start + req.r_searched, req.r_stop);
+        }
+    }
+    if (this->tc_sub_source != nullptr) {
+        // Lines that haven't been queued yet.
+        const auto line_count
+            = vis_line_t(this->tc_sub_source->text_line_count());
+
+        if (this->tc_searched_through < line_count) {
+            ranges.emplace_back(this->tc_searched_through, line_count);
+        }
+    }
+    std::sort(ranges.begin(), ranges.end());
+
+    std::vector<std::pair<vis_line_t, vis_line_t>> retval;
+    for (const auto& range : ranges) {
+        if (range.first >= range.second) {
+            continue;
+        }
+        if (!retval.empty() && range.first <= retval.back().second) {
+            retval.back().second = std::max(retval.back().second, range.second);
+        } else {
+            retval.emplace_back(range);
+        }
+    }
+
+    return retval;
+}
+
 const textview_curses::named_search*
 textview_curses::find_named_search(const std::string& name) const
 {
@@ -1601,6 +1727,8 @@ textview_curses::textview_value_for_row(vis_line_t row,
     {
         flags &= ~text_sub_source::RF_FULL;
     }
+    const auto mark_searches = (flags & text_sub_source::RF_MARK_SEARCHES) != 0;
+    flags &= ~text_sub_source::RF_MARK_SEARCHES;
     this->tc_sub_source->text_value_for_line(*this, row, str, flags);
     this->tc_sub_source->text_attrs_for_line(*this, row, sa);
 
@@ -1622,6 +1750,10 @@ textview_curses::textview_value_for_row(vis_line_t row,
 
     if (!body.empty() || !orig_line.empty()) {
         this->apply_highlights(value_out, body, orig_line);
+    }
+    if (mark_searches) {
+        // Hidden text is searched too, so this is done before it's replaced.
+        this->mark_named_search_matches(value_out, orig_line);
     }
 
     value_out.apply_hide(this->tc_hide_fields);
@@ -1948,6 +2080,7 @@ textview_curses::redo_search()
         const auto line_count
             = vis_line_t(this->tc_sub_source->text_line_count());
 
+        this->tc_search_generation += 1;
         gp->invalidate(patterns);
         this->match_reset(patterns);
         gp->queue_request(0_vl, line_count, patterns).start();
@@ -2022,6 +2155,9 @@ textview_curses::search_new_data(vis_line_t start)
         const auto line_count
             = vis_line_t(this->tc_sub_source->text_line_count());
 
+        if (start < this->tc_searched_through) {
+            this->tc_search_generation += 1;
+        }
         this->search_range(start, line_count);
         this->tc_searched_through = line_count;
     }
@@ -2071,6 +2207,7 @@ textview_curses::set_sub_source(text_sub_source* src)
         }
         // Nothing in the new source has been searched.
         this->tc_searched_through = 0_vl;
+        this->tc_search_generation += 1;
         // The metadata proc is bound to the old source's grepper, so it cannot
         // outlive it.  It is rebuilt by the search below.
         this->tc_meta_search_proc.reset();

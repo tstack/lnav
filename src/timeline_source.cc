@@ -247,7 +247,15 @@ timeline_header_overlay::list_static_overlay(const listview_curses& lv,
         if (y == 0) {
             this->gho_static_lines.clear();
 
-            if (this->gho_src->ts_filtered_count > 0) {
+            if (this->gho_src->ts_rebuild_interrupted) {
+                auto um = lnav::console::user_message::warning(
+                              "The timeline is empty because loading was "
+                              "interrupted")
+                              .with_help(attr_line_t("Use ")
+                                             .append(":reload-view"_keyword)
+                                             .append(" to load it again"));
+                this->gho_static_lines = um.to_attr_line().split_lines();
+            } else if (this->gho_src->ts_filtered_count > 0) {
                 auto um = lnav::console::user_message::warning(
                     attr_line_t()
                         .append(lnav::roles::number(
@@ -573,7 +581,9 @@ timeline_header_overlay::list_value_for_overlay(
         return;
     }
 
-    if (line >= this->gho_src->ts_time_order.size()) {
+    if (this->gho_src->ts_rebuild_in_progress
+        || line >= this->gho_src->ts_time_order.size())
+    {
         return;
     }
 
@@ -1061,7 +1071,18 @@ timeline_source::rebuild_indexes()
     auto& bm_meta = bm[&textview_curses::BM_META];
     auto& bm_parts = bm[&textview_curses::BM_PARTITION];
 
+    // The rows are freed below, so a rebuild that is cut short can't leave
+    // pointers to them behind.
+    const auto interrupted = [this]() {
+        this->ts_time_order.clear();
+        this->ts_index_progress(std::nullopt);
+        this->ts_rebuild_in_progress = false;
+        this->ts_rebuild_interrupted = true;
+        return false;
+    };
+
     this->ts_rebuild_in_progress = true;
+    this->ts_rebuild_interrupted = false;
     this->ts_id_states_seq = lnav::session::id_states_seq;
 
     static const bookmark_type_t* PRESERVE_TYPES[] = {
@@ -1138,9 +1159,7 @@ timeline_source::rebuild_indexes()
         }
         if (!lnav::logfile_enable_caches(files, on_progress)) {
             log_debug("timeline rebuild interrupted while caching");
-            this->ts_index_progress(std::nullopt);
-            this->ts_rebuild_in_progress = false;
-            return false;
+            return interrupted();
         }
     }
     for (const auto& [index, ld] : lnav::itertools::enumerate(this->ts_lss)) {
@@ -1305,8 +1324,7 @@ timeline_source::rebuild_indexes()
                     break;
                 case lnav::progress_result_t::interrupt:
                     log_debug("timeline rebuild interrupted");
-                    this->ts_rebuild_in_progress = false;
-                    return false;
+                    return interrupted();
             }
         }
     }
