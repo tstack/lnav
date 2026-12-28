@@ -134,6 +134,12 @@ run_cap_test ./drive_sql "select extract('failed \"x\": no such file') as result
 # a single named value is a map, the same as if there were several
 run_cap_test ./drive_sql "select extract('P { x: 2, u: User(id=5), l: [File { path: \"/a\" }] }') as result"
 
+# a path in parentheses does not include the closing one, and is part of an unquoted value
+run_cap_test ./drive_sql "select extract('prepare{force=false id=foo v0.1.0 (/src/foo) target=\"foo\"}') as result"
+
+# but, a path can have its own parentheses
+run_cap_test ./drive_sql "select extract('open(/a/b(c)/d) x=1') as result"
+
 run_cap_test ./drive_sql "select logfmt2json('foo=1 bar=2 baz=2e1 msg=hello') as result"
 
 run_cap_test ./drive_sql "SELECT substr('#foo', range_start) AS value FROM regexp_capture('#foo', '(\w+)') WHERE capture_index = 1"

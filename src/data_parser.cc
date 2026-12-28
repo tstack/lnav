@@ -97,6 +97,22 @@ data_parser::ends_item(const element_list_t& in_list,
     return true;
 }
 
+bool
+data_parser::is_aside(const element& before, const element& group) const
+{
+    if (group.e_group_end == -1) {
+        return false;
+    }
+
+    const auto gap = this->dp_scanner
+                         ->to_string_fragment(data_scanner::capture_t(
+                             before.e_capture.c_end, group.e_group_end))
+                         .to_string();
+    const auto paren = gap.find_first_not_of(" \t");
+
+    return paren != std::string::npos && paren > 0 && gap[paren] == '(';
+}
+
 void
 data_parser::pairup(data_parser::schema_id_t* schema,
                     data_parser::element_list_t& pairs_out,
@@ -149,6 +165,22 @@ data_parser::pairup(data_parser::schema_id_t* schema,
                 el_stack.PUSH_BACK(element(value, DNT_VALUE));
             }
             value.CLEAR();
+        } else if (group_depth > 0 && iter->e_token == DNT_GROUP
+                   && !el_stack.empty() && el_stack.back().e_token == DNT_KEY
+                   && in_list.el_format.df_separator == DT_EQUALS
+                   && key_comps.size() > 1 && key_comps.front().is_name()
+                   && is_aside(key_comps.back(), *iter))
+        {
+            // Parenthesized text after an unquoted value of several words,
+            // like "{pkg=foo v1.0 (/src/foo) next=1}", is more of the value and
+            // the last word is not a key.  Only in a group, since plain text
+            // does not say where a value ends.
+            element text = key_comps.front();
+
+            text.e_token = DT_SYMBOL;
+            text.e_capture.c_end = iter->e_group_end;
+            key_comps.CLEAR();
+            key_comps.PUSH_BACK(text);
         } else if (iter->e_token == DNT_GROUP && !el_stack.empty()
                    && el_stack.back().e_token == DNT_KEY
                    && key_comps.size() == 1 && key_comps.front().is_name()

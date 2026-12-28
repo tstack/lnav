@@ -405,6 +405,12 @@ public:
     static bool ends_item(const element_list_t& in_list,
                           element_list_t::const_iterator iter);
 
+    /**
+     * @return True if the group is in parentheses and there is space between
+     * it and the element before it, like "foo (bar)" and not "foo(bar)".
+     */
+    bool is_aside(const element& before, const element& group) const;
+
     void pairup(schema_id_t* schema,
                 element_list_t& pairs_out,
                 element_list_t& in_list,

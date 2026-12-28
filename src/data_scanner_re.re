@@ -415,7 +415,28 @@ std::optional<data_scanner::tokenize_result> data_scanner::tokenize_int(text_for
        <init, bol> [a-zA-Z0-9]+":/""/"?[^\x00\x16\x1b\r\n\t '"[\](){}]+[/a-zA-Z0-9\-=&?%] { RET(DT_URL); }
        <init, bol> "$"("!"|"?"|"#"|[a-zA-Z0-9_]+) / [^/] { RET(DT_ID); }
        <init, bol> "${"("!"|"?"|"#"|[a-zA-Z0-9_]+)"}" { RET(DT_ID); }
-       <init, bol> ("$"[a-zA-Z0-9_]+)?("/"|"./"|"../"|[A-Z]":\\"|"\\\\")("Program Files"(" (x86)")?)?[a-zA-Z0-9_\.\-\~/\\!@#$%^&*()]* { RET(DT_PATH); }
+       <init, bol> ("$"[a-zA-Z0-9_]+)?("/"|"./"|"../"|[A-Z]":\\"|"\\\\")("Program Files"(" (x86)")?)?[a-zA-Z0-9_\.\-\~/\\!@#$%^&*()]* {
+           // A path can have parentheses, like "Program Files (x86)", but one
+           // that closes a group opened before the path is not part of it.
+           CAPTURE(DT_PATH);
+           auto depth = 0;
+           for (auto index = cap_all.c_begin; index < cap_all.c_end; index++) {
+               const auto ch = this->ds_input.sf_string[index];
+
+               if (ch == '(') {
+                   depth += 1;
+               } else if (ch == ')') {
+                   depth -= 1;
+                   if (depth < 0) {
+                       cap_all.c_end = index;
+                       cap_inner.c_end = index;
+                       this->ds_next_offset = index;
+                       break;
+                   }
+               }
+           }
+           return tokenize_result{token_out, cap_all, cap_inner, this->ds_input.sf_string};
+       }
        <init, bol> (SPACE|NUM)NUM":"NUM{2}/[^:] { RET(DT_TIME); }
        <init, bol> (SPACE|NUM)NUM?":"NUM{2}":"NUM{2}([.,:]NUM{3,9})?/[^:] { RET(DT_TIME); }
        <init, bol> [0-9a-fA-F][0-9a-fA-F]((":"|"-")[0-9a-fA-F][0-9a-fA-F])+ {
