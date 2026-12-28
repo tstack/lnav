@@ -1,0 +1,2 @@
+Row 0:
+  Column     result: {"Dog":{"name":"Rex","owner":{"User":{"id":5,"name":"Bob"}},"tags":["a","b"]}}

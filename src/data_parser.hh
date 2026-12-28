@@ -331,9 +331,18 @@ public:
 
         bool is_value() const;
 
+        /** @return True if this token can name a group, like "Foo" in "Foo(1)". */
+        bool is_name() const;
+
         void print(FILE* out, data_scanner&, int offset = 0) const;
 
         data_scanner::capture_t e_capture;
+        /**
+         * For a DNT_GROUP, the offset just past the closing bracket, since
+         * e_capture only covers the content.  It is -1 if the group was not
+         * closed.
+         */
+        int e_group_end{-1};
         data_token_t e_token;
 
         element_list_t* e_sub_elements;
@@ -386,6 +395,15 @@ public:
     };
 
     data_parser(data_scanner* ds);
+
+    static void name_quoted_keys(element_list_t& in_list);
+
+    /**
+     * @return True if the element at iter is the last one in its item, that
+     * is, it is followed by a terminator or the end of the list.
+     */
+    static bool ends_item(const element_list_t& in_list,
+                          element_list_t::const_iterator iter);
 
     void pairup(schema_id_t* schema,
                 element_list_t& pairs_out,

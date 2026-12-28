@@ -79,6 +79,13 @@ public:
             std::make_unique<lnav::document::hier_node>());
     }
 
+    /**
+     * @param sa The attributes of a log message.
+     * @return The offset of the part of the message to pretty-print, which is
+     * the body and any "struct" fields before it.
+     */
+    static std::optional<int> message_start(const string_attrs_t& sa);
+
     void append_to(attr_line_t& al);
 
     std::vector<lnav::document::section_interval_t> take_intervals()

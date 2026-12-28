@@ -1000,6 +1000,10 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT log_line, log_time, log_body FROM all_logs" \
     ${test_dir}/logfile_rust_tracing_text.1
 
+# the padding before the elapsed time is dropped with the time
+run_cap_test ${lnav_test} -n \
+    ${test_dir}/logfile_rust_tracing_text.3
+
 # absolute timestamps, in UTC and with an offset, and the optional thread,
 # file, and line parts
 run_cap_test ${lnav_test} -n \

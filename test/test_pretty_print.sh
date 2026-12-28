@@ -77,3 +77,8 @@ run_cap_test ${lnav_test} -n \
     -c ":goto 6" \
     -c ":switch-to-view pretty" \
     test_pretty_in.4 test_pretty_in.5
+
+# "struct" fields before the body are pretty-printed
+run_cap_test env TZ=UTC ${lnav_test} -n \
+    -c ":switch-to-view pretty" \
+    ${test_dir}/logfile_rust_tracing_text.3

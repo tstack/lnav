@@ -466,6 +466,8 @@ public:
 
 extern const string_attr_type<void> SA_ORIGINAL_LINE;
 extern const string_attr_type<void> SA_BODY;
+/** The value of a field whose kind is "struct". */
+extern const string_attr_type<void> SA_STRUCT;
 extern const string_attr_type<void> SA_SRC_FILE;
 extern const string_attr_type<void> SA_SRC_LINE;
 extern const string_attr_type<void> SA_SRC_LOC;

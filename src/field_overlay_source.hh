@@ -31,8 +31,10 @@
 #define LNAV_FIELD_OVERLAY_SOURCE_H
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stack>
+#include <string>
 #include <vector>
 
 #include "base/lrucache.hpp"
@@ -179,8 +181,24 @@ public:
     std::optional<size_t> fos_header_metric_state;
 
     struct row_info {
+        row_info(std::optional<logline_value_meta> meta, std::string value)
+            : ri_meta(std::move(meta)),
+              ri_value(std::make_shared<const std::string>(std::move(value)))
+        {
+        }
+
+        row_info(std::optional<logline_value_meta> meta,
+                 std::shared_ptr<const std::string> value)
+            : ri_meta(std::move(meta)), ri_value(std::move(value))
+        {
+        }
+
         std::optional<logline_value_meta> ri_meta;
-        std::string ri_value;
+        /**
+         * The value to copy for the row.  Shared since a pretty-printed value
+         * can be megabytes long and span many thousands of rows.
+         */
+        std::shared_ptr<const std::string> ri_value;
     };
 
     std::map<size_t, row_info> fos_row_to_field_meta;

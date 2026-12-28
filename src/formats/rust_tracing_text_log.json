@@ -8,7 +8,7 @@
         ],
         "regex": {
             "std": {
-                "pattern": "^\\s*(?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})|\\d+\\.\\d{9}s)\\s+(?<level>TRACE|DEBUG|INFO|WARN|ERROR)\\s+(?:(?!ThreadId\\()(?<thread>[^\\s{}:\"=]+)\\s+)?(?:ThreadId\\((?<thread_id>\\d+)\\) )?(?:(?<spans>[\\w-]+(?:\\{|:(?!:)).*?:) )?(?<target>\\w[\\w.-]*(?:::[\\w.-]+)*): (?:(?<file>[^\\s:]+\\.rs):(?:(?<line>\\d+):)? )?(?<body>.*)$"
+                "pattern": "^(?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})|\\s*\\d+\\.\\d{9}s)\\s+(?<level>TRACE|DEBUG|INFO|WARN|ERROR)\\s+(?:(?!ThreadId\\()(?<thread>[^\\s{}:\"=]+)\\s+)?(?:ThreadId\\((?<thread_id>\\d+)\\) )?(?:(?<spans>[\\w-]+(?:\\{|:(?!:)).*?:) )?(?<target>\\w[\\w.-]*(?:::[\\w.-]+)*): (?:(?<file>[^\\s:]+\\.rs):(?:(?<line>\\d+):)? )?(?<body>.*)$"
             }
         },
         "timestamp-format": [
@@ -31,7 +31,7 @@
                 "description": "The ID of the thread, when the subscriber is configured with `with_thread_ids(true)`"
             },
             "spans": {
-                "kind": "string",
+                "kind": "struct",
                 "description": "The spans that the event is in, from the outermost to the innermost, with their fields"
             },
             "target": {

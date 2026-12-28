@@ -110,6 +110,30 @@ run_cap_test ./drive_sql "select extract(null) as result"
 
 run_cap_test ./drive_sql "select extract(1) as result"
 
+# a named group is the value of the key before it, not a field of its own
+run_cap_test ./drive_sql "select extract('[File { path: \"/a\", link: Some(\"/b\"), dest: Some(\"/c\"), kind: Normal }, File { path: \"/d\", link: None, dest: None, kind: Debug }]') as result"
+
+run_cap_test ./drive_sql "select extract('Dog{name=Rex, owner=User(id=5, name=Bob), tags=[a, b]}') as result"
+
+run_cap_test ./drive_sql "select extract('err: Some(\"x\")') as result"
+
+# a group in the middle of a value does not split the value
+run_cap_test ./drive_sql "select extract('a: 1; b: c (d) e; f: 2') as result"
+
+# an empty string is a value, so the group after it is a separate field
+run_cap_test ./drive_sql "select extract('Foo { a: \"\", Some(1) }') as result"
+
+# quoted names in a group are keys
+run_cap_test ./drive_sql "select extract('{\"a\": 1, \"b\": [1, 2], \"c d\": {\"e\": null}}') as result"
+
+run_cap_test ./drive_sql "select extract('settings {''days'': 90, ''keep'': True, ''tags'': [''x'', ''y'']}') as result"
+
+# but, not in text
+run_cap_test ./drive_sql "select extract('failed \"x\": no such file') as result"
+
+# a single named value is a map, the same as if there were several
+run_cap_test ./drive_sql "select extract('P { x: 2, u: User(id=5), l: [File { path: \"/a\" }] }') as result"
+
 run_cap_test ./drive_sql "select logfmt2json('foo=1 bar=2 baz=2e1 msg=hello') as result"
 
 run_cap_test ./drive_sql "SELECT substr('#foo', range_start) AS value FROM regexp_capture('#foo', '(\w+)') WHERE capture_index = 1"

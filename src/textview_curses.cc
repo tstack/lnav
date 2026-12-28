@@ -816,7 +816,8 @@ textview_curses::mark_named_search_matches(attr_line_t& al,
     for (auto start = (size_t) lr.lr_start; start < stop;) {
         const auto eol = std::min(str.find('\n', start), stop);
         const auto sf = string_fragment::from_str_range(
-            str, start, std::min(eol, start + MAX_LINE_LENGTH));
+            str, start, std::min(eol, start + MAX_LINE_LENGTH))
+                            .without_partial_codepoint();
 
         start = eol + 1;
         if (!sf.is_valid() || sf.empty()) {

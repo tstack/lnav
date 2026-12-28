@@ -1,0 +1,4 @@
+2026-12-28 03:06:36.688611000 TRACE cargo: start="2026-12-28T03:06:36.688611Z"
+2026-12-28 03:06:39.138942417 DEBUG main:exec:compile{unit=Unit { pkg: Package { name: "log2src", version: "0.1.0" }, kind: Host, features: ["bundled-sqlite", "default"], rustflags: [], is_std: false } force_rebuild=false}: cargo::compiler::fingerprint: fingerprint at: /home/user/demo/lib-log2src
+2026-12-28 03:06:48.697661250 TRACE main:cli: cargo::context: get cv ConfigKey { env: "CARGO_TERM", parts: [("term", 5)] }
+[31m2026-12-28 03:08:39.697661250[0m[31m [0m[31mERROR[0m[31m [0m[31mmain:exec:[0m[31m [0m[31mgc[0m[31m: [0m[31mfailed to auto-clean cache data: database is locked[0m

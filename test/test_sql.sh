@@ -571,6 +571,21 @@ sc_bytes
 78929
 EOF
 
+# the value of a named group has its closing bracket
+cat > logline_named_group.log <<EOF
+Nov  3 09:23:38 veridian app[1]: a: 1; b: Some(2); c: x (y) z; d: Foo()
+EOF
+
+run_test ${lnav_test} -n \
+    -c ";select a, b, c, d from logline" \
+    -c ':write-csv-to -' \
+    logline_named_group.log
+
+check_output "named groups in the logline table are not working" <<EOF
+a,b,c,d
+1,Some(2),x (y) z,Foo()
+EOF
+
 
 run_test ${lnav_test} -n \
     -c ':goto 1' \

@@ -1114,6 +1114,11 @@ logfile_sub_source::text_attrs_for_line(textview_curses& lv,
         if (line_value.lv_meta.is_hidden()) {
             this->lss_token_al.al_attrs.emplace_back(
                 line_value.lv_origin, SA_HIDDEN.value(ui_icon_t::hidden));
+        } else if (line_value.lv_meta.lvm_kind == value_kind_t::VALUE_STRUCT
+                   && !line_value.lv_origin.empty())
+        {
+            this->lss_token_al.al_attrs.emplace_back(line_value.lv_origin,
+                                                     SA_STRUCT.value());
         }
 
         if (!line_value.lv_meta.lvm_identifier
@@ -3190,7 +3195,7 @@ logfile_sub_source::text_row_details(const textview_curses& tc)
                     yajlpp_map root(gen);
 
                     root.gen("value");
-                    root.gen(iter->second.ri_value);
+                    root.gen(*iter->second.ri_value);
                 }
 
                 return json_string(gen);

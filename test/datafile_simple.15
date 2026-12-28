@@ -10,9 +10,6 @@ pair  47:63                                                 ^--------------^    
  val  65:78                                                                   ^-----------^                                                                                                                                                   Action.CREATE
 pair  65:78                                                                   ^-----------^                                                                                                                                                   Action.CREATE
  key  80:83                                                                                  ^-^                                                                                                                                              ino
-quot  84:84                                                                                     ^                                                                                                                                             
- val  84:84                                                                                     ^                                                                                                                                             
-pair  80:84                                                                                  ^--^                                                                                                                                             ino=
  key  84:91                                                                                      ^-----^                                                                                                                                      LocalID
  key  92:97                                                                                              ^---^                                                                                                                                inode
  num  98:105                                                                                                   ^-----^                                                                                                                        5567236
@@ -21,6 +18,8 @@ pair  92:105                                                                    
  grp  92:105                                                                                             ^-----------^                                                                                                                        inode=5567236
  val  92:105                                                                                             ^-----------^                                                                                                                        inode=5567236
 pair  84:105                                                                                     ^-------------------^                                                                                                                        LocalID(inode=5567236
+ val  84:106                                                                                     ^--------------------^                                                                                                                       LocalID(inode=5567236)
+pair  80:106                                                                                 ^------------------------^                                                                                                                       ino=LocalID(inode=5567236)
  key 108:112                                                                                                             ^--^                                                                                                                 path
 quot 115:140                                                                                                                    ^-----------------------^                                                                                     /Users/stack/Google Drive
  val 115:140                                                                                                                    ^-----------------------^                                                                                     /Users/stack/Google Drive
@@ -30,9 +29,6 @@ quot 150:167                                                                    
  val 150:167                                                                                                                                                       ^---------------^                                                          pyjsonpath1.patch
 pair 143:167                                                                                                                                                ^----------------------^                                                          name=u'pyjsonpath1.patch
  key 170:180                                                                                                                                                                           ^--------^                                             parent_ino
-quot 181:181                                                                                                                                                                                     ^                                            
- val 181:181                                                                                                                                                                                     ^                                            
-pair 170:181                                                                                                                                                                           ^---------^                                            parent_ino=
  key 181:188                                                                                                                                                                                      ^-----^                                     LocalID
  key 189:194                                                                                                                                                                                              ^---^                               inode
  num 195:203                                                                                                                                                                                                    ^------^                      46166734
@@ -41,6 +37,8 @@ pair 189:203                                                                    
  grp 189:203                                                                                                                                                                                              ^------------^                      inode=46166734
  val 189:203                                                                                                                                                                                              ^------------^                      inode=46166734
 pair 181:203                                                                                                                                                                                      ^--------------------^                      LocalID(inode=46166734
+ val 181:204                                                                                                                                                                                      ^---------------------^                     LocalID(inode=46166734)
+pair 170:204                                                                                                                                                                           ^--------------------------------^                     parent_ino=LocalID(inode=46166734)
  key 206:215                                                                                                                                                                                                               ^-------^          is_folder
 cnst 216:221                                                                                                                                                                                                                         ^---^    False
  val 216:221                                                                                                                                                                                                                         ^---^    False
@@ -56,39 +54,23 @@ format      :Worker successfully completed [#)]
 {
     "Worker successfully completed": [
         {
-            "ImmutableChange": [
-                "Direction.UPLOAD",
-                "Action.CREATE",
-                {
-                    "ino": ""
+            "ImmutableChange": {
+                "col_0": "Direction.UPLOAD",
+                "col_1": "Action.CREATE",
+                "ino": {
+                    "LocalID": {
+                        "inode": 5567236
+                    }
                 },
-                {
-                    "LocalID": [
-                        {
-                            "inode": 5567236
-                        }
-                    ]
+                "path": "/Users/stack/Google Drive",
+                "name": "pyjsonpath1.patch",
+                "parent_ino": {
+                    "LocalID": {
+                        "inode": 46166734
+                    }
                 },
-                {
-                    "path": "/Users/stack/Google Drive"
-                },
-                {
-                    "name": "pyjsonpath1.patch"
-                },
-                {
-                    "parent_ino": ""
-                },
-                {
-                    "LocalID": [
-                        {
-                            "inode": 46166734
-                        }
-                    ]
-                },
-                {
-                    "is_folder": false
-                }
-            ]
+                "is_folder": false
+            }
         }
     ]
 }

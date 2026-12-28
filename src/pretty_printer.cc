@@ -29,6 +29,8 @@
 
 #include "pretty_printer.hh"
 
+#include <algorithm>
+
 #include <sys/types.h>
 
 #include "base/auto_mem.hh"
@@ -37,6 +39,23 @@
 #include "config.h"
 
 constexpr auto MIN_QUOTED_PRETTY_SIZE = 8;
+
+std::optional<int>
+pretty_printer::message_start(const string_attrs_t& sa)
+{
+    const auto body_lr = find_string_attr_range(sa, &SA_BODY);
+    if (!body_lr.is_valid()) {
+        return std::nullopt;
+    }
+
+    auto retval = body_lr.lr_start;
+    for (const auto& attr : sa) {
+        if (attr.sa_type == &SA_STRUCT && attr.sa_range.is_valid()) {
+            retval = std::min(retval, attr.sa_range.lr_start);
+        }
+    }
+    return retval;
+}
 
 void
 pretty_printer::append_to(attr_line_t& al)

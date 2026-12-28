@@ -32,10 +32,11 @@
                 "col_0": "Cluster-52"
             },
             "col_0": "perf",
-            "metrics": "",
-            "N3Vim5Fault8NotFound9ExceptionE": {
-                "Fault cause": "vim.fault.NotFound",
-                "col_0": ">"
+            "metrics": {
+                "N3Vim5Fault8NotFound9ExceptionE": {
+                    "Fault cause": "vim.fault.NotFound",
+                    "col_0": ">"
+                }
             }
         }
     }

@@ -16,9 +16,7 @@ msg         :DHCPACK from 10.1.10.1 (xid=0xd16b79d)
 format      :DHCPACK from # (#)
 {
     "from": "10.1.10.1",
-    "col_0": [
-        {
-            "xid": "0xd16b79d"
-        }
-    ]
+    "col_0": {
+        "xid": "0xd16b79d"
+    }
 }

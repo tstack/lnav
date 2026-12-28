@@ -49,6 +49,54 @@ data_parser::data_parser(data_scanner* ds)
     }
 }
 
+/**
+ * Turn the quoted strings that name a value in a group into symbols, like
+ * "a" and "b" in '{"a": 1, "b": 2}', so they are treated as keys and not as
+ * values.  A string must be the only thing between the start of an item in
+ * the group and the separator.
+ */
+void
+data_parser::name_quoted_keys(element_list_t& in_list)
+{
+    const auto& format = in_list.el_format;
+    element* candidate = nullptr;
+    auto item_start = true;
+
+    for (auto& elem : in_list) {
+        switch (elem.e_token) {
+            case DT_WHITE:
+            case DT_LINE:
+            case DT_CSI:
+                continue;
+            default:
+                break;
+        }
+        if (candidate != nullptr && elem.e_token == format.df_separator) {
+            candidate->e_token = DT_SYMBOL;
+        }
+        candidate = item_start && elem.e_token == DT_QUOTED_STRING ? &elem
+                                                                   : nullptr;
+        item_start = elem.e_token == format.df_terminator;
+    }
+}
+
+bool
+data_parser::ends_item(const element_list_t& in_list,
+                       element_list_t::const_iterator iter)
+{
+    for (++iter; iter != in_list.end(); ++iter) {
+        switch (iter->e_token) {
+            case DT_WHITE:
+            case DT_LINE:
+            case DT_CSI:
+                continue;
+            default:
+                return iter->e_token == in_list.el_format.df_terminator;
+        }
+    }
+    return true;
+}
+
 void
 data_parser::pairup(data_parser::schema_id_t* schema,
                     data_parser::element_list_t& pairs_out,
@@ -65,6 +113,10 @@ data_parser::pairup(data_parser::schema_id_t* schema,
     POINT_TRACE("pairup_start");
 
     FORMAT_TRACE(in_list);
+
+    if (group_depth > 0) {
+        name_quoted_keys(in_list);
+    }
 
     for (auto iter = in_list.begin(); iter != in_list.end(); ++iter) {
         if (iter->e_token == DNT_GROUP) {
@@ -95,6 +147,37 @@ data_parser::pairup(data_parser::schema_id_t* schema,
             strip(value, element_is_space{});
             if (!value.empty()) {
                 el_stack.PUSH_BACK(element(value, DNT_VALUE));
+            }
+            value.CLEAR();
+        } else if (iter->e_token == DNT_GROUP && !el_stack.empty()
+                   && el_stack.back().e_token == DNT_KEY
+                   && key_comps.size() == 1 && key_comps.front().is_name()
+                   && (el_stack.size() == 1
+                       || in_list.el_format.df_appender == DT_INVALID
+                       || in_list.el_format.df_terminator == DT_INVALID
+                       || ends_item(in_list, iter)))
+        {
+            // A name between a separator and a group, like "Some" in
+            // "link: Some(1)", is part of the value and not another key.
+            // The value is then a pair of the name and the group.  If a
+            // terminator is expected and there is more text before it, the
+            // group is in the middle of a plain value and is left alone.
+            const auto group_end = iter->e_group_end;
+            element_list_t ELEMENT_LIST_T(group_value),
+                ELEMENT_LIST_T(named_group);
+
+            named_group.PUSH_BACK(element(key_comps, DNT_KEY, false));
+            group_value.PUSH_BACK(*iter);
+            named_group.PUSH_BACK(element(group_value, DNT_VALUE));
+            key_comps.CLEAR();
+            value.CLEAR();
+            value.PUSH_BACK(element(named_group, DNT_PAIR));
+            el_stack.PUSH_BACK(element(value, DNT_VALUE));
+            if (group_end != -1) {
+                // The text of the value starts with the name, so it needs
+                // the closing bracket as well.  This is done last because
+                // copying an element recomputes its capture.
+                el_stack.back().e_capture.c_end = group_end;
             }
             value.CLEAR();
         } else if (iter->e_token == in_list.el_format.df_separator
@@ -615,6 +698,7 @@ data_parser::discover_format()
                 empty.e_capture.c_begin = elem.e_capture.c_begin + 1;
                 empty.e_capture.c_end = elem.e_capture.c_begin + 1;
                 empty.e_token = DNT_GROUP;
+                empty.e_group_end = tok_res->tr_capture.c_end;
                 empty.assign_elements(empty_list);
                 break;
             }
@@ -644,6 +728,7 @@ data_parser::discover_format()
                         riter->back().assign_elements(
                             this->dp_group_stack.back());
                     }
+                    riter->back().e_group_end = tok_res->tr_capture.c_end;
                     this->dp_group_stack.pop_back();
                 } else {
                     this->dp_group_stack.back().PUSH_BACK(elem);
@@ -1196,6 +1281,7 @@ data_parser::element::element(const data_parser::element& other)
     /* require(other.e_sub_elements == nullptr); */
 
     this->e_capture = other.e_capture;
+    this->e_group_end = other.e_group_end;
     this->e_token = other.e_token;
     this->e_sub_elements = nullptr;
     if (other.e_sub_elements != nullptr) {
@@ -1213,6 +1299,7 @@ data_parser::element&
 data_parser::element::operator=(const data_parser::element& other)
 {
     this->e_capture = other.e_capture;
+    this->e_group_end = other.e_group_end;
     this->e_token = other.e_token;
     this->e_sub_elements = nullptr;
     if (other.e_sub_elements != nullptr) {
@@ -1352,6 +1439,19 @@ data_parser::element::is_value() const
         case DT_EMAIL:
         case DT_CONSTANT:
         case DT_ANCHOR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool
+data_parser::element::is_name() const
+{
+    switch (this->e_token) {
+        case DT_WORD:
+        case DT_SYMBOL:
+        case DT_ID:
             return true;
         default:
             return false;

@@ -33,6 +33,7 @@
 
 constexpr string_attr_type<void> SA_ORIGINAL_LINE("original_line");
 constexpr string_attr_type<void> SA_BODY("body");
+constexpr string_attr_type<void> SA_STRUCT("struct");
 constexpr string_attr_type<void> SA_SRC_FILE("src-file");
 constexpr string_attr_type<void> SA_SRC_LINE("src-line");
 constexpr string_attr_type<void> SA_SRC_LOC("src-loc");

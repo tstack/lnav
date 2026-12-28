@@ -1,0 +1,2 @@
+Row 0:
+  Column     result: [{"File":{"path":"/a","link":{"Some":["/b"]},"dest":{"Some":["/c"]},"kind":"Normal"}},{"File":{"path":"/d","link":null,"dest":null,"kind":"Debug"}}]

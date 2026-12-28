@@ -22,9 +22,7 @@ format      :DHCPREQUEST on eth0 to # port # (#)
 {
     "to": "10.1.10.1",
     "port": 67,
-    "col_0": [
-        {
-            "xid": "0xd16b79d"
-        }
-    ]
+    "col_0": {
+        "xid": "0xd16b79d"
+    }
 }

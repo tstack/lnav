@@ -28,9 +28,7 @@ format      :DHCPDISCOVER on eth0 to # port # interval # (#)
     "to": "255.255.255.255",
     "port": 67,
     "interval": 5,
-    "col_0": [
-        {
-            "xid": "0xd16b79d"
-        }
-    ]
+    "col_0": {
+        "xid": "0xd16b79d"
+    }
 }

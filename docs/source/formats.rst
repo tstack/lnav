@@ -587,7 +587,9 @@ object with the following fields:
   regexes.
 
   :kind: The type of data that was captured **string**, **integer**,
-    **float**, **json**, **quoted**, **timestamp**.
+    **float**, **json**, **struct**, **quoted**, **timestamp**.
+    A **struct** field that comes before the message body is expanded
+    along with the body in the pretty-print view.
   :collate: The name of the SQLite collation function for this value.
     The standard SQLite collation functions can be used as well as the
     ones defined by lnav, as described in :ref:`collators`.

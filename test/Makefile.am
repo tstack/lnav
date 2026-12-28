@@ -499,6 +499,7 @@ dist_noinst_DATA = \
 	logfile_rust_tracing_text.0 \
 	logfile_rust_tracing_text.1 \
 	logfile_rust_tracing_text.2 \
+	logfile_rust_tracing_text.3 \
 	logfile_shop_access_log.0 \
 	logfile_spark.0 \
 	logfile_spark_dupe.0 \
@@ -780,6 +781,7 @@ DISTCLEANFILES = \
 	logfile_rollover.1.live \
 	test.log \
 	logfile_stdin.log \
+	logline_named_group.log \
 	logfile_stdin.0.log \
 	logfile_syslog_test.0 \
 	logfile_syslog_test.2 \

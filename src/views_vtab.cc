@@ -2174,22 +2174,24 @@ meta_line_without_margin(const attr_line_t& al)
 
 /**
  * The line in al laid out as the PRETTY view lays out a log message: the
- * body pretty-printed with the line's attributes, after what is drawn before
- * it.  A line without a body is left as it is.
+ * body, and any "struct" fields before it, pretty-printed with the line's
+ * attributes, after what is drawn before them.  A line without a body is left
+ * as it is.
  */
 static attr_line_t
 pretty_view_line(const attr_line_t& al)
 {
     const auto orig_lr
         = find_string_attr_range(al.get_attrs(), &SA_ORIGINAL_LINE);
-    const auto body_lr = find_string_attr_range(al.get_attrs(), &SA_BODY);
-    if (!orig_lr.is_valid() || !body_lr.is_valid()) {
+    const auto pretty_start = pretty_printer::message_start(al.get_attrs());
+    if (!orig_lr.is_valid() || !pretty_start) {
         return al;
     }
 
     auto orig_al = al.subline(orig_lr.lr_start, orig_lr.length());
     auto retval = al.subline(0, orig_lr.lr_start);
-    data_scanner ds(orig_al.get_string(), body_lr.lr_start - orig_lr.lr_start);
+    data_scanner ds(orig_al.get_string(),
+                    pretty_start.value() - orig_lr.lr_start);
     pretty_printer pp(&ds, orig_al.get_attrs());
     attr_line_t pretty_al;
 

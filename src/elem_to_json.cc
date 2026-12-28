@@ -143,12 +143,50 @@ list_elements_to_json(yajl_gen gen,
     list_body_elements_to_json(gen, dp, el);
 }
 
+/**
+ * @return True if the pair was written with a separator, like "a: 1", and is
+ * not a name followed by its value, like "File" in "[File { path: ... }]".
+ */
+static bool
+pair_has_separator(data_parser& dp, const data_parser::element& pair)
+{
+    size_t key_len, value_len;
+    const auto* key_str
+        = dp.get_element_string(pair.e_sub_elements->front(), key_len);
+    const auto* value_str
+        = dp.get_element_string(pair.get_pair_value(), value_len);
+
+    if (key_len == 0) {
+        return false;
+    }
+    for (const auto* ch = key_str + key_len; ch < value_str; ++ch) {
+        switch (*ch) {
+            case ':':
+            case '=':
+                return true;
+            case '"':
+            case '\'':
+            case ' ':
+            case '\t':
+            case '\r':
+            case '\n':
+                break;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
 static void
 map_elements_to_json(yajl_gen gen,
                      data_parser& dp,
                      data_parser::element_list_t* el)
 {
-    bool unique_names = el->size() > 1;
+    // A single named value is a map, as it would be with others beside it.
+    bool unique_names = el->size() > 1
+        || (el->front().e_token == DNT_PAIR
+            && pair_has_separator(dp, el->front()));
     std::vector<std::string> names;
 
     for (auto& iter : *el) {

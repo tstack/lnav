@@ -1146,6 +1146,8 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
             } else {
                 pretty_lines.insert(pretty_lines.begin(), prefix);
             }
+            const auto shared_value
+                = std::make_shared<const std::string>(value);
             for (size_t lpc = 0; lpc < pretty_lines.size(); lpc++) {
                 if (lpc > 0) {
                     pretty_lines[lpc].insert(0, "     ");
@@ -1153,7 +1155,7 @@ field_overlay_source::build_field_lines(const listview_curses& lv,
                 this->fos_row_to_field_meta.emplace(this->fos_lines.size(),
                                                     row_info{
                                                         std::nullopt,
-                                                        value,
+                                                        shared_value,
                                                     });
                 this->fos_lines.emplace_back(pretty_lines[lpc]);
             }
@@ -1338,7 +1340,8 @@ field_overlay_source::build_search_lines(const listview_curses& lv,
     // must not disagree with the search marks.
     const auto& msg_str = this->fos_log_helper.ldh_attr_line.al_string;
     const auto msg_sf = string_fragment::from_str_range(
-        msg_str, 0, std::min(size_t{8192}, msg_str.size()));
+        msg_str, 0, std::min(size_t{8192}, msg_str.size()))
+                            .without_partial_codepoint();
     std::vector<search_row> rows;
     size_t name_size = 0;
 

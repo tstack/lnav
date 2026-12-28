@@ -457,19 +457,19 @@ open_pretty_view()
                 = find_string_attr_range(al.get_attrs(), &SA_ORIGINAL_LINE);
             require(orig_lr.is_valid());
             require_ge(al.al_string.length(), orig_lr.lr_end);
-            const auto body_lr
-                = find_string_attr_range(al.get_attrs(), &SA_BODY);
+            const auto pretty_start
+                = pretty_printer::message_start(al.get_attrs());
             auto orig_al = al.subline(orig_lr.lr_start, orig_lr.length());
             auto prefix_al = al.subline(0, orig_lr.lr_start);
             attr_line_t pretty_al;
             std::vector<attr_line_t> pretty_lines;
             data_scanner ds(orig_al.get_string(),
-                            body_lr.is_valid()
-                                ? body_lr.lr_start - orig_lr.lr_start
+                            pretty_start
+                                ? pretty_start.value() - orig_lr.lr_start
                                 : orig_lr.lr_start);
             pretty_printer pp(&ds, orig_al.get_attrs());
 
-            if (body_lr.is_valid()) {
+            if (pretty_start) {
                 // TODO: dump more details of the line in the output.
                 pp.append_to(pretty_al);
             } else {
