@@ -82,3 +82,19 @@ run_cap_test ${lnav_test} -n \
 run_cap_test env TZ=UTC ${lnav_test} -n \
     -c ":switch-to-view pretty" \
     ${test_dir}/logfile_rust_tracing_text.3
+
+# The breadcrumbs match the selected line in messages after the first one
+cat > test_pretty_in.6 <<EOF
+2024-01-02 03:04:00,000 INFO first {aa: {x: 0, y: 1}, bb: {x: 2, y: 3}, cc: {x: 4, y: 5}}
+2024-01-02 03:04:01,000 INFO second {dd: {x: 0, y: 1}, ee: {x: 2, y: 3}, ff: {x: 4, y: 5}}
+EOF
+
+for line in 2 12 16 18 21 22; do
+    run_cap_test ${lnav_test} -n \
+        -c ":goto 0" \
+        -c ":switch-to-view pretty" \
+        -c ":goto ${line}" \
+        -c ";SELECT selection, group_concat(jget(value, '/display_value'), ' > ') AS crumbs FROM lnav_views, json_each(top_meta, '\$.breadcrumbs') WHERE name = 'pretty'" \
+        -c ":write-csv-to -" \
+        test_pretty_in.6
+done

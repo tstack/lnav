@@ -27,9 +27,9 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include "pretty_printer.hh"
-
 #include <algorithm>
+
+#include "pretty_printer.hh"
 
 #include <sys/types.h>
 
@@ -64,8 +64,10 @@ pretty_printer::append_to(attr_line_t& al)
 
     auto op_guard = lnav_opid_guard::internal(op);
 
+#if 0
     log_debug("BEGIN pretty-print (length=%d)",
               this->pp_scanner->get_input().length());
+#endif
     if (this->pp_scanner->get_init_offset() > 0) {
         data_scanner::capture_t leading_cap = {
             0,
@@ -201,7 +203,9 @@ pretty_printer::append_to(attr_line_t& al)
         this->pp_hier_stage->hn_parent = nullptr;
     }
 
+#if 0
     log_debug("END pretty-print");
+#endif
 }
 
 void
@@ -308,20 +312,18 @@ pretty_printer::write_element(const element& el)
 int
 pretty_printer::append_indent()
 {
-    auto start_size = this->pp_stream.tellp();
-    auto prefix_size = this->pp_leading_indent + this->pp_soft_indent;
-    this->pp_stream << std::string(prefix_size, ' ');
+    auto retval = this->pp_leading_indent + this->pp_soft_indent;
     this->pp_soft_indent = 0;
-    if (this->pp_stream.tellp() != this->pp_leading_indent) {
-        for (int lpc = 0; lpc < this->pp_depth; lpc++) {
-            this->pp_stream << "    ";
-        }
+    if (this->pp_stream.tellp() > 0) {
+        retval += this->pp_depth * 4;
         if (this->pp_depth > 0) {
             this->pp_indents.insert(this->pp_leading_indent
                                     + 4 * this->pp_depth);
         }
     }
-    return (this->pp_stream.tellp() - start_size);
+    this->pp_indent.resize(retval, ' ');
+    this->pp_stream << this->pp_indent;
+    return retval;
 }
 
 bool

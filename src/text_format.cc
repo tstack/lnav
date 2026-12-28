@@ -139,10 +139,12 @@ detect_text_format(string_fragment sf,
 
     static const auto JAVA_MATCHERS = lnav::pcre2pp::code::from_const(
         "(?:"
-        "^package\\s+|"
-        "^import\\s+|"
-        "^\\s*(?:public)?\\s*"
-        "class\\s*(\\w+\\s+)*\\s*{"
+        "^package\\s|"
+        "^import\\s|"
+        // Whitespace after "public" is matched inside the optional group
+        // since adjacent \s* backtrack quadratically on long blank runs.
+        "^[^\\S\\n]*+(?:public\\s*+)?"
+        "class\\s*+(?:\\w++\\s++)*+{"
         ")",
         PCRE2_MULTILINE);
 

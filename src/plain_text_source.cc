@@ -82,6 +82,7 @@ plain_text_source::replace_with_mutable(attr_line_t& text_lines,
     if (tf) {
         this->tds_doc_sections = lnav::document::discover(text_lines)
                                      .with_text_format(tf.value())
+                                     .with_text_offsets()
                                      .perform();
     }
     file_off_t off = 0;

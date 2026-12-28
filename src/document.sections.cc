@@ -28,6 +28,7 @@
  */
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -228,6 +229,7 @@ struct metadata_builder {
     std::set<size_t> mb_indents;
     text_format_t mb_text_format{text_format_t::TF_PLAINTEXT};
     std::set<std::string> mb_words;
+    bool mb_origin_offsets{true};
 
     metadata to_metadata() &&
     {
@@ -241,6 +243,73 @@ struct metadata_builder {
         };
     }
 };
+
+/**
+ * Convert the offsets in the metadata from ones in the given text to ones in the
+ * original content, from before ANSI escapes were removed.
+ */
+static void
+convert_to_origin_offsets(const attr_line_t& al,
+                          metadata_builder& mb,
+                          hier_node* root_node)
+{
+    // The amount of text that was removed from the original before each part of
+    // the string.  There can be a lot of these when the text had many ANSI
+    // escapes, and a lot of intervals and nodes to look up.
+    struct origin_offset_t {
+        size_t oo_index;
+        int64_t oo_offset;
+    };
+    using origin_tree_t
+        = interval_tree::IntervalTree<file_off_t, origin_offset_t>;
+
+    origin_tree_t::interval_vector origin_intervals;
+    for (const auto& attr : al.get_attrs()) {
+        if (attr.sa_type != &SA_ORIGIN_OFFSET) {
+            continue;
+        }
+        const file_off_t range_end
+            = attr.sa_range.end_for_string(al.get_string());
+        if (attr.sa_range.lr_start >= range_end) {
+            continue;
+        }
+        // The tree's intervals include the stop, unlike a line_range.
+        origin_intervals.emplace_back(
+            attr.sa_range.lr_start,
+            range_end - 1,
+            origin_offset_t{
+                origin_intervals.size(),
+                attr.sa_value.get<int64_t>(),
+            });
+    }
+    const auto origin_tree = origin_tree_t{std::move(origin_intervals)};
+    const auto origin_offset_at = [&origin_tree](file_off_t off) {
+        std::optional<origin_offset_t> found;
+
+        // The first attribute is used if there is more than one.
+        origin_tree.visit_overlapping(off, [&found](const auto& iv) {
+            if (!found || iv.value.oo_index < found->oo_index) {
+                found = iv.value;
+            }
+        });
+        return found ? found->oo_offset : int64_t{0};
+    };
+    const auto to_origin_interval = [&origin_offset_at](auto& interval) {
+        interval.start += origin_offset_at(interval.start);
+        interval.stop += origin_offset_at(interval.stop - 1);
+    };
+    const auto to_origin_node = [&origin_offset_at](hier_node* node) {
+        node->hn_start += origin_offset_at(node->hn_start);
+    };
+
+    std::for_each(
+        mb.mb_intervals.begin(), mb.mb_intervals.end(), to_origin_interval);
+    std::for_each(mb.mb_type_intervals.begin(),
+                  mb.mb_type_intervals.end(),
+                  to_origin_interval);
+    hier_node::depth_first(root_node, to_origin_node);
+    hier_node::depth_first(mb.mb_root_node.get(), to_origin_node);
+}
 
 static void
 discover_metadata_int(const attr_line_t& al, metadata_builder& mb)
@@ -364,49 +433,9 @@ discover_metadata_int(const attr_line_t& al, metadata_builder& mb)
         }
     }
 
-    for (auto& interval : intervals) {
-        auto start_off_iter = find_string_attr_containing(
-            orig_attrs, &SA_ORIGIN_OFFSET, interval.start);
-        if (start_off_iter != orig_attrs.end()) {
-            interval.start += start_off_iter->sa_value.get<int64_t>();
-        }
-        auto stop_off_iter = find_string_attr_containing(
-            orig_attrs, &SA_ORIGIN_OFFSET, interval.stop - 1);
-        if (stop_off_iter != orig_attrs.end()) {
-            interval.stop += stop_off_iter->sa_value.get<int64_t>();
-        }
+    if (mb.mb_origin_offsets) {
+        convert_to_origin_offsets(al, mb, root_node.get());
     }
-    for (auto& interval : mb.mb_type_intervals) {
-        auto start_off_iter = find_string_attr_containing(
-            orig_attrs, &SA_ORIGIN_OFFSET, interval.start);
-        if (start_off_iter != orig_attrs.end()) {
-            interval.start += start_off_iter->sa_value.get<int64_t>();
-        }
-        auto stop_off_iter = find_string_attr_containing(
-            orig_attrs, &SA_ORIGIN_OFFSET, interval.stop - 1);
-        if (stop_off_iter != orig_attrs.end()) {
-            interval.stop += stop_off_iter->sa_value.get<int64_t>();
-        }
-    }
-
-    hier_node::depth_first(root_node.get(), [&orig_attrs](hier_node* node) {
-        auto off_opt
-            = get_string_attr(orig_attrs, &SA_ORIGIN_OFFSET, node->hn_start);
-
-        if (off_opt) {
-            node->hn_start += off_opt.value()->sa_value.get<int64_t>();
-        }
-    });
-
-    hier_node::depth_first(
-        mb.mb_root_node.get(), [&orig_attrs](hier_node* node) {
-            auto off_opt = get_string_attr(
-                orig_attrs, &SA_ORIGIN_OFFSET, node->hn_start);
-
-            if (off_opt) {
-                node->hn_start += off_opt.value()->sa_value.get<int64_t>();
-            }
-        });
 
     if (!root_node->hn_children.empty()
         || !root_node->hn_named_children.empty())
@@ -420,6 +449,7 @@ discover_metadata(const attr_line_t& al)
 {
     metadata_builder mb;
 
+    mb.mb_origin_offsets = false;
     discover_metadata_int(al, mb);
 
     return std::move(mb).to_metadata();
@@ -457,6 +487,7 @@ public:
         metadata_builder mb;
 
         mb.mb_text_format = this->sw_discover_builder.db_text_format;
+        mb.mb_origin_offsets = this->sw_discover_builder.db_origin_offsets;
         while (true) {
             require(this->sw_depth == this->sw_container_tokens.size());
 

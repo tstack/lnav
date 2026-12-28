@@ -623,6 +623,17 @@ mod ffi {
             text: &str,
             body: &str,
         ) -> UniquePtr<FindLogResult>;
+
+        /// What find_log_statement() gives for a message, from the `schema` of the
+        /// statement that was already found for it, without matching it again.  Null
+        /// in the cases where find_log_statement_by_schema_json() finds nothing;
+        /// match the message then.
+        fn find_log_statement_by_schema(
+            schema: &str,
+            text: &str,
+            body: &str,
+        ) -> UniquePtr<FindLogResult>;
+
         /// The statement that logged the message, with its strings copied into
         /// `arena`, so finding one allocates nothing on either side but the
         /// arena's blocks.
@@ -1158,6 +1169,22 @@ fn find_log_statement(
     } else {
         UniquePtr::null()
     }
+}
+
+fn find_log_statement_by_schema(schema: &str, text: &str, body: &str) -> UniquePtr<FindLogResult> {
+    // A schema from the message's source location or text isn't an ID.
+    let Ok(id) = schema.parse::<StatementId>() else {
+        return UniquePtr::null();
+    };
+    let log_matcher = LOG_MATCHER.read().unwrap();
+    let Some(src_ref) = log_matcher.statement(id) else {
+        return UniquePtr::null();
+    };
+    let log_ref = log_ref_for("", 0, StmtLevel::unknown, text, body);
+    let Some(variables) = log_matcher.extract_variables_by_id(id, &log_ref) else {
+        return UniquePtr::null();
+    };
+    UniquePtr::new(FindLogResult::new(&log_matcher, src_ref).with_variables(variables))
 }
 
 #[derive(Clone, Debug, Serialize)]

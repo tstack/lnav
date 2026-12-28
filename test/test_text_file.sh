@@ -321,3 +321,33 @@ run_cap_test ${lnav_test} -n \
     ${test_dir}/textfile_json_one_line.0
 
 #####
+
+# Sections are found in text with ANSI escapes, which are removed before the
+# sections are, both in the middle of the escapes and after the last one.
+awk 'BEGIN {
+    print "{"
+    for (i = 0; i < 8; i++) {
+        key = "\"key" i "\""
+        if (i < 5) {
+            key = "\033[32m" key "\033[0m"
+        }
+        print "  " key ": {\n    \"a\": " i ",\n    \"b\": " i "\n  }" (i < 7 ? "," : "")
+    }
+    print "}"
+}' > textfile_ansi_sections.0
+
+for key in key0 key3 key4 key7; do
+    run_cap_test ${lnav_test} -n -t \
+        -c ":goto #/${key}" \
+        -c ";SELECT selection FROM lnav_views WHERE name = 'text'" \
+        -c ":write-csv-to -" \
+        textfile_ansi_sections.0
+done
+
+# The PRETTY view's sections are for the text it shows, without the escapes
+run_cap_test ${lnav_test} -n -t \
+    -c ":switch-to-view pretty" \
+    -c ":goto #/key7" \
+    -c ";SELECT selection FROM lnav_views WHERE name = 'pretty'" \
+    -c ":write-csv-to -" \
+    textfile_ansi_sections.0

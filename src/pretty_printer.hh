@@ -141,6 +141,7 @@ private:
     std::vector<std::unique_ptr<lnav::document::hier_node>> pp_hier_nodes;
     std::unique_ptr<lnav::document::hier_node> pp_hier_stage;
     std::set<size_t> pp_indents;
+    std::string pp_indent;
 };
 
 #endif

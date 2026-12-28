@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <list>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -585,6 +586,16 @@ protected:
         }
     }
 
+    /**
+     * The view's height and width, the number of rows, the top, and the
+     * selection, which do_update() uses to tell if the top needs to be
+     * adjusted when nothing has asked for a redraw.
+     */
+    using layout_inputs_t = std::
+        tuple<vis_line_t, unsigned long, vis_line_t, vis_line_t, vis_line_t>;
+
+    layout_inputs_t get_layout_inputs() const;
+
     void update_top_from_selection(std::optional<vis_line_t> old_top
                                    = std::nullopt,
                                    std::optional<vis_line_t> old_sel
@@ -622,6 +633,7 @@ protected:
     bool lv_word_wrap{false};
     bool lv_selectable{false};
     vis_line_t lv_selection{-1_vl};
+    std::optional<layout_inputs_t> lv_last_layout;
     bool lv_ensure_selection{false};
     bool lv_sync_selection_and_top{false};
 

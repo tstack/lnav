@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace interval_tree {
@@ -20,10 +21,10 @@ public:
     Scalar start;
     Scalar stop;
     Value value;
-    Interval(const Scalar& s, const Scalar& e, const Value& v)
+    Interval(const Scalar& s, const Scalar& e, Value v)
     : start(std::min(s, e))
     , stop(std::max(s, e))
-    , value(v) 
+    , value(std::move(v))
     {}
 };
 
@@ -102,52 +103,54 @@ public:
       : left(nullptr)
       , right(nullptr)
     {
+        const auto is_root = leftextent == 0 && rightextent == 0;
+
         --depth;
-        const auto minmaxStop = std::minmax_element(ivals.begin(), ivals.end(), 
-                                                    IntervalStopCmp());
-        const auto minmaxStart = std::minmax_element(ivals.begin(), ivals.end(), 
-                                                     IntervalStartCmp());
-        if (!ivals.empty()) {
-            center = (minmaxStart.first->start + minmaxStop.second->stop) / 2;
-        }
-        if (leftextent == 0 && rightextent == 0) {
+        if (is_root) {
             // sort intervals by start
             std::sort(ivals.begin(), ivals.end(), IntervalStartCmp());
         } else {
+            // The parent's partitioning keeps the intervals in order.
             assert(std::is_sorted(ivals.begin(), ivals.end(), IntervalStartCmp()));
         }
-        if (depth == 0 || (ivals.size() < minbucket && ivals.size() < maxbucket)) {
-            std::sort(ivals.begin(), ivals.end(), IntervalStartCmp());
-            intervals = std::move(ivals);
-            assert(is_valid().first);
-            return;
-        } else {
-            Scalar leftp = 0;
-            Scalar rightp = 0;
 
-            if (leftextent || rightextent) {
-                leftp = leftextent;
-                rightp = rightextent;
-            } else {
-                leftp = ivals.front().start;
-                rightp = std::max_element(ivals.begin(), ivals.end(),
-                                          IntervalStopCmp())->stop;
+        Scalar maxstop = 0;
+        if (!ivals.empty()) {
+            maxstop = std::max_element(ivals.begin(), ivals.end(),
+                                       IntervalStopCmp())->stop;
+            center = (ivals.front().start + maxstop) / 2;
+        }
+        if (depth == 0 || (ivals.size() < minbucket && ivals.size() < maxbucket)) {
+            intervals = std::move(ivals);
+        } else {
+            const Scalar leftp = is_root ? ivals.front().start : leftextent;
+            const Scalar rightp = is_root ? maxstop : rightextent;
+
+            std::size_t left_count = 0;
+            std::size_t right_count = 0;
+            for (const auto& ival : ivals) {
+                if (ival.stop < center) {
+                    left_count += 1;
+                } else if (ival.start > center) {
+                    right_count += 1;
+                }
             }
 
             interval_vector lefts;
             interval_vector rights;
 
-            for (typename interval_vector::const_iterator i = ivals.begin(); 
-                 i != ivals.end(); ++i) {
-                const interval& interval = *i;
-                if (interval.stop < center) {
-                    lefts.push_back(interval);
-                } else if (interval.start > center) {
-                    rights.push_back(interval);
+            lefts.reserve(left_count);
+            rights.reserve(right_count);
+            intervals.reserve(ivals.size() - left_count - right_count);
+            for (auto& ival : ivals) {
+                if (ival.stop < center) {
+                    lefts.push_back(std::move(ival));
+                } else if (ival.start > center) {
+                    rights.push_back(std::move(ival));
                 } else {
-                    assert(interval.start <= center);
-                    assert(center <= interval.stop);
-                    intervals.push_back(interval);
+                    assert(ival.start <= center);
+                    assert(center <= ival.stop);
+                    intervals.push_back(std::move(ival));
                 }
             }
 
@@ -162,7 +165,9 @@ public:
                                              center, rightp));
             }
         }
-        assert(is_valid().first);
+        // This checks the whole tree, so there's no need to do it for the
+        // subtrees too.
+        assert(!is_root || is_valid().first);
     }
 
     // Call f on all intervals near the range [start, stop]:

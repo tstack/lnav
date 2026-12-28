@@ -270,12 +270,43 @@ log_data_helper::parse_body()
     this->ldh_src_vars.clear();
     std::unique_ptr<lnav_rs_ext::FindLogResult> find_res;
     if (!body_sf.empty()) {
-        find_res = lnav_rs_ext::find_log_statement(
-            file_rust_str,
-            lineno,
-            all_logs_vtab::to_stmt_level(this->ldh_line->get_msg_level()),
-            lnav_rs_ext::to_rust_str(sbr.to_string_fragment()),
-            body_rust_str);
+        using line_stmt = all_logs_vtab::line_stmt;
+
+        const auto text_rust_str
+            = lnav_rs_ext::to_rust_str(sbr.to_string_fragment());
+        // The map only gives answers for the version of the source that it
+        // last checked for, and there's no scan of a table here to do that.
+        if (all_logs_vtab::alv_scan_started != nullptr) {
+            all_logs_vtab::alv_scan_started();
+        }
+        // The statement map already matched most messages, so only match the
+        // ones it doesn't have an answer for.
+        const auto stmt = all_logs_vtab::alv_line_stmt != nullptr
+            ? all_logs_vtab::alv_line_stmt(
+                  this->ldh_file.get(),
+                  std::distance(this->ldh_file->begin(), this->ldh_line))
+            : line_stmt{all_logs_vtab::line_stmt_unmapped{}};
+        auto needs_match = stmt.is<all_logs_vtab::line_stmt_unmapped>();
+        if (stmt.is<all_logs_vtab::line_stmt_mapped>()) {
+            const auto& mapped = stmt.get<all_logs_vtab::line_stmt_mapped>();
+            // The other kinds mean that no statement was found.
+            if (mapped.lsm_kind == all_logs_vtab::schema_kind::statement) {
+                find_res = lnav_rs_ext::find_log_statement_by_schema(
+                    lnav_rs_ext::to_rust_str(mapped.lsm_schema),
+                    text_rust_str,
+                    body_rust_str);
+                needs_match = find_res == nullptr;
+            }
+        }
+        if (needs_match) {
+            find_res = lnav_rs_ext::find_log_statement(
+                file_rust_str,
+                lineno,
+                all_logs_vtab::to_stmt_level(all_logs_vtab::level_hint(
+                    *this->ldh_file, this->ldh_line)),
+                text_rust_str,
+                body_rust_str);
+        }
     }
     if (find_res != nullptr) {
         this->ldh_src_ref = lnav::src_ref{

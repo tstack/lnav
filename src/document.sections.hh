@@ -137,6 +137,10 @@ struct metadata {
         const std::vector<section_key_t>& path);
 };
 
+/**
+ * @return The metadata for the text, with offsets that are into the text
+ * itself, see discover_builder::with_text_offsets().
+ */
 metadata discover_metadata(const attr_line_t& al);
 
 struct discover_builder {
@@ -160,12 +164,24 @@ struct discover_builder {
         return *this;
     }
 
+    /**
+     * Leave the offsets in the metadata as offsets into the given text.  By
+     * default, they are converted to offsets in the original content, from
+     * before ANSI escapes were removed, using the SA_ORIGIN_OFFSET attributes.
+     */
+    discover_builder& with_text_offsets()
+    {
+        this->db_origin_offsets = false;
+        return *this;
+    }
+
     metadata perform();
 
     attr_line_t& db_line;
     line_range db_range{0, -1};
     text_format_t db_text_format{text_format_t::TF_PLAINTEXT};
     bool db_save_words{false};
+    bool db_origin_offsets{true};
 };
 
 inline discover_builder

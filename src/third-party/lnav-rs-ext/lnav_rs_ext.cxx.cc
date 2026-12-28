@@ -1710,6 +1710,8 @@ void lnav_rs_ext$cxxbridge1$206$StatementChanges$renamed(::lnav_rs_ext::Statemen
 
 ::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$206$find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept;
 
+::lnav_rs_ext::FindLogResult *lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema(::rust::Str schema, ::rust::Str text, ::rust::Str body) noexcept;
+
 void lnav_rs_ext$cxxbridge1$206$find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
 
 void lnav_rs_ext$cxxbridge1$206$try_find_log_statement_json(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body, ::lnav_rs_ext::FindLogOptions const &options, ::lnav_rs_ext::char_arena &arena, bool &busy, ::lnav_rs_ext::FindLogResultJson *return$) noexcept;
@@ -1837,6 +1839,14 @@ bool StatementChanges::added_match(::rust::Str file, ::std::size_t line, ::lnav_
 // message whose header isn't text in front of the body, like JSON.
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept {
   return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$206$find_log_statement(file, line, level, text, body));
+}
+
+// What find_log_statement() gives for a message, from the `schema` of the
+// statement that was already found for it, without matching it again.  Null
+// in the cases where find_log_statement_by_schema_json() finds nothing;
+// match the message then.
+::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement_by_schema(::rust::Str schema, ::rust::Str text, ::rust::Str body) noexcept {
+  return ::std::unique_ptr<::lnav_rs_ext::FindLogResult>(lnav_rs_ext$cxxbridge1$206$find_log_statement_by_schema(schema, text, body));
 }
 
 // The statement that logged the message, with its strings copied into

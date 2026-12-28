@@ -74,6 +74,20 @@ listview_curses::contains(int x, int y)
     return std::nullopt;
 }
 
+listview_curses::layout_inputs_t
+listview_curses::get_layout_inputs() const
+{
+    auto [height, width] = this->get_dimensions();
+
+    return {
+        height,
+        width,
+        this->get_inner_height(),
+        this->lv_top,
+        this->lv_selection,
+    };
+}
+
 void
 listview_curses::update_top_from_selection(
     std::optional<vis_line_t> old_top, std::optional<vis_line_t> old_selection)
@@ -546,7 +560,16 @@ listview_curses::do_update()
         return retval;
     }
 
-    this->update_top_from_selection();
+    // Working out the layout can be expensive since the details for the focused
+    // row need to be generated to find their height.  This method is called on
+    // every pass through the main loop and periodically while a script is
+    // running, so only do it if there is something new to draw.
+    if (this->vc_needs_update
+        || this->lv_last_layout != this->get_layout_inputs())
+    {
+        this->update_top_from_selection();
+        this->lv_last_layout = this->get_layout_inputs();
+    }
     while (this->vc_needs_update) {
         vis_line_t row;
         attr_line_t overlay_line;

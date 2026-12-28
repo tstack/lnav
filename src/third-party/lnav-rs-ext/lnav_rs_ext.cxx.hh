@@ -1528,6 +1528,12 @@ void discover_srcs() noexcept;
 // message whose header isn't text in front of the body, like JSON.
 ::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement(::rust::Str file, ::std::size_t line, ::lnav_rs_ext::StmtLevel level, ::rust::Str text, ::rust::Str body) noexcept;
 
+// What find_log_statement() gives for a message, from the `schema` of the
+// statement that was already found for it, without matching it again.  Null
+// in the cases where find_log_statement_by_schema_json() finds nothing;
+// match the message then.
+::std::unique_ptr<::lnav_rs_ext::FindLogResult> find_log_statement_by_schema(::rust::Str schema, ::rust::Str text, ::rust::Str body) noexcept;
+
 // The statement that logged the message, with its strings copied into
 // `arena`, so finding one allocates nothing on either side but the
 // arena's blocks.

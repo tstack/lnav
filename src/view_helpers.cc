@@ -27,6 +27,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -487,33 +489,55 @@ open_pretty_view()
                                     return elem + prefix_len;
                                 });
             auto line_off = 0;
+            // The offsets of the lines without the prefixes, to figure out how
+            // many prefixes were inserted before an offset.
+            std::vector<file_off_t> line_offsets;
+            file_off_t unprefixed_off = 0;
             for (auto& pretty_line : pretty_lines) {
                 if (pretty_line.empty() && &pretty_line == &pretty_lines.back())
                 {
                     break;
                 }
+                line_offsets.emplace_back(unprefixed_off);
+                // Include the newline that split_lines() dropped.
+                unprefixed_off += pretty_line.length() + 1;
                 pretty_line.insert(0, prefix_al);
-                for (auto& interval : curr_intervals) {
-                    if (line_off <= interval.start) {
-                        interval.start += prefix_len;
-                        interval.stop += prefix_len;
-                    } else if (line_off < interval.stop) {
-                        interval.stop += prefix_len;
-                    }
-                }
-                lnav::document::hier_node::depth_first(
-                    line_hier_root.get(),
-                    [line_off, prefix_len = prefix_len](auto* hn) {
-                        if (line_off <= hn->hn_start) {
-                            hn->hn_start += prefix_len;
-                        }
-                    });
-                line_off += pretty_line.get_string().length();
+                line_off += pretty_line.get_string().length() + 1;
                 full_text.append(pretty_line);
                 full_text.append("\n");
             }
 
             line_count += vis_line_t(pretty_lines.size());
+            if (prefix_len > 0) {
+                const auto lines_through = [&line_offsets](file_off_t off) {
+                    return std::distance(line_offsets.begin(),
+                                         std::upper_bound(line_offsets.begin(),
+                                                          line_offsets.end(),
+                                                          off));
+                };
+                const auto lines_before = [&line_offsets](file_off_t off) {
+                    return std::distance(line_offsets.begin(),
+                                         std::lower_bound(line_offsets.begin(),
+                                                          line_offsets.end(),
+                                                          off));
+                };
+
+                for (auto& interval : curr_intervals) {
+                    const auto start_lines = lines_through(interval.start);
+                    // A line that starts where the interval stops is not part
+                    // of the interval, unless the interval is empty.
+                    const auto stop_lines
+                        = std::max(start_lines, lines_before(interval.stop));
+
+                    interval.start += start_lines * prefix_len;
+                    interval.stop += stop_lines * prefix_len;
+                }
+                lnav::document::hier_node::depth_first(
+                    line_hier_root.get(),
+                    [&lines_through, prefix_len = prefix_len](auto* hn) {
+                        hn->hn_start += lines_through(hn->hn_start) * prefix_len;
+                    });
+            }
             for (auto& interval : curr_intervals) {
                 interval.start += start_off;
                 interval.stop += start_off;

@@ -811,6 +811,7 @@ DISTCLEANFILES = \
 	test-logs-trunc.tgz \
 	views_vtab_multiline.log \
 	test_pretty_in.* \
+	textfile_ansi_sections.0 \
 	tmp \
 	unreadable.log \
 	UTF-8-test.md \
