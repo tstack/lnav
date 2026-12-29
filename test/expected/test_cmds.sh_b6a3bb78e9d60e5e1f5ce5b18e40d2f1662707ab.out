@@ -3726,7 +3726,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To get the root of a JSON value:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjget[0m[37m[40m([0m[35m[40m'1'[0m[37m[40m, [0m[35m[40m''[0m[37m[40m)                              [0m
@@ -3781,7 +3781,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 
 [1;4mjson_array[0m[4m([0m[4mX[0m[4m, ...)[0m
 ══════════════════════════════════════════════════════════════════════
@@ -3793,7 +3793,7 @@ For support questions, email:
   [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To create an array of all types:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_array[0m[37m[40m([0m[1m[36m[40mNULL[0m[37m[40m, [0m[1m[37m[40m1[0m[37m[40m, [0m[1m[37m[40m2.1[0m[37m[40m, [0m[35m[40m'three'[0m[37m[40m, [0m[1m[37m[40mjson_array[0m[37m[40m([0m[1m[37m[40m4[0m[37m[40m), [0m[1m[37m[40mjson_object[0m[37m[40m([0m[35m[40m'five'[0m[37m[40m, [0m[35m[40m'six'[0m[37m[40m))[0m
@@ -3815,7 +3815,7 @@ For support questions, email:
   [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To get the length of an array:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_array_length[0m[37m[40m([0m[35m[40m'[1, 2, 3]'[0m[37m[40m)             [0m
@@ -3842,7 +3842,7 @@ For support questions, email:
   [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To append the number 4 to null:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_concat[0m[37m[40m([0m[1m[36m[40mNULL[0m[37m[40m, [0m[1m[37m[40m4[0m[37m[40m)                       [0m
@@ -3868,7 +3868,7 @@ For support questions, email:
   [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To test if a JSON array contains the number 4:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_contains[0m[37m[40m([0m[35m[40m'[1, 2, 3]'[0m[37m[40m, [0m[1m[37m[40m4[0m[37m[40m)              [0m
@@ -3899,7 +3899,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExample[0m
 #1 To iterate over an array:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40m*[0m[37m[40m [0m[1m[36m[40mFROM[0m[37m[40m [0m[1m[37m[40mjson_each[0m[37m[40m([0m[35m[40m'[null,1,"two",{"three":4.5}]'[0m[37m[40m)[0m
@@ -3921,7 +3921,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_group_array()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To get a number:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_extract[0m[37m[40m([0m[35m[40m'{"num": 1}'[0m[37m[40m, [0m[35m[40m'$.num'[0m[37m[40m)        [0m
@@ -3946,7 +3946,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_object()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To create an array from arguments:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_group_array[0m[37m[40m([0m[35m[40m'one'[0m[37m[40m, [0m[1m[37m[40m2[0m[37m[40m, [0m[1m[37m[40m3.4[0m[37m[40m)            [0m
@@ -3968,7 +3968,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To create an object from arguments:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_group_object[0m[37m[40m([0m[35m[40m'a'[0m[37m[40m, [0m[1m[37m[40m1[0m[37m[40m, [0m[35m[40m'b'[0m[37m[40m, [0m[1m[37m[40m2[0m[37m[40m)          [0m
@@ -3993,7 +3993,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To append to an array:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_insert[0m[37m[40m([0m[35m[40m'[1, 2]'[0m[37m[40m, [0m[35m[40m'$[#]'[0m[37m[40m, [0m[1m[37m[40m3[0m[37m[40m)           [0m
@@ -4023,7 +4023,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_quote()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To create an object:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_object[0m[37m[40m([0m[35m[40m'a'[0m[37m[40m, [0m[1m[37m[40m1[0m[37m[40m, [0m[35m[40m'b'[0m[37m[40m, [0m[35m[40m'c'[0m[37m[40m)              [0m
@@ -4065,7 +4065,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_remove()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To convert a string:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_quote[0m[37m[40m([0m[35m[40m'Hello, World!'[0m[37m[40m)                [0m
@@ -4087,7 +4087,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To remove elements of an array:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_remove[0m[37m[40m([0m[35m[40m'[1,2,3]'[0m[37m[40m, [0m[35m[40m'$[1]'[0m[37m[40m, [0m[35m[40m'$[1]'[0m[37m[40m)     [0m
@@ -4111,7 +4111,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To replace an existing value:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_replace[0m[37m[40m([0m[35m[40m'{"a": 1}'[0m[37m[40m, [0m[35m[40m'$.a'[0m[37m[40m, [0m[1m[37m[40m2[0m[37m[40m)         [0m
@@ -4136,7 +4136,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To replace an existing array element:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_set[0m[37m[40m([0m[35m[40m'[1, 2]'[0m[37m[40m, [0m[35m[40m'$[1]'[0m[37m[40m, [0m[1m[37m[40m3[0m[37m[40m)              [0m
@@ -4168,7 +4168,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_type()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExample[0m
 #1 To iterate over an array:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[36m[40mkey[0m[37m[40m,[0m[37m[40mvalue[0m[37m[40m,[0m[37m[40mtype[0m[37m[40m,[0m[37m[40matom[0m[37m[40m,[0m[37m[40mfullkey[0m[37m[40m,[0m[37m[40mpath[0m[37m[40m [0m[1m[36m[40mFROM[0m
@@ -4193,7 +4193,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_valid()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To get the type of a value:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_type[0m[37m[40m([0m[35m[40m'[null,1,2.1,"three",{"four":5}]'[0m[37m[40m)[0m
@@ -4218,7 +4218,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+  [1mjson_value_stats()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To check an empty string:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_valid[0m[37m[40m([0m[35m[40m''[0m[37m[40m)                             [0m
@@ -4251,7 +4251,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_valid()[0m, [1myaml_to_json()[0m
+  [1mjson_valid()[0m, [1mlnav_config_value()[0m, [1myaml_to_json()[0m
 [4mExamples[0m
 #1 To count the levels of the messages, exactly:
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mjson_value_stats[0m[37m[40m([0m[37m[40mlog_level[0m[37m[40m) [0m[1m[36m[40mFROM[0m[37m[40m [0m[37m[40mlnav_example_log[0m
@@ -4424,6 +4424,24 @@ For support questions, email:
   Short-hand for likelihood(X,0.9375)
 [4mParameter[0m
   [4mvalue[0m   The boolean value to return
+
+
+[1;4mlnav_config_value[0m[4m([0m[4moption[0m[4m)[0m
+══════════════════════════════════════════════════════════════════════
+  Return the value of a configuration option as JSON or NULL if the
+  option is not known.
+[4mParameter[0m
+  [4moption[0m   The path to the configuration option
+[4mSee Also[0m
+  [1mjget()[0m, [1mjson()[0m, [1mjson_array()[0m, [1mjson_array_length()[0m, [1mjson_concat()[0m, 
+  [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
+  [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
+  [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
+  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1myaml_to_json()[0m
+[4mExample[0m
+#1 To get the command used to run kubectl:
+   [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40mlnav_config_value[0m[37m[40m([0m[35m[40m'/tuning/remote/kubectl/command'[0m[37m[40m)[0m
+   "kubectl"
 
 
 [1;4mlnav_theme_css[0m[4m()[0m
@@ -6432,7 +6450,7 @@ For support questions, email:
   [1mjson_contains()[0m, [1mjson_each()[0m, [1mjson_extract()[0m, [1mjson_group_array()[0m, 
   [1mjson_group_object()[0m, [1mjson_insert()[0m, [1mjson_object()[0m, [1mjson_quote()[0m, 
   [1mjson_remove()[0m, [1mjson_replace()[0m, [1mjson_set()[0m, [1mjson_tree()[0m, [1mjson_type()[0m, 
-  [1mjson_valid()[0m, [1mjson_value_stats()[0m
+  [1mjson_valid()[0m, [1mjson_value_stats()[0m, [1mlnav_config_value()[0m
 [4mExample[0m
 #1 To convert the document "abc: def":
    [37m[40m;[0m[1m[36m[40mSELECT[0m[37m[40m [0m[1m[37m[40myaml_to_json[0m[37m[40m([0m[35m[40m'abc: def'[0m[37m[40m)                   [0m

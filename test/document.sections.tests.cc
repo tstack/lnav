@@ -30,6 +30,11 @@
 #include "config.h"
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
 #include "base/ansi_scrubber.hh"
 #include "data_parser.hh"
 #include "data_scanner.hh"
@@ -335,5 +340,110 @@ TEST_CASE("lnav::document::sections::afl4")
     pp.append_to(pretty_al);
     for (const auto& sa : pretty_al.al_attrs) {
         CHECK(sa.sa_range.lr_start <= sa.sa_range.lr_end);
+    }
+}
+
+TEST_CASE("lnav::document::line_prefix_shifter example")
+{
+    using namespace lnav::document;
+
+    const std::string TEXT = "{\n  abc: 1,\n  def: 2\n}\n";
+    const std::string PREFIXED = "> {\n>   abc: 1,\n>   def: 2\n> }\n";
+    const file_off_t BASE = 100;
+
+    std::vector<section_interval_t> intervals;
+    // Within a line.
+    intervals.emplace_back(TEXT.find("abc"), TEXT.find(","), "abc");
+    // Stops at the start of a line, whose prefix is not part of the interval.
+    intervals.emplace_back(TEXT.find("  abc"), TEXT.find("  def"), "line");
+    // Covers all of the text.
+    intervals.emplace_back(0, TEXT.length(), "all");
+    // Empty and at the start of a line.
+    intervals.emplace_back(TEXT.find("  def"), TEXT.find("  def"), "empty");
+
+    auto root = std::make_unique<hier_node>();
+    root->hn_children.emplace_back(std::make_unique<hier_node>());
+    root->hn_children.back()->hn_start = TEXT.find("def");
+
+    line_prefix_shifter shifter{2};
+    for (const auto len : {1, 9, 8, 1}) {
+        shifter.add_line(len);
+    }
+    CHECK(shifter.length() == PREFIXED.length());
+    shifter.apply(intervals, root.get(), BASE);
+
+    CHECK(intervals[0].start == BASE + PREFIXED.find("abc"));
+    CHECK(intervals[0].stop == BASE + PREFIXED.find(","));
+    CHECK(intervals[1].start == BASE + PREFIXED.find("  abc"));
+    CHECK(intervals[1].stop == BASE + PREFIXED.find(">   def"));
+    CHECK(intervals[2].start == BASE + PREFIXED.find("{"));
+    CHECK(intervals[2].stop == BASE + PREFIXED.length());
+    CHECK(intervals[3].start == BASE + PREFIXED.find("  def"));
+    CHECK(intervals[3].stop == intervals[3].start);
+    CHECK(root->hn_start == BASE + 2);
+    CHECK(root->hn_children[0]->hn_start == BASE + PREFIXED.find("def"));
+
+    // No nodes and nothing to adjust.
+    line_prefix_shifter no_prefix{0};
+    no_prefix.add_line(5);
+    CHECK(no_prefix.length() == 6);
+    no_prefix.apply(intervals, nullptr, 0);
+    CHECK(intervals[0].start == BASE + PREFIXED.find("abc"));
+}
+
+TEST_CASE("lnav::document::line_prefix_shifter matches inserting line by line")
+{
+    using namespace lnav::document;
+
+    std::mt19937 rng(1);
+    const auto pick = [&rng](int limit) -> file_off_t { return rng() % limit; };
+
+    for (int round = 0; round < 2000; round++) {
+        const auto prefix_len = pick(6);
+        const auto base = pick(3) * 50;
+        line_prefix_shifter shifter(prefix_len);
+        std::vector<file_off_t> lengths(pick(8));
+        file_off_t text_len = 0;
+        for (auto& len : lengths) {
+            len = pick(6);
+            text_len += len + 1;
+            shifter.add_line(len);
+        }
+
+        std::vector<section_interval_t> actual;
+        for (int lpc = 0; lpc < 8; lpc++) {
+            const auto start = pick(text_len + 1);
+            actual.emplace_back(
+                start, start + pick(text_len - start + 1), size_t(lpc));
+        }
+        auto expected = actual;
+        hier_node node;
+        node.hn_start = pick(text_len + 1);
+        auto expected_node = node.hn_start;
+
+        // Insert the prefixes one at a time, moving what comes after each.
+        file_off_t line_start = 0;
+        for (const auto len : lengths) {
+            for (auto& interval : expected) {
+                if (line_start <= interval.start) {
+                    interval.start += prefix_len;
+                    interval.stop += prefix_len;
+                } else if (line_start < interval.stop) {
+                    interval.stop += prefix_len;
+                }
+            }
+            if (line_start <= expected_node) {
+                expected_node += prefix_len;
+            }
+            line_start += prefix_len + len + 1;
+        }
+
+        shifter.apply(actual, &node, base);
+        REQUIRE(shifter.length() == line_start);
+        REQUIRE(node.hn_start == base + expected_node);
+        for (size_t lpc = 0; lpc < actual.size(); lpc++) {
+            REQUIRE(actual[lpc].start == base + expected[lpc].start);
+            REQUIRE(actual[lpc].stop == base + expected[lpc].stop);
+        }
     }
 }

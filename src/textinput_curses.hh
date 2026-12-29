@@ -376,7 +376,7 @@ public:
     {
         if (!this->tc_inactive_value.empty()) {
             this->tc_inactive_value.clear();
-            this->tc_inactive_value_seq += 1;
+            this->tc_inactive_value_seq = ++this->tc_last_inactive_value_seq;
         }
         this->set_needs_update();
     }
@@ -384,14 +384,14 @@ public:
     void set_inactive_value(const std::string& str)
     {
         this->tc_inactive_value.with_ansi_string(str);
-        this->tc_inactive_value_seq += 1;
+        this->tc_inactive_value_seq = ++this->tc_last_inactive_value_seq;
         this->set_needs_update();
     }
 
     void set_inactive_value(const attr_line_t& al)
     {
         this->tc_inactive_value = al;
-        this->tc_inactive_value_seq += 1;
+        this->tc_inactive_value_seq = ++this->tc_last_inactive_value_seq;
         this->set_needs_update();
     }
 
@@ -402,6 +402,17 @@ public:
     uint64_t get_inactive_value_seq() const
     {
         return this->tc_inactive_value_seq;
+    }
+
+    /**
+     * Put back a value that was temporarily replaced.  The value keeps its
+     * sequence number so that it is not mistaken for a new message.
+     */
+    void restore_inactive_value(const attr_line_t& al, uint64_t seq)
+    {
+        this->tc_inactive_value = al;
+        this->tc_inactive_value_seq = seq;
+        this->set_needs_update();
     }
 
     void clear_alt_value()
@@ -481,6 +492,7 @@ public:
     std::optional<std::vector<attr_line_t>> tc_notice;
     attr_line_t tc_inactive_value;
     uint64_t tc_inactive_value_seq{0};
+    uint64_t tc_last_inactive_value_seq{0};
     attr_line_t tc_alt_value;
 
     std::string tc_search;

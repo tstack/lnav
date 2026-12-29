@@ -344,6 +344,8 @@ so the content can be styled as desired.
 
 .. jsonschema:: ../schemas/config-v1.schema.json#/properties/log/properties/annotations/patternProperties/^([\w\.\-]+)$
 
+.. _demultiplexing:
+
 Demultiplexing (v0.12.3+)
 -------------------------
 

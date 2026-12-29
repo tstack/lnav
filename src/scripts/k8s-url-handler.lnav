@@ -1,0 +1,45 @@
+#
+# @synopsis: k8s-url-handler
+# @description: Internal script to handle opening Kubernetes pod log URLs
+#
+
+;SELECT jget(url, '/host') AS k8s_namespace,
+        trim(jget(url, '/path'), '/') AS k8s_path,
+        ifnull(jget(url, '/parameters'), '{}') AS k8s_params
+   FROM (SELECT parse_url($1) AS url)
+
+# Check for mistakes that would otherwise show the wrong logs
+;SELECT raise_error('unknown k8s URL parameter: ' || key,
+                    'expecting one of: context, max-log-requests, previous, selector, since, tail')
+   FROM json_each($k8s_params)
+  WHERE key NOT IN ('context', 'max-log-requests', 'previous', 'selector', 'since', 'tail')
+
+;SELECT CASE
+          WHEN $k8s_path = '' AND ifnull(jget($k8s_params, '/selector'), '') = '' THEN
+            raise_error('a pod name or selector is required in a k8s URL',
+                        'expecting k8s://namespace/pod[/container] or k8s://namespace/?selector=label=value')
+          WHEN $k8s_path != '' AND jget($k8s_params, '/selector') IS NOT NULL THEN
+            raise_error('a k8s URL cannot have both a pod name and a selector')
+          WHEN $k8s_path LIKE '%/%/%' THEN
+            raise_error('too many components in the path of a k8s URL',
+                        'expecting k8s://namespace/pod[/container]')
+        END
+
+# The variables are passed to the shell in the environment, so the values from
+# the URL are never parsed as shell syntax.
+;SELECT jget(config, '/command') AS k8s_command,
+        jget(config, '/flags') AS k8s_flags,
+        regexp_replace($k8s_path, '/.*', '') AS k8s_pod,
+        CASE WHEN $k8s_path LIKE '%/%' THEN regexp_replace($k8s_path, '.*/', '') ELSE '' END AS k8s_container,
+        ifnull(jget($k8s_params, '/context'), '') AS k8s_context,
+        ifnull(jget($k8s_params, '/selector'), '') AS k8s_selector,
+        ifnull(jget($k8s_params, '/since'), '') AS k8s_since,
+        ifnull(jget($k8s_params, '/max-log-requests'), '') AS k8s_max_requests,
+        ifnull(jget($k8s_params, '/tail'),
+               CASE $k8s_path WHEN '' THEN '1000' ELSE '-1' END) AS k8s_tail,
+        (SELECT CASE WHEN count(*) > 0 THEN '1' ELSE '' END
+           FROM json_each($k8s_params)
+          WHERE key = 'previous' AND ifnull(value, '') NOT IN ('false', '0')) AS k8s_previous
+   FROM (SELECT lnav_config_value('/tuning/remote/kubectl') AS config)
+
+:sh exec sh -c 'exec "$k8s_command" $k8s_flags ${k8s_context:+"--context=$k8s_context"} "--namespace=$k8s_namespace" logs --prefix --timestamps "--tail=$k8s_tail" ${k8s_since:+"--since=$k8s_since"} ${k8s_max_requests:+"--max-log-requests=$k8s_max_requests"} $(test -n "$k8s_previous" && echo --previous || echo --follow) $(test -z "$k8s_container" && echo --all-containers) ${k8s_container:+"--container=$k8s_container"} ${k8s_selector:+"--selector=$k8s_selector"} ${k8s_pod:+-- "$k8s_pod"}'

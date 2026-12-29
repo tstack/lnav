@@ -157,6 +157,17 @@ Features:
   like the existing SSH-based mechanism where the "tailer"
   is transferred to the remote and serves up the files, except
   `kubectl exec` is used with the current context.
+* Added a `kubectl-prefix` demuxer that splits up the output
+  of `kubectl logs --prefix` by container.
+* Added a `k8s://` URL scheme for following the logs of
+  Kubernetes pods with `kubectl logs`.  The URL can refer to
+  a pod (`k8s://namespace/pod[/container]`) or a label selector
+  (`k8s://namespace/?selector=app=web`).  The context to use
+  can be given with the `context` query parameter.
+* Added the `istio_proxy_log` format for the logs written by
+  the Istio sidecar proxy, including the Envoy access logs.
+* Added the `lnav_config_value()` SQL function to get the
+  value of a configuration option.
 * Added the `:show-only-in-timeline` command to show
   only the given row type(s) in the timeline view and
   hide all the others.  If no arguments are given,
@@ -647,6 +658,18 @@ Deprecations:
   built-in script that needs `head` on the remote host.
 
 Bug Fixes:
+* Lines before the first message in a file are no longer
+  given the file's modification time if the log format
+  changed while indexing.  The lines could be shown after
+  all of the messages in the file.
+* The "Executing command" message in the prompt is now removed
+  when the SQL statement finishes.  It would stay up after a
+  script sent through external access was done.
+* `:config` now reports an error for an unknown option inside
+  of a known object, like `/tuning/nope`, instead of showing
+  the value of the object.
+* `:config` now accepts values that start with `--`, like
+  those for `/tuning/remote/kubectl/flags`.
 * The PRETTY view only showed the first line of a message
   if the top row of the LOG view was in the middle of it.
 * Typing the whole value for a breadcrumb, like a pasted

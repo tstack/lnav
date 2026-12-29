@@ -421,6 +421,33 @@ public:
         return *this;
     }
 
+    /**
+     * Only resolve paths to values that already exist.  By default, a path
+     * that refers to a missing entry in a map will cause it to be added.
+     */
+    yajlpp_parse_context& with_read_only(bool read_only)
+    {
+        this->ypc_read_only = read_only;
+        return *this;
+    }
+
+    /**
+     * @return True if the whole path was matched by update_callbacks(),
+     * false if only a parent of the path is known.
+     */
+    bool is_path_resolved() const
+    {
+        if (this->ypc_current_handler != nullptr) {
+            return true;
+        }
+
+        // If the path ends below the last container that was matched, the
+        // siblings will be the children of that container.
+        return !this->ypc_handler_stack.empty()
+            && this->ypc_sibling_handlers
+            != this->ypc_handler_stack.back()->jph_children;
+    }
+
     yajl_status parse(const unsigned char* jsonText, size_t jsonTextLen);
 
     yajl_status parse(const string_fragment& sf)
@@ -537,6 +564,7 @@ public:
     std::vector<const json_path_handler_base*> ypc_handler_stack;
     size_t ypc_array_handler_count{0};
     bool ypc_ignore_unused{false};
+    bool ypc_read_only{false};
     const json_path_container* ypc_sibling_handlers{nullptr};
     const json_path_handler_base* ypc_current_handler{nullptr};
     std::map<std::string, size_t> ypc_active_paths;

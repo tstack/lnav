@@ -205,6 +205,59 @@ configuration property:
 
    :config /tuning/remote/kubectl/flags --request-timeout=30s
 
+Kubernetes Pod Logs
+"""""""""""""""""""
+
+The logs that containers write to their standard output and error can be
+followed using the :code:`k8s://` URL scheme, which runs
+:command:`kubectl logs`:
+
+.. code-block:: bash
+
+   # All of the containers in a pod
+   lnav k8s://namespace/pod
+
+   # A single container
+   lnav k8s://namespace/pod/container
+
+   # All of the pods that match a label selector
+   lnav 'k8s://namespace/?selector=app=web'
+
+The following query parameters are supported.  Remember to quote the URL in
+the shell, and to percent-encode any special characters in the values:
+
+:context: The kubeconfig context to use instead of the current one.
+:selector: The label selector for the pods, instead of a pod name.
+:tail: The number of recent lines to load from each container.  The default
+  is everything for a single pod and 1000 when using a selector.
+:since: Only load logs newer than a duration, like :code:`1h`.
+:previous: Show the logs from the previous instance of the containers.
+:max-log-requests: The maximum number of containers to follow when using a
+  selector.  The default in :command:`kubectl` is 5 and it will exit with
+  an error if there are more.
+
+For example, to look at the last hour of logs for a pod in another cluster:
+
+.. code-block:: bash
+
+   lnav 'k8s://default/web-0?context=staging&since=1h'
+
+Pods that are created after **lnav** has started are not picked up by a
+selector.  The :code:`command` and :code:`flags` properties in
+:code:`/tuning/remote/kubectl` also apply to these URLs.
+
+The output of :command:`kubectl logs` can also be viewed by running it with
+the :option:`-e` option or piping it into **lnav**.  With the :code:`--prefix`
+flag, the messages from each container are automatically split into separate
+files (see :ref:`demultiplexing`), so their formats are detected separately.
+The :code:`--timestamps` flag provides a time for messages that do not have
+one of their own.  For example, to follow all of the containers in the pods
+with the label "app=web":
+
+.. code-block:: bash
+
+   lnav -e 'kubectl logs -f --prefix --timestamps --all-containers --tail=1000 -l app=web'
+
 Command Output
 ^^^^^^^^^^^^^^
 

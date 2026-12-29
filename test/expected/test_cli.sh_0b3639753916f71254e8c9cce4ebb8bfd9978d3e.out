@@ -191,6 +191,9 @@
             "journald": {
                 "handler": "journald-url-handler"
             },
+            "k8s": {
+                "handler": "k8s-url-handler"
+            },
             "piper": {
                 "handler": "piper-url-handler"
             },
@@ -10017,6 +10020,11 @@
             "container-with-type": {
                 "enabled": false,
                 "pattern": "^(?<mux_id>[a-zA-Z][\\w\\-]{3,}) (?<container_type>[a-zA-Z][\\w\\-]{3,}) (?<body>.*)",
+                "control-pattern": ""
+            },
+            "kubectl-prefix": {
+                "enabled": true,
+                "pattern": "^\\[pod/(?<mux_id>[^/\\]]+/[^\\]]+)\\] (?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+\\-]\\d{2}:\\d{2}) )?(?<body>.*)",
                 "control-pattern": ""
             },
             "recv-with-pod": {

@@ -1,0 +1,9 @@
+2026-12-28T10:00:00.799949Z	info	Version 1.30.3-Clean
+discoveryAddress: istiod.istio-system.svc:15012
+2026-12-28T10:00:00.903893Z	info	xdsproxy	connected to delta upstream XDS server: istiod.istio-system.svc:15012	id=1
+2026-12-28T10:00:00.950000Z	warning	envoy config external/envoy/source/server/config.cc:80	gRPC config stream closed	thread=22
+[2026-12-28T10:00:03.413Z] "POST /api/orders?dry_run=true HTTP/1.1" 200 - via_upstream - "-" 6758 5504 59 57 "-" "curl/8.5.0" "2eba0a6d-bdb9-4cb7-91d5-000000000001" "orders.example.com" "10.1.44.33:8086" outbound|80|v1|orders.example.svc.cluster.local 10.1.20.18:42088 192.0.2.147:80 10.1.20.18:53252 - default
+[2026-12-28T10:00:01.196Z] "- - -" 0 UF,URX - - "delayed_connect_error:_Connection_refused" 0 0 1 - "-" "-" "-" "-" "10.1.20.18:8081" InboundPassthroughCluster - 10.1.20.18:8081 10.1.36.66:44568 - -
+[2026-12-28T10:00:04.305Z] "PUT /token HTTP/1.1" 0 DC downstream_remote_disconnect - "-" 0 0 1056 - "-" "example sdk/2.25 Java/11" "2eba0a6d-bdb9-4cb7-91d5-000000000002" "192.0.2.254" "192.0.2.254:80" PassthroughCluster 10.1.20.18:33986 192.0.2.254:80 10.1.20.18:33980 - allow_any
+[2026-12-28T10:00:02.000Z] "- - -" 0 - - - "-" 795 5282 2946 - "-" "-" "-" "-" "192.0.2.13:443" PassthroughCluster 10.1.20.18:55434 192.0.2.13:443 10.1.20.18:55422 - -
+[2026-12-28T10:00:05.000Z] "GET /missing HTTP/2" 404 - via_upstream - "-" 0 19 3 3 "203.0.113.5" "curl/8.5.0" "2eba0a6d-bdb9-4cb7-91d5-000000000003" "orders.example.com" "10.1.20.18:8080" inbound|8080|| 127.0.0.6:40001 10.1.20.18:8080 203.0.113.5:0 outbound_.80_._.orders.example.svc.cluster.local default

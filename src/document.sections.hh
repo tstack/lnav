@@ -123,6 +123,47 @@ struct hier_node {
     }
 };
 
+/**
+ * Adjusts the offsets of sections in some text for a prefix that is inserted
+ * at the start of every line.
+ */
+class line_prefix_shifter {
+public:
+    explicit line_prefix_shifter(size_t prefix_len) : lps_prefix_len(prefix_len)
+    {
+    }
+
+    /**
+     * Add the next line of the text.
+     *
+     * @param length The length of the line without the prefix or the newline.
+     */
+    void add_line(size_t length);
+
+    /**
+     * @return The length of the lines added so far, with their prefixes and
+     * newlines.
+     */
+    file_off_t length() const;
+
+    /**
+     * Convert offsets in the text without prefixes to ones with them.
+     *
+     * @param intervals The intervals to adjust.
+     * @param root The root of the nodes to adjust, can be null.
+     * @param base The offset of the text in the document it was added to.
+     */
+    void apply(std::vector<section_interval_t>& intervals,
+               hier_node* root,
+               file_off_t base) const;
+
+private:
+    size_t lps_prefix_len;
+    /** The start of each line in the text without prefixes, in order. */
+    std::vector<file_off_t> lps_line_starts;
+    file_off_t lps_text_length{0};
+};
+
 struct metadata {
     sections_tree_t m_sections_tree;
     std::unique_ptr<hier_node> m_sections_root;

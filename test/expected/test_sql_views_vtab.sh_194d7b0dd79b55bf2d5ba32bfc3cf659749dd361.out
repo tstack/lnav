@@ -1,0 +1,42 @@
+[
+    {
+        "log_line": 0,
+        "log_level": "info",
+        "cs_uri_stem": "/ok",
+        "cs_uri_query": null,
+        "sc_status": 200,
+        "cs_user_agent": "curl/8.5.0",
+        "x_request_id": "2eba0a6d-bdb9-4cb7-91d5-000000000001",
+        "log_body": "panic: something plain"
+    },
+    {
+        "log_line": 2,
+        "log_level": "error",
+        "cs_uri_stem": "/quoted-agent",
+        "cs_uri_query": null,
+        "sc_status": 503,
+        "cs_user_agent": "Mozilla \"x\" y",
+        "x_request_id": "2eba0a6d-bdb9-4cb7-91d5-000000000002",
+        "log_body": ""
+    },
+    {
+        "log_line": 3,
+        "log_level": "info",
+        "cs_uri_stem": "/a\"b",
+        "cs_uri_query": "c=\"d\"",
+        "sc_status": 200,
+        "cs_user_agent": "curl/8.5.0",
+        "x_request_id": "2eba0a6d-bdb9-4cb7-91d5-000000000003",
+        "log_body": ""
+    },
+    {
+        "log_line": 4,
+        "log_level": "error",
+        "cs_uri_stem": "/separator",
+        "cs_uri_query": null,
+        "sc_status": 500,
+        "cs_user_agent": "a\" \"b",
+        "x_request_id": "2eba0a6d-bdb9-4cb7-91d5-000000000004",
+        "log_body": ""
+    }
+]

@@ -27,8 +27,6 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <algorithm>
-#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -488,73 +486,31 @@ open_pretty_view()
                 | lnav::itertools::map([&prefix_len](const auto& elem) {
                                     return elem + prefix_len;
                                 });
-            auto line_off = 0;
-            // The offsets of the lines without the prefixes, to figure out how
-            // many prefixes were inserted before an offset.
-            std::vector<file_off_t> line_offsets;
-            file_off_t unprefixed_off = 0;
+            lnav::document::line_prefix_shifter shifter(prefix_len);
             for (auto& pretty_line : pretty_lines) {
                 if (pretty_line.empty() && &pretty_line == &pretty_lines.back())
                 {
                     break;
                 }
-                line_offsets.emplace_back(unprefixed_off);
-                // Include the newline that split_lines() dropped.
-                unprefixed_off += pretty_line.length() + 1;
+                shifter.add_line(pretty_line.length());
                 pretty_line.insert(0, prefix_al);
-                line_off += pretty_line.get_string().length() + 1;
                 full_text.append(pretty_line);
                 full_text.append("\n");
             }
 
             line_count += vis_line_t(pretty_lines.size());
-            if (prefix_len > 0) {
-                const auto lines_through = [&line_offsets](file_off_t off) {
-                    return std::distance(line_offsets.begin(),
-                                         std::upper_bound(line_offsets.begin(),
-                                                          line_offsets.end(),
-                                                          off));
-                };
-                const auto lines_before = [&line_offsets](file_off_t off) {
-                    return std::distance(line_offsets.begin(),
-                                         std::lower_bound(line_offsets.begin(),
-                                                          line_offsets.end(),
-                                                          off));
-                };
-
-                for (auto& interval : curr_intervals) {
-                    const auto start_lines = lines_through(interval.start);
-                    // A line that starts where the interval stops is not part
-                    // of the interval, unless the interval is empty.
-                    const auto stop_lines
-                        = std::max(start_lines, lines_before(interval.stop));
-
-                    interval.start += start_lines * prefix_len;
-                    interval.stop += stop_lines * prefix_len;
-                }
-                lnav::document::hier_node::depth_first(
-                    line_hier_root.get(),
-                    [&lines_through, prefix_len = prefix_len](auto* hn) {
-                        hn->hn_start += lines_through(hn->hn_start) * prefix_len;
-                    });
-            }
-            for (auto& interval : curr_intervals) {
-                interval.start += start_off;
-                interval.stop += start_off;
-            }
-            lnav::document::hier_node::depth_first(
-                line_hier_root.get(),
-                [start_off](auto* hn) { hn->hn_start += start_off; });
+            shifter.apply(curr_intervals, line_hier_root.get(), start_off);
             hier_nodes.emplace_back(std::move(line_hier_root));
-            hier_tree_vec.emplace_back(
-                start_off, start_off + line_off, hier_nodes.back().get());
+            hier_tree_vec.emplace_back(start_off,
+                                       start_off + shifter.length(),
+                                       hier_nodes.back().get());
             all_intervals.insert(
                 all_intervals.end(),
                 std::make_move_iterator(curr_intervals.begin()),
                 std::make_move_iterator(curr_intervals.end()));
             pretty_indents.insert(curr_indents.begin(), curr_indents.end());
 
-            start_off += line_off;
+            start_off += shifter.length();
         }
     } else if (top_tc == text_tc) {
         if (text_tc->listview_rows(*text_tc) > 0) {

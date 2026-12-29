@@ -120,6 +120,7 @@ set(FORMAT_FILES
         formats/glog_log.json
         formats/haproxy_log.json
         formats/idea_log.json
+        formats/istio_proxy_log.json
         formats/java_log.json
         formats/journald_json_log.json
         formats/katello_log.json
@@ -277,6 +278,7 @@ set(BUILTIN_LNAV_SCRIPTS
         scripts/find-msg.lnav
         scripts/find-chained-msg.lnav
         scripts/journald-url-handler.lnav
+        scripts/k8s-url-handler.lnav
         scripts/lnav-breakpoint-handler.lnav
         scripts/lnav-copy-text.lnav
         scripts/lnav-link-callback.lnav
@@ -350,6 +352,11 @@ add_library(
         third-party/date/src/tz.cpp
 )
 target_include_directories(datepp PUBLIC third-party/date/include)
+if (NOT WIN32)
+    # Use the system's zone info, like the configure script does.  Otherwise,
+    # the library downloads its own copy to ~/Downloads when lnav starts.
+    target_compile_definitions(datepp PUBLIC USE_OS_TZDB=1)
+endif ()
 target_link_libraries(datepp ${lnav_LIBS})
 
 add_library(

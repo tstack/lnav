@@ -2779,7 +2779,12 @@ com_config(exec_context& ec,
 
         yajlpp_parse_context ypc(INPUT_SRC, &lnav_config_handlers);
         std::vector<lnav::console::user_message> errors, errors_ignored;
-        const auto& option = parsed_args.p_args["option"].a_values[0].se_value;
+        auto option = parsed_args.p_args["option"].a_values[0].se_value;
+
+        // Treat "/ui/" the same as "/ui"
+        while (option.size() > 1 && option.back() == '/') {
+            option.pop_back();
+        }
 
         lnav_config = rollback_lnav_config;
         ypc.set_path(option)
@@ -2794,7 +2799,7 @@ com_config(exec_context& ec,
 
         const auto* jph = ypc.ypc_current_handler;
 
-        if (jph == nullptr && !ypc.ypc_handler_stack.empty()) {
+        if (jph == nullptr && ypc.is_path_resolved()) {
             jph = ypc.ypc_handler_stack.back();
         }
 
@@ -2913,6 +2918,24 @@ com_config(exec_context& ec,
                 if (changed) {
                     intern_string_t path = intern_string::lookup(option);
 
+                    // The new location is needed for reporting errors, but
+                    // should only be kept if the change is.
+                    const auto loc_iter = lnav_config_locations.find(path);
+                    const auto old_loc = loc_iter != lnav_config_locations.end()
+                        ? std::make_optional(loc_iter->second)
+                        : std::nullopt;
+                    auto keep_loc = false;
+                    auto loc_guard = lnav::finally([&] {
+                        if (keep_loc) {
+                            return;
+                        }
+                        if (old_loc) {
+                            lnav_config_locations[path] = old_loc.value();
+                        } else {
+                            lnav_config_locations.erase(path);
+                        }
+                    });
+
                     lnav_config_locations[path]
                         = ec.ec_source.back().s_location;
                     reload_config(errors);
@@ -2934,6 +2957,7 @@ com_config(exec_context& ec,
                     if (!ec.ec_dry_run) {
                         retval = "info: changed config option -- " + option;
                         rollback_lnav_config = lnav_config;
+                        keep_loc = true;
                         if (!lnav_data.ld_flags
                                  .is_set<lnav_flags::secure_mode>())
                         {

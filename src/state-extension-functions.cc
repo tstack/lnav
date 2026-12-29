@@ -37,9 +37,11 @@
 #include "base/opt_util.hh"
 #include "config.h"
 #include "lnav.hh"
+#include "lnav_config.hh"
 #include "sql_util.hh"
 #include "sqlite3.h"
 #include "vtab_module.hh"
+#include "vtab_module_json.hh"
 
 static std::optional<int64_t>
 sql_log_top_line()
@@ -131,6 +133,33 @@ sql_lnav_theme_css()
     return lnav::html::theme_stylesheet();
 }
 
+static std::optional<json_string>
+sql_lnav_config_value(std::string option)
+{
+    static const intern_string_t SRC = intern_string::lookup("option");
+
+    yajlpp_parse_context ypc(SRC, &lnav_config_handlers);
+    ypc.set_path(option).with_obj(lnav_config).with_read_only(true);
+    ypc.ypc_active_paths[option] = 0;
+    ypc.update_callbacks();
+
+    if (!ypc.is_path_resolved()) {
+        return std::nullopt;
+    }
+
+    const auto* jph = ypc.ypc_current_handler;
+    yajlpp_gen gen;
+    yajlpp_gen_context ygc(gen, lnav_config_handlers);
+    ygc.with_context(ypc);
+    if (jph == nullptr) {
+        ygc.gen();
+    } else {
+        jph->gen(ygc, gen);
+    }
+
+    return json_string(gen);
+}
+
 static int64_t
 sql_error(const char* str,
           std::optional<string_fragment> reason,
@@ -217,6 +246,22 @@ state_extension_functions(struct FuncDef** basic_funcs,
                         .with_example({
                             "To get the stylesheet for the current theme",
                             "SELECT lnav_theme_css()",
+                        })),
+
+        sqlite_func_adapter<decltype(&sql_lnav_config_value),
+                            sql_lnav_config_value>::
+            builder(help_text("lnav_config_value",
+                              "Return the value of a configuration option as "
+                              "JSON or NULL if the option is not known.")
+                        .sql_function()
+                        .with_prql_path({"lnav", "config_value"})
+                        .with_parameter(help_text(
+                            "option", "The path to the configuration option"))
+                        .with_tags({"json"})
+                        .with_example({
+                            "To get the command used to run kubectl",
+                            "SELECT lnav_config_value("
+                            "'/tuning/remote/kubectl/command')",
                         })),
 
         sqlite_func_adapter<decltype(&sql_error), sql_error>::builder(

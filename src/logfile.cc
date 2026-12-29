@@ -2201,6 +2201,22 @@ logfile::process_prefix(shared_buffer_ref& sbr,
                 this->lf_invalid_lines.ili_total += 1;
             }
         }
+        if (prescan_size > 0 && prescan_size < this->lf_index.size()
+            && !this->lf_format->lf_structured
+            && this->lf_index[prescan_size - 1].get_msg_level() == LEVEL_HEADER
+            && std::all_of(this->lf_index.begin(),
+                           this->lf_index.begin() + prescan_size,
+                           [](const auto& ll) {
+                               return ll.get_msg_level() == LEVEL_HEADER;
+                           }))
+        {
+            // This is the first message in the file, assume that the lines
+            // before it were written out at the same time.
+            const auto first_time = this->lf_index[prescan_size].get_time<>();
+            for (size_t lpc = 0; lpc < prescan_size; lpc++) {
+                this->lf_index[lpc].set_time(first_time);
+            }
+        }
         if (prescan_size > 0 && this->lf_index.size() >= prescan_size
             && prescan_time != this->lf_index[prescan_size - 1].get_time<>())
         {
@@ -2228,7 +2244,12 @@ logfile::process_prefix(shared_buffer_ref& sbr,
         if (this->lf_format.get() != nullptr) {
             auto& ll = this->lf_index.back();
             if (this->lf_format->lf_multiline) {
-                if (this->lf_index.size() > 1) {
+                if (this->lf_index.size() == 1) {
+                    // There is no message for this line to be a part of.  The
+                    // level is copied to any unmatched lines that follow and
+                    // their times are set when the first message is found.
+                    ll.set_level(LEVEL_HEADER);
+                } else {
                     auto& prev_ll = this->lf_index[this->lf_index.size() - 2];
                     if (prev_ll.is_continued() || !prev_ll.is_ignored()) {
                         ll.set_continued(true);

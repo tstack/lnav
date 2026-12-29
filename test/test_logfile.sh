@@ -1094,3 +1094,9 @@ ${lnav_test} -nN -c ':reset-config /tuning/logfile/max-lines'
 # the limit cannot be raised above what the log view can address
 run_cap_test ${lnav_test} -nN \
     -c ':config /tuning/logfile/max-lines 134217729'
+
+# The lines before the first message should stay at the top, even if the format
+# changed while indexing.  The time zone is behind UTC so that using the file's
+# modification time by mistake would put them after the messages.
+run_cap_test env TZ=America/Los_Angeles ${lnav_test} -n \
+    ${test_dir}/logfile_istio_proxy_preamble.0

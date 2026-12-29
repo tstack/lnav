@@ -27,6 +27,8 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <algorithm>
+
 #include "compact_status_source.hh"
 
 #include "base/humanize.hh"
@@ -189,7 +191,8 @@ compact_status_source::update(bottom_status_source& bss,
     const auto msg_seq = prompt.get_inactive_value_seq();
     if (msg_seq != this->cs_message_seq) {
         this->cs_message_seq = msg_seq;
-        this->cs_message_dismissed = prompt.tc_inactive_value.empty();
+        this->cs_message_dismissed = prompt.tc_inactive_value.empty()
+            || msg_seq <= this->cs_dismissed_seq;
         this->cs_fields[CSF_MESSAGE].set_value(
             with_message_prefix(prompt.tc_inactive_value));
         retval = true;
@@ -420,6 +423,8 @@ compact_status_source::dismiss_message(const textinput_curses& prompt)
         this->cs_dismiss_pending = true;
     }
     this->cs_message_seq = prompt.get_inactive_value_seq();
+    this->cs_dismissed_seq
+        = std::max(this->cs_dismissed_seq, this->cs_message_seq);
     this->cs_message_dismissed = true;
 }
 

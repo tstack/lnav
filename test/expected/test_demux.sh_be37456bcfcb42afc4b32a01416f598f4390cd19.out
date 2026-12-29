@@ -1,0 +1,50 @@
+[
+    {
+        "log_line": 0,
+        "log_time": "2026-12-28 10:00:00.100000",
+        "log_level": "info",
+        "log_format": "access_log",
+        "container": "web-0/nginx",
+        "log_body": ""
+    },
+    {
+        "log_line": 1,
+        "log_time": "2026-12-28 10:00:00.250000",
+        "log_level": "info",
+        "log_format": "generic_log",
+        "container": "web-0/app",
+        "log_body": "starting up"
+    },
+    {
+        "log_line": 2,
+        "log_time": "2026-12-28 10:00:01.000000",
+        "log_level": "error",
+        "log_format": "access_log",
+        "container": "web-1/nginx",
+        "log_body": ""
+    },
+    {
+        "log_line": 3,
+        "log_time": "2026-12-28 10:00:02.500000",
+        "log_level": "info",
+        "log_format": "lnav_piper_log",
+        "container": "web-0/sidecar",
+        "log_body": "a message without a timestamp"
+    },
+    {
+        "log_line": 4,
+        "log_time": "2026-12-28 10:00:03.750000",
+        "log_level": "error",
+        "log_format": "generic_log",
+        "container": "web-0/app",
+        "log_body": "request failed\n  caused by: [pod/other/name] not found"
+    },
+    {
+        "log_line": 6,
+        "log_time": "2026-12-28 10:00:04.000000",
+        "log_level": "info",
+        "log_format": "lnav_piper_log",
+        "container": "web-0/sidecar",
+        "log_body": "another message"
+    }
+]

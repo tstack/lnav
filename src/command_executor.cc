@@ -1157,6 +1157,20 @@ execute_from_file(exec_context& ec,
             execute_search(cmdline.substr(1));
             break;
         case ';': {
+            auto& editor = lnav::prompt::get().p_editor;
+            const auto old_value = editor.tc_inactive_value;
+            const auto old_seq = editor.get_inactive_value_seq();
+            auto progress_seq = old_seq;
+            // The message only applies while the statement is running, so
+            // take it down afterward, unless something else replaced it.
+            auto progress_guard = lnav::finally([&] {
+                if (progress_seq != old_seq
+                    && editor.get_inactive_value_seq() == progress_seq)
+                {
+                    editor.restore_inactive_value(old_value, old_seq);
+                }
+            });
+
             if (!ec.ec_msg_callback_stack.empty()) {
                 auto src_slash = src.rfind('/');
                 auto cmd_al
@@ -1175,6 +1189,7 @@ execute_from_file(exec_context& ec,
                                         .append(cmd_al))
                                     .move();
                 ec.ec_msg_callback_stack.back()(um);
+                progress_seq = editor.get_inactive_value_seq();
             }
 
             setup_logline_table(ec);

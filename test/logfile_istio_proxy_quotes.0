@@ -1,0 +1,5 @@
+[2026-12-28T10:00:01.000Z] "GET /ok HTTP/1.1" 200 - via_upstream - "-" 0 19 3 3 "-" "curl/8.5.0" "2eba0a6d-bdb9-4cb7-91d5-000000000001" "orders.example.com" "10.1.20.18:8080" inbound|8080|| 127.0.0.6:40001 10.1.20.18:8080 203.0.113.5:0 - default
+panic: something plain
+[2026-12-28T10:00:02.000Z] "GET /quoted-agent HTTP/1.1" 503 - via_upstream - "-" 0 19 3 3 "-" "Mozilla "x" y" "2eba0a6d-bdb9-4cb7-91d5-000000000002" "orders.example.com" "10.1.20.18:8080" inbound|8080|| 127.0.0.6:40001 10.1.20.18:8080 203.0.113.5:0 - default
+[2026-12-28T10:00:03.000Z] "GET /a"b?c="d" HTTP/1.1" 200 - via_upstream - "-" 0 19 3 3 "-" "curl/8.5.0" "2eba0a6d-bdb9-4cb7-91d5-000000000003" "orders.example.com" "10.1.20.18:8080" inbound|8080|| 127.0.0.6:40001 10.1.20.18:8080 203.0.113.5:0 - default
+[2026-12-28T10:00:04.000Z] "GET /separator HTTP/1.1" 500 - via_upstream - "-" 0 19 3 3 "-" "a" "b" "2eba0a6d-bdb9-4cb7-91d5-000000000004" "orders.example.com" "10.1.20.18:8080" inbound|8080|| 127.0.0.6:40001 10.1.20.18:8080 203.0.113.5:0 - default

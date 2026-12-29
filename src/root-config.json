@@ -43,6 +43,9 @@
             "container": {
                 "pattern": "^(?:\\x1b\\[\\d*K)?(?<mux_id>[a-zA-Z0-9][\\@a-zA-Z0-9_\\.\\-]*)\\s+\\| (?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.\\d{9}Z )?(?<body>.*)"
             },
+            "kubectl-prefix": {
+                "pattern": "^\\[pod/(?<mux_id>[^/\\]]+/[^\\]]+)\\] (?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+\\-]\\d{2}:\\d{2}) )?(?<body>.*)"
+            },
             "recv-with-pod": {
                 "control-pattern": "^===== (?:START|END) =====$",
                 "pattern": "^(?<timestamp>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}(?:Z|[+\\-]\\d{2}:\\d{2})) source=[a-zA-Z0-9][a-zA-Z0-9_\\.\\-]* (?<body>.*) kubernetes_host=(?<k8s_host>[a-zA-Z0-9][a-zA-Z0-9_\\.\\-]*) kubernetes_pod_name=(?<mux_id>[a-zA-Z0-9][a-zA-Z0-9_\\.\\-]*)"
@@ -202,6 +205,9 @@
             },
             "journald": {
                 "handler": "journald-url-handler"
+            },
+            "k8s": {
+                "handler": "k8s-url-handler"
             },
             "piper": {
                 "handler": "piper-url-handler"

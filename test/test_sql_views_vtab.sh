@@ -670,3 +670,16 @@ run_cap_test ${lnav_test} -n \
     -c ";UPDATE lnav_views SET options = json_object('row-details', 'show') WHERE name = 'log'" \
     -c ":goto 0" \
     ${test_dir}/logfile_vpxd.0
+
+# HTTP and TCP access logs mixed with messages from the proxy agent
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_time, log_level, scope, cs_method, cs_uri_stem, sc_status, response_flags, duration, upstream_cluster, log_body FROM istio_proxy_log" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_istio_proxy.0
+
+# Continuation lines and quotes in client-supplied values should not keep an
+# access log message from being recognized
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_level, cs_uri_stem, cs_uri_query, sc_status, cs_user_agent, x_request_id, log_body FROM istio_proxy_log" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_istio_proxy_quotes.0

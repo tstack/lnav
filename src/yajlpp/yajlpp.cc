@@ -29,6 +29,7 @@
  * @file yajlpp.cc
  */
 
+#include <algorithm>
 #include <filesystem>
 #include <regex>
 #include <utility>
@@ -781,6 +782,23 @@ yajlpp_parse_context::update_callbacks(const json_path_container* orig_handlers,
         {
             auto cap = md[0].value();
 
+            if (this->ypc_read_only && jph.jph_is_pattern_property
+                && jph.jph_path_provider)
+            {
+                std::vector<std::string> names;
+
+                jph.jph_path_provider(this->ypc_obj_stack.top(), names);
+                const auto exists = std::any_of(
+                    names.begin(), names.end(), [&cap](const auto& name) {
+                        stack_buf allocator;
+
+                        return cap == json_ptr::encode(name, allocator);
+                    });
+                if (!exists) {
+                    return;
+                }
+            }
+
             if (jph.jph_is_array) {
                 this->ypc_array_handler_count += 1;
             }
@@ -795,7 +813,8 @@ yajlpp_parse_context::update_callbacks(const json_path_container* orig_handlers,
                         || index != yajlpp_provider_context::nindex))
                 {
                     this->ypc_obj_stack.push(jph.jph_obj_provider(
-                        {&md, index, this}, this->ypc_obj_stack.top()));
+                        {&md, index, this->ypc_read_only ? nullptr : this},
+                        this->ypc_obj_stack.top()));
                 }
             }
 

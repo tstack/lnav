@@ -28,6 +28,7 @@
  */
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -220,6 +221,55 @@ metadata::path_for_range(size_t start, size_t stop)
             retval.emplace_back(iv.value);
         });
     return retval;
+}
+
+void
+line_prefix_shifter::add_line(size_t length)
+{
+    this->lps_line_starts.emplace_back(this->lps_text_length);
+    this->lps_text_length += length + 1;
+}
+
+file_off_t
+line_prefix_shifter::length() const
+{
+    return this->lps_text_length
+        + this->lps_line_starts.size() * this->lps_prefix_len;
+}
+
+void
+line_prefix_shifter::apply(std::vector<section_interval_t>& intervals,
+                           hier_node* root,
+                           file_off_t base) const
+{
+    if (this->lps_prefix_len == 0 && base == 0) {
+        return;
+    }
+
+    const auto begin = this->lps_line_starts.begin();
+    const auto end = this->lps_line_starts.end();
+    const auto prefixes_through = [&](file_off_t off) -> file_off_t {
+        return std::distance(begin, std::upper_bound(begin, end, off))
+            * this->lps_prefix_len;
+    };
+    const auto prefixes_before = [&](file_off_t off) -> file_off_t {
+        return std::distance(begin, std::lower_bound(begin, end, off))
+            * this->lps_prefix_len;
+    };
+
+    for (auto& interval : intervals) {
+        const auto start_shift = prefixes_through(interval.start);
+        // A line that starts where the interval stops is not part of the
+        // interval, unless the interval is empty.
+        const auto stop_shift
+            = std::max(start_shift, prefixes_before(interval.stop));
+
+        interval.start += base + start_shift;
+        interval.stop += base + stop_shift;
+    }
+    hier_node::depth_first(root, [&](hier_node* node) {
+        node->hn_start += base + prefixes_through(node->hn_start);
+    });
 }
 
 struct metadata_builder {

@@ -65,3 +65,10 @@ run_cap_test ${lnav_test} -nN \
 
 run_cap_test ${lnav_test} -n -I ${test_dir} \
     hw://seattle/finn
+
+# an unknown option should not show the value of its parent
+run_cap_test ${lnav_test} -nN \
+    -c ":config /tuning/nope"
+
+run_cap_test ${lnav_test} -nN \
+    -c ":config /tuning/archive-manager/"

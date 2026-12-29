@@ -44,6 +44,17 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT * FROM lnav_file_demux_metadata ORDER BY filepath ASC" \
     ${test_dir}/logfile_muxed_syslog.0
 
+# The output of "kubectl logs --prefix", with and without "--timestamps"
+run_cap_test ${lnav_test} -n ${test_dir}/logfile_kubectl_prefix.0
+
+cat ${test_dir}/logfile_kubectl_prefix_with_ts.0 | run_cap_test env TEST_COMMENT="kubectl-demux-with-ts" \
+     ${lnav_test} -n
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_time, log_level, log_format, regexp_replace(log_path, '.*/(web-)', '\\1') AS container, log_body FROM all_logs" \
+    -c ":write-json-to -" \
+    ${test_dir}/logfile_kubectl_prefix_with_ts.0
+
 # A custom format that matches the whole line is preferred over the demuxer
 run_cap_test ${lnav_test} -n -I ${test_dir}/demux-custom \
     -c ';SELECT log_line, log_format, log_level, log_body FROM all_logs' \

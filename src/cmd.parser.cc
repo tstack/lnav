@@ -299,7 +299,11 @@ parse_for(mode_t mode,
 
         do {
             const auto& se = split_args[split_index];
-            if (se.se_value == "-" || startswith(se.se_value, "--")) {
+            // The text of a configuration value can look like a flag, for example,
+            // when setting the extra arguments for a command.
+            if (param.ht_format != help_parameter_format_t::HPF_CONFIG_VALUE
+                && (se.se_value == "-" || startswith(se.se_value, "--")))
+            {
                 retval.p_free_args.emplace_back(se);
             } else if (startswith(param.ht_name, "-")) {
                 break;

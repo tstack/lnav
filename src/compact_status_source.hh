@@ -157,6 +157,12 @@ private:
     /** The prompt message that was last seen and whether it was dismissed. */
     uint64_t cs_message_seq{0};
     bool cs_message_dismissed{true};
+    /**
+     * The newest message that was dismissed.  A message that is put back
+     * after being temporarily replaced keeps its sequence number, so anything
+     * up to this one should stay dismissed.
+     */
+    uint64_t cs_dismissed_seq{0};
     /** Set when a dismissal changed what is drawn since the last update. */
     bool cs_dismiss_pending{false};
     /**
