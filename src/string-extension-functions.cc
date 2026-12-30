@@ -246,12 +246,6 @@ mapbox::util::
     }
 
     return json_string(gen);
-#if 0
-    sqlite3_result_text(ctx, (const char *) buf, len, SQLITE_TRANSIENT);
-#    ifdef HAVE_SQLITE3_VALUE_SUBTYPE
-    sqlite3_result_subtype(ctx, JSON_SUBTYPE);
-#    endif
-#endif
 }
 
 static json_string
@@ -1244,8 +1238,7 @@ string_extension_functions(struct FuncDef** basic_funcs,
                     "named properties 'num' and 'str'",
                     "SELECT regexp_match('(?<num>\\d+) (?<str>\\w+)', '123 "
                     "four')",
-                }))
-            .with_result_subtype(),
+                })),
 
         sqlite_func_adapter<decltype(&regexp_replace), regexp_replace>::builder(
             help_text("regexp_replace",
@@ -1372,8 +1365,7 @@ string_extension_functions(struct FuncDef** basic_funcs,
                 .with_example({
                     "To extract columnar data from a string",
                     "SELECT extract('1.0 abc 2.0')",
-                }))
-            .with_result_subtype(),
+                })),
 
         sqlite_func_adapter<decltype(&logfmt2json), logfmt2json>::builder(
             help_text("logfmt2json",
@@ -1385,8 +1377,7 @@ string_extension_functions(struct FuncDef** basic_funcs,
                 .with_example({
                     "To extract key/value pairs from a log message",
                     "SELECT logfmt2json('foo=1 bar=2 name=\"Rolo Tomassi\"')",
-                }))
-            .with_result_subtype(),
+                })),
 
         sqlite_func_adapter<
             decltype(static_cast<bool (*)(const char*, const char*)>(
@@ -1574,8 +1565,7 @@ string_extension_functions(struct FuncDef** basic_funcs,
                     "'https://alice@[fe80::14ff:4ee5:1215:2fb2]'",
                     "SELECT "
                     "parse_url('https://alice@[fe80::14ff:4ee5:1215:2fb2]')",
-                }))
-            .with_result_subtype(),
+                })),
 
         sqlite_func_adapter<decltype(&sql_unparse_url), sql_unparse_url>::
             builder(

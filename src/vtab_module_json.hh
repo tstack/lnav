@@ -39,6 +39,16 @@ struct flattened_json_string : json_string {
     explicit flattened_json_string(yajl_gen_t* gen) : json_string(gen) {}
 };
 
+template<>
+struct has_subtype<json_string> {
+    constexpr static bool value = true;
+};
+
+template<>
+struct has_subtype<flattened_json_string> {
+    constexpr static bool value = true;
+};
+
 inline void
 to_sqlite(sqlite3_context* ctx, flattened_json_string val)
 {

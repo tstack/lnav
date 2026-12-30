@@ -167,8 +167,7 @@ yaml_extension_functions(FuncDef** basic_funcs, FuncDefAgg** agg_funcs)
                 .with_example({
                     "To convert the document \"abc: def\"",
                     "SELECT yaml_to_json('abc: def')",
-                }))
-            .with_result_subtype(),
+                })),
 
         {nullptr},
     };

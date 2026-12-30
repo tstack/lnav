@@ -682,6 +682,19 @@ struct variadic_counter<Arg> {
 template<typename Arg1, typename... Args>
 struct variadic_counter<Arg1, Args...> : variadic_counter<Args...> {};
 
+template<typename T>
+struct has_subtype {
+    constexpr static bool value = false;
+};
+
+template<typename T>
+struct has_subtype<std::optional<T>> : has_subtype<T> {};
+
+template<typename... Types>
+struct has_subtype<mapbox::util::variant<Types...>> {
+    constexpr static bool value = (has_subtype<Types>::value || ...);
+};
+
 template<typename F, F f>
 struct sqlite_func_adapter;
 
@@ -777,10 +790,17 @@ struct sqlite_func_adapter<Return (*)(Args...), f> {
     {
         require(ht.ht_parameters.size() == sizeof...(Args));
 
+        auto subtype_flag = 0;
+        if constexpr (has_subtype<Return>::value) {
+#ifdef SQLITE_RESULT_SUBTYPE
+            subtype_flag = SQLITE_RESULT_SUBTYPE;
+#endif
+        }
+
         return {
             ht.ht_name,
             (OPT_COUNT > 0 || VAR_COUNT > 0) ? -1 : (int) REQ_COUNT,
-            SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+            SQLITE_UTF8 | SQLITE_DETERMINISTIC | subtype_flag,
             0,
             func1,
             ht,

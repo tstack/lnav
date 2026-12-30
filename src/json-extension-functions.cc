@@ -1389,8 +1389,7 @@ json_extension_functions(struct FuncDef** basic_funcs,
                 .with_example({
                     "To concatenate two arrays together",
                     "SELECT json_concat('[1, 2, 3]', json('[4, 5]'))",
-                }))
-            .with_result_subtype(),
+                })),
 
         sqlite_func_adapter<decltype(&json_contains), json_contains>::builder(
             help_text("json_contains",
