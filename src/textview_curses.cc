@@ -2782,6 +2782,9 @@ logfile_filter_state::logfile_filter_state(std::shared_ptr<logfile> lf)
     memset(this->tfs_last_lines_for_message,
            0,
            sizeof(this->tfs_last_lines_for_message));
+    memset(this->tfs_last_hits_for_message,
+           0,
+           sizeof(this->tfs_last_hits_for_message));
 }
 
 void
@@ -2806,6 +2809,9 @@ logfile_filter_state::clear_for_rebuild()
     memset(this->tfs_last_lines_for_message,
            0,
            sizeof(this->tfs_last_lines_for_message));
+    memset(this->tfs_last_hits_for_message,
+           0,
+           sizeof(this->tfs_last_hits_for_message));
     this->tfs_mask.clear();
     this->tfs_wide = false;
     this->tfs_any_matches_mask = 0;
@@ -2822,6 +2828,7 @@ logfile_filter_state::clear_filter_state(size_t index)
     this->tfs_hits_for_message[index] = 0;
     this->tfs_last_message_matched[index] = false;
     this->tfs_last_lines_for_message[index] = 0;
+    this->tfs_last_hits_for_message[index] = 0;
 }
 
 void

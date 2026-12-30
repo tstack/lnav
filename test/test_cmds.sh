@@ -1528,3 +1528,44 @@ check_error_output "nicknames can be changed in other views?" <<EOF
            Clear the nickname given to the operation of the focused message
            in the LOG view or the focused row in the TIMELINE view
 EOF
+
+# The lines before the --since time are dropped from the index after they have
+# been filtered, so the filter has to start over with the lines that are left.
+awk 'BEGIN {
+    for (i = 0; i < 5000; i++) {
+        printf "2018-10-22 %02d:%02d:%02d,000 INFO msg %d\n",
+            int(i / 3600), int(i / 60) % 60, i % 60, i;
+    }
+}' > cmds-since.log
+
+run_test ${lnav_test} -nN \
+    -c ":switch-to-view log" \
+    -c ":filter-in msg (699|700|4999)$" \
+    -c ":open --since 2018-10-22T00:11:40 cmds-since.log"
+
+check_output "filter does not match lines after --since?" <<EOF
+2018-10-22 00:11:40,000 INFO msg 700
+2018-10-22 01:23:19,000 INFO msg 4999
+EOF
+
+run_test ${lnav_test} -nN \
+    -c ":switch-to-view log" \
+    -c ":filter-in msg" \
+    -c ":open --since 2018-10-22T00:11:40 cmds-since.log" \
+    -c ";SELECT hits FROM lnav_view_filter_stats WHERE view_name = 'log'" \
+    -c ":write-csv-to -"
+
+check_output "wrong number of filter hits after --since?" <<EOF
+hits
+4300
+EOF
+
+run_test ${lnav_test} -nN \
+    -c ":switch-to-view log" \
+    -c ":filter-out msg [0-9]*[0-8]$" \
+    -c ":open --since 2018-10-22T01:23:00 cmds-since.log"
+
+check_output "filter-out does not match lines after --since?" <<EOF
+2018-10-22 01:23:09,000 INFO msg 4989
+2018-10-22 01:23:19,000 INFO msg 4999
+EOF
