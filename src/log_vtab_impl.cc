@@ -568,6 +568,7 @@ struct vtab_cursor {
         if (this->is_msg_read()) {
             return;
         }
+        this->invalidate();
         auto& sbr = this->line_values.lvv_sbr;
         logfile::read_message_options opts;
         if (this->log_cursor.lc_direction < 0) {
@@ -616,6 +617,22 @@ struct vtab_cursor {
         this->attrs.clear();
         this->line_values.clear();
         this->log_msg_line = -1_vl;
+        this->log_msg_extracted = false;
+    }
+
+    /**
+     * Drops this row's values but keeps its message, in case the next row is
+     * another match in it: reading a large message again for each of its
+     * matches takes far longer than finding them.  read_msg() reads the
+     * message for a row on another line.
+     */
+    void invalidate_values()
+    {
+        auto sbr = std::move(this->line_values.lvv_sbr);
+
+        this->attrs.clear();
+        this->line_values.clear();
+        this->line_values.lvv_sbr = std::move(sbr);
         this->log_msg_extracted = false;
     }
 
@@ -1169,7 +1186,12 @@ vt_next_no_rowid(sqlite3_vtab_cursor* cur)
     auto* vt = (log_vtab*) cur->pVtab;
     auto done = false;
 
-    vc->invalidate();
+    if (vt->vi->vi_provenance == log_vtab_impl::provenance_t::format) {
+        // The message's text is replaced by its values' when they're read.
+        vc->invalidate();
+    } else {
+        vc->invalidate_values();
+    }
     do {
         log_cursor_latest = vc->log_cursor.summarize();
         if (((log_cursor_latest.lcs_curr_line % 1024) == 0)

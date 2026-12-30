@@ -372,6 +372,7 @@ dist_noinst_DATA = \
 	logfile_bunyan.0 \
 	logfile_caddy_log.0 \
 	logfile_caddy_log.1 \
+	logfile_clickhouse.0 \
 	logfile_crlf.0 \
 	logfile_cloudflare.json \
 	logfile_cloudflare.1 \

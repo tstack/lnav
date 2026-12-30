@@ -1,0 +1,29 @@
+2026.12.29 16:19:11.287685 [ 1312232 ] {} <Information> Application: Will watch for the process with pid 30591
+2026.12.29 16:19:11.288517 [ 1312243 ] {} <Information> Application: Starting ClickHouse 26.12.11.7 (revision: 54527, git hash: 5cb8530eb8d37ce98ff233d4bb2625aa11b8279d, build id: AB677D4E43533862B4CBEE212473A50C), PID 30591
+[33m2026.12.29 16:19:11.331660[0m[33m [ [0m[33m1312243[0m[33m ] {} <[0m[33mWarning[0m[33m> [0m[33mApplication[0m[33m: [0m[33mThe `filesystem_isolation` server setting is set to `best_effort`, but the filesystem cannot be isolated: the filesystem isolation is implemented only on Linux. The server is running without the isolation[0m
+2026.12.29 16:19:11.331739 [ 1312243 ] {} <Information> BackgroundSchedulePool/BgSchPool: Create BackgroundSchedulePool with 16 initial threads (grows lazily up to 512)
+2026.12.29 16:19:11.332189 [ 1312265 ] {BgSchPool::e2b8b638-546e-4f10-bd2c-c7ee791698b8} <Trace> CancellationChecker: Started worker function
+2026.12.29 16:19:28.990648 [ 1312478 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Debug> executeQuery: (from 127.0.0.1:62756) (query 8, line 8) SELECT c.name, sum(o.qty*o.price) AS t FROM shop.orders o JOIN shop.customers c ON c.id=o.customer GROUP BY 1 ORDER BY t DESC LIMIT 5 FORMAT Null; (stage: Complete)
+2026.12.29 16:19:28.991388 [ 1312478 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Trace> Planner: Query to stage Complete
+2026.12.29 16:19:28.994126 [ 1312478 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Debug> shop.orders (6c813674-0832-4246-8e1b-7008f5081bed) (SelectExecutor): Key condition: unknown
+2026.12.29 16:19:28.994145 [ 1312478 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Debug> shop.orders (6c813674-0832-4246-8e1b-7008f5081bed) (SelectExecutor): PK index has dropped 0/61 granules, it took 0ms across 1 threads.
+2026.12.29 16:19:29.036631 [ 1313098 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Trace> AggregatingTransform: Aggregated. 172800 to 16598 rows (from 3.53 MiB) in 0.019 sec. (8974681.116 rows/sec., 183.54 MiB/sec.)
+2026.12.29 16:19:29.044219 [ 1312478 ] {a187d12e-2f76-439d-9fd3-6400145f4c0c} <Debug> MemoryTracker: Query peak memory usage: 20.98 MiB.
+2026.12.29 16:19:29.429415 [ 1313101 ] {6c813674-0832-4246-8e1b-7008f5081bed::202609_1_1_1_7} <Debug> MergeTask::PrepareStage: Merging 1 parts: from 202609_1_1_0_7 to 202609_1_1_0_7 into Compact with storage Full
+2026.12.29 16:19:29.558750 [ 1312478 ] {afc4a63a-29ef-4055-869d-52819c67aebf} <Debug> executeQuery: (from 127.0.0.1:62756) (query 22, line 22) SELECT nope FROM shop.orders; (stage: Complete)
+[31m2026.12.29 16:19:29.559007[0m[31m [ [0m[31m1312478[0m[31m ] {[0m[31mafc4a63a-29ef-4055-869d-52819c67aebf[0m[31m} <[0m[31mError[0m[31m> [0m[31mexecuteQuery[0m[31m: [0m[31mCode: 47. DB::Exception: Unknown expression identifier `nope`. In scope SELECT nope FROM shop.orders. (UNKNOWN_IDENTIFIER) (version [0m[31m26.12.11.7[0m[31m (official build)) (from [0m[31m127.0.0.1[0m[31m:62756) (query 22, line 22) (in query: SELECT nope FROM shop.orders;), Stack trace (when copying this message, always include the lines below):[0m
+ 
+[31m0. Poco::Exception::Exception(String&&, int) @ 0x00000000106cb33c[0m
+[31m1. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x0000000002a92000[0m
+[31m2. DB::Exception::Exception(String&&, int, String, bool) @ 0x0000000001809828[0m
+[31m3. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000002a933f4[0m
+[31m4. DB::Exception::Exception(DB::Exception::FormatArgsTag, int, std::basic_string_view<[0m[31mchar,[0m[31m std::char_traits<char>>, fmt::v12::basic_string_view<[0m[31mchar[0m[31m>, fmt::v12::basic_format_args<[0m[31mfmt::v12::context[0m[31m>, unsigned long) @ 0x0000000002a91364[0m
+[31m5. DB::Exception::Exception<[0m[31mchar[0m[31m const*, String, String&, String&, String>(int, FormatStringHelperImpl<[0m[31mstd::type_identity<char[0m[31m const*>::type, std::type_identity<[0m[31mString[0m[31m>::type, std::type_identity<[0m[31mString&[0m[31m>::type, std::type_identity<[0m[31mString&[0m[31m>::type, std::type_identity<[0m[31mString[0m[31m>::type>, char const*&&, String&&, String&, String&, String&&) @ 0x0000000007fa3580[0m
+[31m2026.12.29 16:19:29.559098[0m[31m [ [0m[31m1312478[0m[31m ] {} <[0m[31mError[0m[31m> [0m[31mTCPHandler[0m[31m: [0m[31mCode: 47. DB::Exception: Unknown expression identifier `nope`. In scope SELECT nope FROM shop.orders. (UNKNOWN_IDENTIFIER), Stack trace (when copying this message, always include the lines below):[0m
+ 
+[31m0. Poco::Exception::Exception(String&&, int) @ 0x00000000106cb33c[0m
+[31m1. DB::Exception::Exception(DB::Exception::MessageMasked&&, int, bool) @ 0x0000000002a92000[0m
+[31m2. DB::Exception::Exception(String&&, int, String, bool) @ 0x0000000001809828[0m
+[31m3. DB::Exception::Exception(PreformattedMessage&&, int) @ 0x0000000002a933f4[0m
+[31m4. DB::Exception::Exception(DB::Exception::FormatArgsTag, int, std::basic_string_view<[0m[31mchar,[0m[31m std::char_traits<char>>, fmt::v12::basic_string_view<[0m[31mchar[0m[31m>, fmt::v12::basic_format_args<[0m[31mfmt::v12::context[0m[31m>, unsigned long) @ 0x0000000002a91364[0m
+[31m5. DB::Exception::Exception<[0m[31mchar[0m[31m const*, String, String&, String&, String>(int, FormatStringHelperImpl<[0m[31mstd::type_identity<char[0m[31m const*>::type, std::type_identity<[0m[31mString[0m[31m>::type, std::type_identity<[0m[31mString&[0m[31m>::type, std::type_identity<[0m[31mString&[0m[31m>::type, std::type_identity<[0m[31mString[0m[31m>::type>, char const*&&, String&&, String&, String&, String&&) @ 0x0000000007fa3580[0m

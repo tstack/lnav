@@ -104,6 +104,7 @@ set(FORMAT_FILES
         formats/caddy_log.json
         formats/candlepin_log.json
         formats/choose_repo_log.json
+        formats/clickhouse_log.json
         formats/cloudflare_log.json
         formats/cloudvm_ram_log.json
         formats/cups_log.json

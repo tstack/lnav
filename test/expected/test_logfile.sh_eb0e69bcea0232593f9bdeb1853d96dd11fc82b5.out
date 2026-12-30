@@ -1,0 +1,5 @@
+opid,total,errors,description
+BgSchPool::e2b8b638-546e-4f10-bd2c-c7ee791698b8,1,0,<NULL>
+a187d12e-2f76-439d-9fd3-6400145f4c0c,6,0,"SELECT c.name, sum(o.qty*o.price) AS t FROM shop.orders o JOIN shop.customers c ON c.id=o.customer GROUP BY 1 ORDER BY t DESC LIMIT 5 FORMAT Null;"
+6c813674-0832-4246-8e1b-7008f5081bed::202609_1_1_1_7,1,0,<NULL>
+afc4a63a-29ef-4055-869d-52819c67aebf,2,1,SELECT nope FROM shop.orders;

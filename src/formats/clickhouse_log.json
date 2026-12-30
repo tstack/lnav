@@ -1,0 +1,71 @@
+{
+    "$schema": "https://lnav.org/schemas/format-v1.schema.json",
+    "clickhouse_log": {
+        "title": "ClickHouse Server Log",
+        "description": "Log format for the ClickHouse database server",
+        "url": "https://clickhouse.com/docs/reference/settings/server-settings/settings#logger",
+        "regex": {
+            "std": {
+                "pattern": "^(?<timestamp>\\d{4}\\.\\d{2}\\.\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{6}) \\[ (?<thread>\\d+) \\] \\{(?<query_id>[^}]+)?\\} <(?<level>\\w+)> (?<logger>.+?): (?<body>.*)$"
+            }
+        },
+        "timestamp-format": ["%Y.%m.%d %H:%M:%S.%f"],
+        "level-field": "level",
+        "level": {
+            "fatal": "Fatal",
+            "critical": "Critical",
+            "error": "Error",
+            "warning": "Warning",
+            "notice": "Notice",
+            "info": "Information",
+            "debug": "Debug",
+            "trace": "Trace",
+            "debug5": "Test"
+        },
+        "thread-id-field": "thread",
+        "opid-field": "query_id",
+        "opid": {
+            "description": {
+                "query": {
+                    "format": [
+                        {
+                            "field": "body",
+                            "extractor": "^\\(from [^)]*\\)(?: \\(.*?\\))? (.{1,200}).* \\(stage: \\w+\\)$"
+                        }
+                    ]
+                }
+            }
+        },
+        "value": {
+            "thread": {
+                "kind": "string",
+                "identifier": true,
+                "description": "The operating system's ID for the thread"
+            },
+            "query_id": {
+                "kind": "string",
+                "identifier": true,
+                "description": "The query, or the background task, the message is from"
+            },
+            "logger": {
+                "kind": "string",
+                "identifier": true,
+                "description": "The component that logged the message"
+            },
+            "body": {
+                "kind": "string",
+                "description": "The message"
+            }
+        },
+        "sample": [
+            {
+                "line": "2026.12.29 16:18:52.162352 [ 1311333 ] {} <Information> Application: Will watch for the process with pid 30498",
+                "level": "info"
+            },
+            {
+                "line": "2026.12.29 16:20:01.000123 [ 1311400 ] {0b0ea1a7-6d5c-4b9e-9c3b-0d9a4f7a1c11} <Trace> shop.orders (5a1f) (SelectExecutor): Spreading mark ranges among streams",
+                "level": "trace"
+            }
+        ]
+    }
+}

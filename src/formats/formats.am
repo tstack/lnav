@@ -8,6 +8,7 @@ FORMAT_FILES = \
     $(srcdir)/%reldir%/caddy_log.json \
     $(srcdir)/%reldir%/candlepin_log.json \
     $(srcdir)/%reldir%/choose_repo_log.json \
+    $(srcdir)/%reldir%/clickhouse_log.json \
     $(srcdir)/%reldir%/cloudflare_log.json \
     $(srcdir)/%reldir%/cloudvm_ram_log.json \
     $(srcdir)/%reldir%/cups_log.json \

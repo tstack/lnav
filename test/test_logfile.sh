@@ -967,6 +967,19 @@ run_cap_test ${lnav_test} -n ${test_dir}/logfile_laravel.1
 
 run_cap_test ${lnav_test} -n ${test_dir}/logfile_asterisk.0
 
+# the query ID is the operation ID and is empty outside of a query
+run_cap_test ${lnav_test} -n ${test_dir}/logfile_clickhouse.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_level, thread, query_id, logger, log_body FROM clickhouse_log" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_clickhouse.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT opid, total, errors, description FROM all_opids" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_clickhouse.0
+
 # make sure logs with anchored timestamps are handled correctly
 run_cap_test ${lnav_test} -n \
     -c ";SELECT log_time FROM all_logs LIMIT 1" \
