@@ -18,6 +18,7 @@
             "debug": "DEBUG"
         },
         "thread-id-field": "thread",
+        "src-file-field": "logger",
         "value": {
             "level": {
                 "kind": "string",

@@ -1,15 +1,15 @@
-2026-12-30 15:04:51.024+00:00 DEBUG (MainThread) [homeassistant.core] Bus:Handling <Event logging_changed[L]>
-2026-12-30 15:04:51.025+00:00 DEBUG (MainThread) [homeassistant.loader] Component system_log import took 0.000 seconds (loaded_executor=False)
-2026-12-30 15:04:51.025+00:00 INFO (MainThread) [homeassistant.setup] Setting up system_log
-2026-12-30 15:04:51.073+00:00 INFO (MainThread) [homeassistant.bootstrap] Setting up stage labs: {'labs'}; already set up: {}
+2026-12-30 15:04:51.024+00:00 DEBUG (MainThread) [[4mh[0momeassistant.core] Bus:Handling <Event logging_changed[L]>
+2026-12-30 15:04:51.025+00:00 DEBUG (MainThread) [[4mh[0momeassistant.loader] Component system_log import took 0.000 seconds (loaded_executor=False)
+2026-12-30 15:04:51.025+00:00 INFO (MainThread) [[4mh[0momeassistant.setup] Setting up system_log
+2026-12-30 15:04:51.073+00:00 INFO (MainThread) [[4mh[0momeassistant.bootstrap] Setting up stage labs: {'labs'}; already set up: {}
 Dependencies: {}; already set up: {}
-[33m2026-12-30 15:04:51.078+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[33maiohttp_fast_zlib[0m[33m] [0m[33mzlib_ng and isal are not available, falling back to zlib, performance will be degraded.[0m
-2026-12-30 15:04:51.123+00:00 DEBUG (Recorder) [homeassistant.components.recorder.core] Connected to recorder database
-2026-12-30 15:04:51.127+00:00 DEBUG (Recorder) [homeassistant.components.recorder.migration] Data migration 'state_context_id_as_binary' not needed, database created with version 53 after migrator was added in version 35
-2026-12-30 15:04:51.153+00:00 INFO (SyncWorker_1) [homeassistant.loader] Loaded zeroconf from homeassistant.components.zeroconf
-2026-12-30 15:04:55.451+00:00 INFO (MainThread) [homeassistant.helpers.entity_registry] Registered new alarm_control_panel.demo entity: alarm_control_panel.security
-2026-12-30 15:04:55.700+00:00 INFO (MainThread) [homeassistant.core] Starting Home Assistant 2026.12.4
-[31m2026-12-30 15:04:55.707+00:00[0m[31m [0m[31mERROR[0m[31m ([0m[31mMainThread[0m[31m) [[0m[31mhomeassistant.helpers.event[0m[31m] [0m[31mError while processing template: Template<[0m[31mtemplate[0m[31m=({{ states('sensor.nope') | float }}) renders=2>[0m
+[33m2026-12-30 15:04:51.078+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[4m[33ma[0m[33miohttp_fast_zlib[0m[33m] [0m[33mzlib_ng and isal are not available, falling back to zlib, performance will be degraded.[0m
+2026-12-30 15:04:51.123+00:00 DEBUG (Recorder) [[4mh[0momeassistant.components.recorder.core] Connected to recorder database
+2026-12-30 15:04:51.127+00:00 DEBUG (Recorder) [[4mh[0momeassistant.components.recorder.migration] Data migration 'state_context_id_as_binary' not needed, database created with version 53 after migrator was added in version 35
+2026-12-30 15:04:51.153+00:00 INFO (SyncWorker_1) [[4mh[0momeassistant.loader] Loaded zeroconf from homeassistant.components.zeroconf
+2026-12-30 15:04:55.451+00:00 INFO (MainThread) [[4mh[0momeassistant.helpers.entity_registry] Registered new alarm_control_panel.demo entity: alarm_control_panel.security
+2026-12-30 15:04:55.700+00:00 INFO (MainThread) [[4mh[0momeassistant.core] Starting Home Assistant 2026.12.4
+[31m2026-12-30 15:04:55.707+00:00[0m[31m [0m[31mERROR[0m[31m ([0m[31mMainThread[0m[31m) [[0m[4m[31mh[0m[31momeassistant.helpers.event[0m[31m] [0m[31mError while processing template: Template<[0m[31mtemplate[0m[31m=({{ states('sensor.nope') | float }}) renders=2>[0m
 [31mTraceback (most recent call last):[0m
 [31m  File "[0m[4m[31m/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/extensions/type_cast.py", line 66[0m[31m, in forgiving_float[0m
 [31m    return float(value)[0m
@@ -51,12 +51,12 @@ Dependencies: {}; already set up: {}
 [31m  File "[0m[4m[31m/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/__init__.py", line 536[0m[31m, in async_render[0m
 [31m    raise TemplateError(err) from err[0m
 [31mhomeassistant.exceptions.TemplateError: ValueError: Template error: float got invalid input 'unknown' when rendering template '{{ states('sensor.nope') | float }}' but no default was specified[0m
-2026-12-30 15:04:55.716+00:00 INFO (MainThread) [homeassistant.components.automation.every_five_seconds] Initialized trigger every five seconds
-2026-12-30 15:04:55.717+00:00 INFO (MainThread) [homeassistant.components.script.lights] lights: Running script sequence
-2026-12-30 15:04:55.717+00:00 DEBUG (MainThread) [homeassistant.components.script.lights] lights: Repeating sequence: Iteration 1 of 20
-2026-12-30 15:04:55.717+00:00 INFO (MainThread) [homeassistant.components.script.covers] covers: Running script sequence
-2026-12-30 15:04:55.828+00:00 DEBUG (MainThread) [homeassistant.components.climate.services] Check valid temperature 23 °C in range 7 °C - 35 °C (23 °C in range 7 °C - 35 °C)
-[33m2026-12-30 15:04:55.934+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[33mhomeassistant.components.automation.light_changed[0m[33m] [0m[33mlight changed: Already running[0m
-[33m2026-12-30 15:05:00.447+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[33mhomeassistant.helpers.service[0m[33m] [0m[33mReferenced entities light.missing are missing or not currently available[0m
-[31m2026-12-30 15:05:00.448+00:00[0m[31m [0m[31mERROR[0m[31m ([0m[31mMainThread[0m[31m) [[0m[31mhomeassistant.components.automation.failing[0m[31m] [0m[31mfailing: Error executing script. Service not found for call_service at pos 2: Action nothing.here not found[0m
-2026-12-30 15:05:10.127+00:00 INFO (Recorder) [homeassistant.components.sensor.recorder] Compiling initial sum statistics for sensor.total_energy_kwh, zero point set to 0.0
+2026-12-30 15:04:55.716+00:00 INFO (MainThread) [[4mh[0momeassistant.components.automation.every_five_seconds] Initialized trigger every five seconds
+2026-12-30 15:04:55.717+00:00 INFO (MainThread) [[4mh[0momeassistant.components.script.lights] lights: Running script sequence
+2026-12-30 15:04:55.717+00:00 DEBUG (MainThread) [[4mh[0momeassistant.components.script.lights] lights: Repeating sequence: Iteration 1 of 20
+2026-12-30 15:04:55.717+00:00 INFO (MainThread) [[4mh[0momeassistant.components.script.covers] covers: Running script sequence
+2026-12-30 15:04:55.828+00:00 DEBUG (MainThread) [[4mh[0momeassistant.components.climate.services] Check valid temperature 23 °C in range 7 °C - 35 °C (23 °C in range 7 °C - 35 °C)
+[33m2026-12-30 15:04:55.934+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[4m[33mh[0m[33momeassistant.components.automation.light_changed[0m[33m] [0m[33mlight changed: Already running[0m
+[33m2026-12-30 15:05:00.447+00:00[0m[33m [0m[33mWARNING[0m[33m ([0m[33mMainThread[0m[33m) [[0m[4m[33mh[0m[33momeassistant.helpers.service[0m[33m] [0m[33mReferenced entities light.missing are missing or not currently available[0m
+[31m2026-12-30 15:05:00.448+00:00[0m[31m [0m[31mERROR[0m[31m ([0m[31mMainThread[0m[31m) [[0m[4m[31mh[0m[31momeassistant.components.automation.failing[0m[31m] [0m[31mfailing: Error executing script. Service not found for call_service at pos 2: Action nothing.here not found[0m
+2026-12-30 15:05:10.127+00:00 INFO (Recorder) [[4mh[0momeassistant.components.sensor.recorder] Compiling initial sum statistics for sensor.total_energy_kwh, zero point set to 0.0
