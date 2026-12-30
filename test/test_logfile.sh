@@ -980,10 +980,16 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_clickhouse.0
 
+# the details before a query are not part of its description
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT opid, description FROM all_opids" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_clickhouse_queries.0
+
 run_cap_test ${lnav_test} -n ${test_dir}/logfile_homeassistant.0
 
 run_cap_test ${lnav_test} -n \
-    -c ";SELECT log_line, log_level, thread, logger, log_body FROM homeassistant_log" \
+    -c ";SELECT log_line, log_level, thread, logger, log_body FROM python_log" \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_homeassistant.0
 

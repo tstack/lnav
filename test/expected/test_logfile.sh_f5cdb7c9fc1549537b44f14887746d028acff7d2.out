@@ -1,0 +1,6 @@
+opid,description
+q1,SELECT 1;
+q2,SELECT 2;
+q3,(SELECT 3) UNION ALL (SELECT 4)
+q4,SELECT 5
+q5,SELECT 6

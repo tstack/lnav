@@ -1,0 +1,5 @@
+2026.12.29 16:19:28.990641 [ 1312478 ] {q1} <Debug> executeQuery: (from 127.0.0.1:62756) (query 8, line 8) SELECT 1; (stage: Complete)
+2026.12.29 16:19:28.990642 [ 1312478 ] {q2} <Debug> executeQuery: (from 127.0.0.1:62756) (comment: nightly report) (query 8, line 8) SELECT 2; (stage: Complete)
+2026.12.29 16:19:28.990643 [ 1312478 ] {q3} <Debug> executeQuery: (from 127.0.0.1:62756) (SELECT 3) UNION ALL (SELECT 4) (stage: Complete)
+2026.12.29 16:19:28.990644 [ 1312478 ] {q4} <Debug> executeQuery: (from 127.0.0.1:62756, user: bob) SELECT 5 (stage: Complete)
+2026.12.29 16:19:28.990645 [ 1312478 ] {q5} <Debug> executeQuery: (from 127.0.0.1:62756) (comment: x) SELECT 6 (stage: Complete)

@@ -168,10 +168,11 @@ Features:
   server.  The query ID is used as the operation ID, with the
   text of the query as its description, so the queries can be
   viewed in the TIMELINE.
-* Added the `homeassistant_log` format for the Home Assistant
-  home automation server.
 * Added the `istio_proxy_log` format for the logs written by
   the Istio sidecar proxy, including the Envoy access logs.
+* Added the `python_log` format for Python applications that
+  log the time, level, thread, and logger name, in that order,
+  like Home Assistant.
 * Added the `lnav_config_value()` SQL function to get the
   value of a configuration option.
 * Added the `:show-only-in-timeline` command to show

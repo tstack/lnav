@@ -1,12 +1,12 @@
 {
     "$schema": "https://lnav.org/schemas/format-v1.schema.json",
-    "homeassistant_log": {
-        "title": "Home Assistant Log",
-        "description": "Log format for the Home Assistant home automation server",
-        "url": "https://github.com/home-assistant/core/blob/dev/homeassistant/util/logging.py",
+    "python_log": {
+        "title": "Python Logging",
+        "description": "Log format for Python applications that use the 'time level (thread) [logger] message' layout, like Home Assistant",
+        "url": "https://docs.python.org/3/library/logging.html#logrecord-attributes",
         "regex": {
-            "std": {
-                "pattern": "^(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}(?:[-+]\\d{2}:\\d{2})?) (?<level>DEBUG|INFO|WARNING|ERROR|CRITICAL) \\((?<thread>[^)]*)\\) \\[(?<logger>[^\\]]+)\\] (?<body>.*)"
+            "thread-logger": {
+                "pattern": "^(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}[.,]\\d{3}(?:[-+]\\d{2}:\\d{2})?) (?<level>DEBUG|INFO|WARNING|ERROR|CRITICAL) \\((?<thread>.*?)\\) \\[(?<logger>[^\\]]+)\\] (?<body>.*)"
             }
         },
         "level-field": "level",
@@ -46,6 +46,10 @@
             {
                 "line": "2024-05-01 10:11:12.123 INFO (SyncWorker_3) [homeassistant.loader] Loaded demo from homeassistant.components.demo",
                 "level": "info"
+            },
+            {
+                "line": "2026-12-30 07:04:52,024 ERROR (Thread-5 (_run)) [myapp.worker] Unable to process job",
+                "level": "error"
             }
         ]
     }

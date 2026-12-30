@@ -30,7 +30,7 @@
                     "format": [
                         {
                             "field": "body",
-                            "extractor": "^\\(from [^)]*\\)(?: \\(.*?\\))? (.{1,200}).* \\(stage: \\w+\\)$"
+                            "extractor": "^\\(from [^)]*\\)(?: \\((?:TID: |comment: |query \\d+, line ).*?\\))* (.{1,200}).* \\(stage: \\w+\\)$"
                         }
                     ]
                 }

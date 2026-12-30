@@ -24,7 +24,6 @@ FORMAT_FILES = \
     $(srcdir)/%reldir%/github_events_log.json \
     $(srcdir)/%reldir%/glog_log.json \
     $(srcdir)/%reldir%/haproxy_log.json \
-    $(srcdir)/%reldir%/homeassistant_log.json \
     $(srcdir)/%reldir%/idea_log.json \
     $(srcdir)/%reldir%/istio_proxy_log.json \
     $(srcdir)/%reldir%/java_log.json \
@@ -52,6 +51,7 @@ FORMAT_FILES = \
     $(srcdir)/%reldir%/postgres_log.json \
     $(srcdir)/%reldir%/procstate_log.json \
     $(srcdir)/%reldir%/proxifier_log.json \
+    $(srcdir)/%reldir%/python_log.json \
     $(srcdir)/%reldir%/rails_log.json \
     $(srcdir)/%reldir%/redis_log.json \
     $(srcdir)/%reldir%/robot_fwk_log.json \

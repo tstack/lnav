@@ -120,7 +120,6 @@ set(FORMAT_FILES
         formats/github_events_log.json
         formats/glog_log.json
         formats/haproxy_log.json
-        formats/homeassistant_log.json
         formats/idea_log.json
         formats/istio_proxy_log.json
         formats/java_log.json
@@ -148,6 +147,7 @@ set(FORMAT_FILES
         formats/postgres_log.json
         formats/procstate_log.json
         formats/proxifier_log.json
+        formats/python_log.json
         formats/rails_log.json
         formats/redis_log.json
         formats/robot_fwk_log.json
