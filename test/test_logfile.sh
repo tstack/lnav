@@ -980,6 +980,13 @@ run_cap_test ${lnav_test} -n \
     -c ":write-csv-to -" \
     ${test_dir}/logfile_clickhouse.0
 
+run_cap_test ${lnav_test} -n ${test_dir}/logfile_homeassistant.0
+
+run_cap_test ${lnav_test} -n \
+    -c ";SELECT log_line, log_level, thread, logger, log_body FROM homeassistant_log" \
+    -c ":write-csv-to -" \
+    ${test_dir}/logfile_homeassistant.0
+
 # make sure logs with anchored timestamps are handled correctly
 run_cap_test ${lnav_test} -n \
     -c ";SELECT log_time FROM all_logs LIMIT 1" \

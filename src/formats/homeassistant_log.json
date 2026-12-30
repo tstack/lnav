@@ -1,0 +1,52 @@
+{
+    "$schema": "https://lnav.org/schemas/format-v1.schema.json",
+    "homeassistant_log": {
+        "title": "Home Assistant Log",
+        "description": "Log format for the Home Assistant home automation server",
+        "url": "https://github.com/home-assistant/core/blob/dev/homeassistant/util/logging.py",
+        "regex": {
+            "std": {
+                "pattern": "^(?<timestamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}(?:[-+]\\d{2}:\\d{2})?) (?<level>DEBUG|INFO|WARNING|ERROR|CRITICAL) \\((?<thread>[^)]*)\\) \\[(?<logger>[^\\]]+)\\] (?<body>.*)"
+            }
+        },
+        "level-field": "level",
+        "level": {
+            "critical": "CRITICAL",
+            "error": "ERROR",
+            "warning": "WARNING",
+            "info": "INFO",
+            "debug": "DEBUG"
+        },
+        "thread-id-field": "thread",
+        "value": {
+            "level": {
+                "kind": "string",
+                "description": "The message's level"
+            },
+            "thread": {
+                "kind": "string",
+                "identifier": true,
+                "description": "The name of the thread that logged the message"
+            },
+            "logger": {
+                "kind": "string",
+                "identifier": true,
+                "description": "The name of the logger, usually the Python module's"
+            },
+            "body": {
+                "kind": "string",
+                "description": "The message"
+            }
+        },
+        "sample": [
+            {
+                "line": "2026-12-30 07:03:33.811-08:00 WARNING (MainThread) [haffmpeg.tools] Error starting FFmpeg.",
+                "level": "warning"
+            },
+            {
+                "line": "2024-05-01 10:11:12.123 INFO (SyncWorker_3) [homeassistant.loader] Loaded demo from homeassistant.components.demo",
+                "level": "info"
+            }
+        ]
+    }
+}

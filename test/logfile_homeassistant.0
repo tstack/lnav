@@ -1,0 +1,62 @@
+2026-12-30 07:04:51.024-08:00 DEBUG (MainThread) [homeassistant.core] Bus:Handling <Event logging_changed[L]>
+2026-12-30 07:04:51.025-08:00 DEBUG (MainThread) [homeassistant.loader] Component system_log import took 0.000 seconds (loaded_executor=False)
+2026-12-30 07:04:51.025-08:00 INFO (MainThread) [homeassistant.setup] Setting up system_log
+2026-12-30 07:04:51.073-08:00 INFO (MainThread) [homeassistant.bootstrap] Setting up stage labs: {'labs'}; already set up: {}
+Dependencies: {}; already set up: {}
+2026-12-30 07:04:51.078-08:00 WARNING (MainThread) [aiohttp_fast_zlib] zlib_ng and isal are not available, falling back to zlib, performance will be degraded.
+2026-12-30 07:04:51.123-08:00 DEBUG (Recorder) [homeassistant.components.recorder.core] Connected to recorder database
+2026-12-30 07:04:51.127-08:00 DEBUG (Recorder) [homeassistant.components.recorder.migration] Data migration 'state_context_id_as_binary' not needed, database created with version 53 after migrator was added in version 35
+2026-12-30 07:04:51.153-08:00 INFO (SyncWorker_1) [homeassistant.loader] Loaded zeroconf from homeassistant.components.zeroconf
+2026-12-30 07:04:55.451-08:00 INFO (MainThread) [homeassistant.helpers.entity_registry] Registered new alarm_control_panel.demo entity: alarm_control_panel.security
+2026-12-30 07:04:55.700-08:00 INFO (MainThread) [homeassistant.core] Starting Home Assistant 2026.12.4
+2026-12-30 07:04:55.707-08:00 ERROR (MainThread) [homeassistant.helpers.event] Error while processing template: Template<template=({{ states('sensor.nope') | float }}) renders=2>
+Traceback (most recent call last):
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/extensions/type_cast.py", line 66, in forgiving_float
+    return float(value)
+ValueError: could not convert string to float: 'unknown'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/__init__.py", line 534, in async_render
+    render_result = render_with_context(self.template, compiled, **kwargs)
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/context.py", line 44, in render_with_context
+    return template.render(**kwargs)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/srv/homeassistant/lib/python3.14/site-packages/jinja2/environment.py", line 1295, in render
+    self.environment.handle_exception()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/srv/homeassistant/lib/python3.14/site-packages/jinja2/environment.py", line 942, in handle_exception
+    raise rewrite_traceback_stack(source=source)
+  File "<template>", line 1, in top-level template code
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/extensions/type_cast.py", line 69, in forgiving_float
+    raise_no_default("float", value)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/helpers.py", line 26, in raise_no_default
+    raise ValueError(
+    ...<2 lines>...
+    )
+ValueError: Template error: float got invalid input 'unknown' when rendering template '{{ states('sensor.nope') | float }}' but no default was specified
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/__init__.py", line 640, in async_render_to_info
+    render_info._result = self.async_render(  # noqa: SLF001
+                          ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+        variables, strict=strict, log_fn=log_fn, **kwargs
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/srv/homeassistant/lib/python3.14/site-packages/homeassistant/helpers/template/__init__.py", line 536, in async_render
+    raise TemplateError(err) from err
+homeassistant.exceptions.TemplateError: ValueError: Template error: float got invalid input 'unknown' when rendering template '{{ states('sensor.nope') | float }}' but no default was specified
+2026-12-30 07:04:55.716-08:00 INFO (MainThread) [homeassistant.components.automation.every_five_seconds] Initialized trigger every five seconds
+2026-12-30 07:04:55.717-08:00 INFO (MainThread) [homeassistant.components.script.lights] lights: Running script sequence
+2026-12-30 07:04:55.717-08:00 DEBUG (MainThread) [homeassistant.components.script.lights] lights: Repeating sequence: Iteration 1 of 20
+2026-12-30 07:04:55.717-08:00 INFO (MainThread) [homeassistant.components.script.covers] covers: Running script sequence
+2026-12-30 07:04:55.828-08:00 DEBUG (MainThread) [homeassistant.components.climate.services] Check valid temperature 23 °C in range 7 °C - 35 °C (23 °C in range 7 °C - 35 °C)
+2026-12-30 07:04:55.934-08:00 WARNING (MainThread) [homeassistant.components.automation.light_changed] light changed: Already running
+2026-12-30 07:05:00.447-08:00 WARNING (MainThread) [homeassistant.helpers.service] Referenced entities light.missing are missing or not currently available
+2026-12-30 07:05:00.448-08:00 ERROR (MainThread) [homeassistant.components.automation.failing] failing: Error executing script. Service not found for call_service at pos 2: Action nothing.here not found
+2026-12-30 07:05:10.127-08:00 INFO (Recorder) [homeassistant.components.sensor.recorder] Compiling initial sum statistics for sensor.total_energy_kwh, zero point set to 0.0

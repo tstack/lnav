@@ -421,6 +421,7 @@ dist_noinst_DATA = \
 	logfile_glog_metrics_units.csv \
 	logfile_grafana.0 \
 	logfile_haproxy.0 \
+	logfile_homeassistant.0 \
 	logfile_invalid_json.json \
 	logfile_invalid_json2.json \
 	logfile_mixed_json2.json \

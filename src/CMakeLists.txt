@@ -120,6 +120,7 @@ set(FORMAT_FILES
         formats/github_events_log.json
         formats/glog_log.json
         formats/haproxy_log.json
+        formats/homeassistant_log.json
         formats/idea_log.json
         formats/istio_proxy_log.json
         formats/java_log.json
