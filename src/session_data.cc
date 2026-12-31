@@ -2455,9 +2455,10 @@ save_session_with_id(const std::string& session_id)
                     view_map.gen("word_wrap");
                     view_map.gen(tc.get_word_wrap());
 
-                    if (tc.is_compactable()) {
+                    const auto compact_override = tc.get_compact_override();
+                    if (tc.is_compactable() && compact_override) {
                         view_map.gen("compact");
-                        view_map.gen(tc.get_compact());
+                        view_map.gen(compact_override.value());
                     }
 
                     auto* tss = tc.get_sub_source();
@@ -2796,7 +2797,11 @@ lnav::session::restore_view_states()
         }
         tview.set_word_wrap(vs.vs_word_wrap);
         if (tview.is_compactable()) {
-            tview.set_compact(vs.vs_compact);
+            if (vs.vs_compact) {
+                tview.set_compact(vs.vs_compact.value());
+            } else {
+                tview.clear_compact_override();
+            }
         }
         auto has_loc = tview.get_selection().has_value();
         if (!has_loc && vs.vs_top >= 0

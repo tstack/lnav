@@ -446,6 +446,11 @@
                     "description": "Use default terminal background and foreground colors instead of black and white for all text coloring.  This setting can be useful when transparent background or alternate color theme terminal is used.",
                     "type": "boolean"
                 },
+                "compact": {
+                    "title": "/ui/compact",
+                    "description": "Use the compact UI by default in the LOG, TEXT, and PRETTY views.  Pressing Esc switches a view to/from the compact UI and that choice is saved in the session.",
+                    "type": "boolean"
+                },
                 "keymap": {
                     "title": "/ui/keymap",
                     "description": "The name of the keymap to use.",

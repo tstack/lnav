@@ -1373,6 +1373,13 @@ static const json_path_container ui_handlers = {
             "can be useful when transparent background or alternate color "
             "theme terminal is used.")
         .for_field(&_lnav_config::lc_ui_default_colors),
+    yajlpp::property_handler("compact")
+        .with_synopsis("bool")
+        .with_description(
+            "Use the compact UI by default in the LOG, TEXT, and PRETTY "
+            "views.  Pressing Esc switches a view to/from the compact UI and "
+            "that choice is saved in the session.")
+        .for_field(&_lnav_config::lc_ui_compact),
     yajlpp::property_handler("keymap")
         .with_synopsis("keymap_name")
         .with_description("The name of the keymap to use.")

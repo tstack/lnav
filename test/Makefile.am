@@ -767,6 +767,7 @@ DISTCLEANFILES = \
 	exported-stdin-session.0.lnav \
 	exported-zoned-session.0.lnav \
 	exported-format-tags-session.0.lnav \
+	exported-nicknames.0.lnav \
 	breakpoint-src.log \
 	fingerprint-java.log \
 	hide-stmt-orig.java \

@@ -271,16 +271,24 @@ The full UI comes back while a prompt is open, while the configuration
 panels are open, or when a view other than LOG, TEXT, or PRETTY is shown, and
 the compact UI returns afterwards.  Press :kbd:`Esc` again to go back to the
 full UI.  An :kbd:`Esc` that comes right after another one, or right after
-closing a panel or prompt, does not switch to the compact UI, so that
-pressing it a few times to back out of something leaves the UI as it is.
+closing a panel or prompt, does not switch the UI, so that pressing it a few
+times to back out of something leaves the UI as it is.
+
+To use the compact UI by default, set the
+:ref:`/ui/compact<config_ui_compact>` configuration option:
+
+.. code-block:: lnav
+
+    :config /ui/compact true
 
 When the terminal is less than 15 lines tall, the LOG, TEXT, and PRETTY views
 always use the compact UI and :kbd:`Esc` does not switch it off.  The setting
 of the view is left as it was, so the full UI comes back when the terminal is
 made taller, unless the compact UI was turned on before.
 
-The PRETTY view uses the setting of the view that it was opened from.  The
-setting is saved in the session for each view, and it is also available as
+The PRETTY view uses the setting of the view that it was opened from.  A view
+that was switched away from the configured default has its setting saved in
+the session.  The setting in effect is also available as
 the :code:`compact` property in the :code:`options` column of the
 :code:`lnav_views` table (see :doc:`sqltab`), for example:
 

@@ -360,6 +360,22 @@ textview_curses::reload_config(error_reporter& reporter)
     }
 }
 
+bool
+textview_curses::get_compact() const
+{
+    return this->tc_compact_override.value_or(lnav_config.lc_ui_compact);
+}
+
+void
+textview_curses::set_compact(bool val)
+{
+    if (val == lnav_config.lc_ui_compact) {
+        this->tc_compact_override = std::nullopt;
+    } else {
+        this->tc_compact_override = val;
+    }
+}
+
 void
 textview_curses::invoke_scroll()
 {

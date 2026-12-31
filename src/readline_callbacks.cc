@@ -1516,6 +1516,10 @@ rl_callback(textinput_curses& rc)
     }
 
     auto old_mode = lnav_data.ld_mode;
+    // The preview of a :config command leaves its value in the
+    // configuration.  Leaving the prompt lays out the screen, which should
+    // not use the new value until the command is executed.
+    lnav_config.lc_ui_compact = rollback_lnav_config.lc_ui_compact;
     set_view_mode(new_mode);
     switch (old_mode) {
         case ln_mode_t::BREADCRUMBS:

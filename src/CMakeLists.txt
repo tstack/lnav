@@ -208,6 +208,7 @@ set(CONFIG_FILES
         keymaps/de-keymap.json
         keymaps/default-keymap.json
         keymaps/fr-keymap.json
+        keymaps/sv-keymap.json
         keymaps/uk-keymap.json
         keymaps/us-keymap.json
         themes/default-theme.json

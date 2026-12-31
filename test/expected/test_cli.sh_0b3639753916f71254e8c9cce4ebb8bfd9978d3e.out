@@ -209,6 +209,7 @@
         "clock-format": "%Y-%m-%dT%H:%M:%S %Z",
         "dim-text": false,
         "default-colors": true,
+        "compact": false,
         "keymap": "default",
         "theme": "default",
         "theme-defs": {

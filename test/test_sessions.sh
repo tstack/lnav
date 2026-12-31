@@ -47,6 +47,24 @@ run_cap_test ${lnav_test} -n \
     -c ";SELECT name, options ->> '\$.compact' AS compact FROM lnav_views WHERE name IN ('log', 'text')" \
     ${test_dir}/logfile_access_log.1
 
+# the session overrides the configured default, other views follow it
+run_cap_test ${lnav_test} -nN \
+    -c ":config /ui/compact true"
+
+run_cap_test ${lnav_test} -nq \
+    -c ":reset-session" \
+    -c ";UPDATE lnav_views SET options = json_set(options, '\$.compact', json('false')) WHERE name = 'log'" \
+    -c ":save-session" \
+    ${test_dir}/logfile_access_log.1
+
+run_cap_test ${lnav_test} -n \
+    -c ":load-session" \
+    -c ";SELECT name, options ->> '\$.compact' AS is_compact FROM lnav_views WHERE name IN ('log', 'text')" \
+    ${test_dir}/logfile_access_log.1
+
+run_cap_test ${lnav_test} -nN \
+    -c ":reset-config /ui/compact"
+
 # setting log_mark
 run_cap_test ${lnav_test} -nq \
     -c ":reset-session" \

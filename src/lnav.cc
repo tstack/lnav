@@ -840,10 +840,9 @@ handle_config_ui_key(notcurses* nc, const ncinput& ch, const char* keyseq)
 
 /**
  * Handle an Escape that nothing in the PAGING mode wanted: it toggles the
- * compact UI.  Turning it on waits for a pause after the previous Escape,
- * so that pressing it a few times to back out of something does not also
- * hide the UI.  Turning it off happens right away.  It does nothing while
- * the terminal is too short for the full UI.
+ * compact UI.  It waits for a pause after the previous Escape, so that
+ * pressing it a few times to back out of something does not also change the
+ * UI.  It does nothing while the terminal is too short for the full UI.
  */
 static bool
 handle_compact_toggle(ui_clock::time_point prev_escape)
@@ -858,10 +857,8 @@ handle_compact_toggle(ui_clock::time_point prev_escape)
         return true;
     }
 
-    if (tc->get_compact()) {
-        set_compact_ui(*tc, false);
-    } else if (ui_clock::now() - prev_escape >= ESCAPE_QUIET_PERIOD) {
-        set_compact_ui(*tc, true);
+    if (ui_clock::now() - prev_escape >= ESCAPE_QUIET_PERIOD) {
+        set_compact_ui(*tc, !tc->get_compact());
     }
     return true;
 }
@@ -2278,14 +2275,17 @@ VALUES ('org.lnav.mouse-support', -1, DATETIME('now', '+1 minute'),
                     // Someone who forgot that they turned on the compact
                     // UI needs to be told how to get the full one back.
                     // The view states are only applied later, so this
-                    // checks what was loaded.
+                    // checks what was loaded.  Someone who configured the
+                    // compact UI as the default does not need the reminder.
                     const auto& loaded_views = session_data.sd_view_states;
                     auto any_compact = false;
-                    for (size_t lpc = 0; lpc < LNV__MAX; lpc++) {
-                        if (lnav_data.ld_views[lpc].is_compactable()
-                            && loaded_views[lpc].vs_compact)
-                        {
-                            any_compact = true;
+                    if (!lnav_config.lc_ui_compact) {
+                        for (size_t lpc = 0; lpc < LNV__MAX; lpc++) {
+                            if (lnav_data.ld_views[lpc].is_compactable()
+                                && loaded_views[lpc].vs_compact.value_or(false))
+                            {
+                                any_compact = true;
+                            }
                         }
                     }
                     if (any_compact) {

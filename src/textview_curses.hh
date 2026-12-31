@@ -1358,11 +1358,25 @@ public:
      * Whether this view should be shown with the compact UI: a single
      * status bar at the bottom instead of the full set of bars.  Only
      * compactable views have this setting, the PRETTY view uses the
-     * setting of the view below it.
+     * setting of the view below it.  The /ui/compact configuration option
+     * is used unless the setting was overridden for this view.
      */
-    bool get_compact() const { return this->tc_compact; }
+    bool get_compact() const;
 
-    void set_compact(bool val) { this->tc_compact = val; }
+    /**
+     * Set whether this view uses the compact UI.  The view goes on following
+     * the configuration if the value is the same as the configured one.
+     */
+    void set_compact(bool val);
+
+    /** The setting for this view, if it does not follow the configuration. */
+    std::optional<bool> get_compact_override() const
+    {
+        return this->tc_compact_override;
+    }
+
+    /** Make this view follow the configuration. */
+    void clear_compact_override() { this->tc_compact_override = std::nullopt; }
 
     void execute_search(const std::string& regex_orig);
 
@@ -1527,7 +1541,7 @@ protected:
     mouse_event tc_press_event;
     bool tc_hide_fields{true};
     bool tc_compactable{false};
-    bool tc_compact{false};
+    std::optional<bool> tc_compact_override;
     bool tc_paused{false};
     bool tc_supports_marks{false};
 

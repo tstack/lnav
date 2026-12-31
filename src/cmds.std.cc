@@ -2956,7 +2956,12 @@ com_config(exec_context& ec,
                     }
                     if (!ec.ec_dry_run) {
                         retval = "info: changed config option -- " + option;
+                        const auto compact_changed = lnav_config.lc_ui_compact
+                            != rollback_lnav_config.lc_ui_compact;
                         rollback_lnav_config = lnav_config;
+                        if (compact_changed) {
+                            compact_default_changed();
+                        }
                         keep_loc = true;
                         if (!lnav_data.ld_flags
                                  .is_set<lnav_flags::secure_mode>())
@@ -3006,7 +3011,12 @@ com_reset_config(exec_context& ec,
     {
         if (!ec.ec_dry_run) {
             reset_config(option);
+            const auto compact_changed = lnav_config.lc_ui_compact
+                != rollback_lnav_config.lc_ui_compact;
             rollback_lnav_config = lnav_config;
+            if (compact_changed) {
+                compact_default_changed();
+            }
             if (!lnav_data.ld_flags.is_set<lnav_flags::secure_mode>()) {
                 save_config();
             }

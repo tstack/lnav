@@ -48,6 +48,7 @@
 #include "lnav.hh"
 #include "lnav.indexing.hh"
 #include "lnav.prompt.hh"
+#include "lnav_config.hh"
 #include "md2attr_line.hh"
 #include "md4cpp.hh"
 #include "pretty_printer.hh"
@@ -716,25 +717,22 @@ compact_view_for_top()
     return nullptr;
 }
 
-void
-set_compact_ui(textview_curses& tc, bool val)
+/**
+ * Lay out the screen after a change to the compact setting.  This changes
+ * the height of the view on top, so if it was showing the end of its
+ * content, the end is kept in view.
+ */
+static void
+layout_for_compact_change()
 {
-    if (tc.get_compact() == val) {
-        return;
-    }
     if (lnav_data.ld_window == nullptr) {
         // Nothing is laid out when running headless.
-        tc.set_compact(val);
         return;
     }
 
-    // Changing the layout changes the height of the view on top, so note
-    // whether it was showing the end of its content, which should stay in
-    // view when the height changes.
     auto* top_tc = lnav_data.ld_view_stack.top().value_or(nullptr);
     auto pinned_to_end = false;
-    if (top_tc != nullptr && compact_view_for_top() == &tc
-        && top_tc->get_inner_height() > 0_vl)
+    if (compact_view_for_top() != nullptr && top_tc->get_inner_height() > 0_vl)
     {
         const auto last_line = top_tc->get_inner_height() - 1_vl;
         pinned_to_end = top_tc->is_selectable()
@@ -742,12 +740,35 @@ set_compact_ui(textview_curses& tc, bool val)
             : top_tc->get_top() == top_tc->get_top_for_last_row();
     }
 
-    tc.set_compact(val);
     layout_views();
 
     if (pinned_to_end) {
         top_tc->set_top_for_last_row();
     }
+}
+
+void
+set_compact_ui(textview_curses& tc, bool val)
+{
+    if (tc.get_compact() == val) {
+        return;
+    }
+
+    tc.set_compact(val);
+    if (compact_view_for_top() == &tc) {
+        layout_for_compact_change();
+    }
+}
+
+void
+compact_default_changed()
+{
+    for (auto& tc : lnav_data.ld_views) {
+        if (tc.get_compact_override() == lnav_config.lc_ui_compact) {
+            tc.clear_compact_override();
+        }
+    }
+    layout_for_compact_change();
 }
 
 bool

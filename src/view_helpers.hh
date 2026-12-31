@@ -109,6 +109,14 @@ textview_curses* compact_view_for_top();
 void set_compact_ui(textview_curses& tc, bool val);
 
 /**
+ * Apply a committed change to the /ui/compact option: views whose own
+ * setting is the same as the new default go back to following the
+ * configuration, and the screen is laid out again as in set_compact_ui().
+ * This must not be called for the preview of a :config command.
+ */
+void compact_default_changed();
+
+/**
  * True when the terminal is too short for the full UI, so the compact UI is
  * used whatever the setting of the view.
  */
