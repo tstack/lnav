@@ -273,16 +273,16 @@ execute_command(exec_context& ec, const std::string& cmdline)
 
         TRY(ec.check_effect(iter->second->c_help.ht_effect, ":" + args[0]));
         ec.ec_current_help = &iter->second->c_help;
+        auto help_guard
+            = lnav::finally([&ec] { ec.ec_current_help = nullptr; });
         try {
             auto retval = iter->second->c_func(ec, cmdline, args);
             if (retval.isErr()) {
                 auto um = retval.unwrapErr();
 
                 ec.add_error_context(um);
-                ec.ec_current_help = nullptr;
                 return Err(um);
             }
-            ec.ec_current_help = nullptr;
 
             return retval;
         } catch (const std::exception& e) {
@@ -1123,15 +1123,13 @@ execute_file(exec_context& ec, const std::string& path_and_args)
     return Ok(retval);
 }
 
-Result<std::string, lnav::console::user_message>
-execute_from_file(exec_context& ec,
-                  const std::string& src,
-                  int line_number,
-                  const std::string& cmdline)
+static Result<std::string, lnav::console::user_message>
+execute_entered_command(exec_context& ec,
+                        const std::string& src,
+                        int line_number,
+                        const std::string& cmdline)
 {
     std::string retval, alt_msg;
-    auto _sg
-        = ec.enter_source(intern_string::lookup(src), line_number, cmdline);
 
     lnav_data.ld_view_stack.top() | [&ec](auto* tc) {
         ec.ec_top_line = tc->get_selection().value_or(0_vl);
@@ -1196,6 +1194,44 @@ execute_from_file(exec_context& ec,
         "%s:%d:execute result -- %s", src.c_str(), line_number, retval.c_str());
 
     return Ok(retval);
+}
+
+Result<std::string, lnav::console::user_message>
+execute_from_file(exec_context& ec,
+                  const std::string& src,
+                  int line_number,
+                  const std::string& cmdline)
+{
+    static constexpr const char* STOPPED_MSG = "the script was stopped";
+
+    auto _sg
+        = ec.enter_source(intern_string::lookup(src), line_number, cmdline);
+
+    // Commands other than SQL don't check for a stop, so check before each
+    // one.  SQL that was stopped can end early without an error, so check
+    // after it too.  The others have finished by then, or checked the SQL
+    // they ran, and must not be reported as the command that was stopped.
+    auto run = [&]() -> Result<std::string, lnav::console::user_message> {
+        if (log_vtab_stop_requested()) {
+            return ec.make_error(FMT_STRING("{}"), STOPPED_MSG);
+        }
+        auto output
+            = TRY(execute_entered_command(ec, src, line_number, cmdline));
+        if (cmdline[0] == ';' && log_vtab_stop_requested()) {
+            return ec.make_error(FMT_STRING("{}"), STOPPED_MSG);
+        }
+        return Ok(output);
+    };
+    auto retval = run();
+    if (retval.isErr()) {
+        auto um = retval.unwrapErr();
+
+        ec.add_error_context(um);
+        ec.note_failure(um);
+        return Err(um);
+    }
+
+    return retval;
 }
 
 Result<std::string, lnav::console::user_message>
@@ -1662,6 +1698,30 @@ exec_context::add_error_context(lnav::console::user_message& um) const
                                   help_text_content::synopsis_and_summary);
         um.with_help(help);
     }
+}
+
+void
+exec_context::note_failure(lnav::console::user_message& um)
+{
+    if (um.um_failure_noted) {
+        return;
+    }
+    um.um_failure_noted = true;
+
+    // The error's own snippets can point at the problem in the command, but
+    // they can also be about something else, like an argument.
+    auto source = lnav::console::user_message{};
+    if (!um.um_snippets.empty() && !this->ec_source.empty()
+        && um.um_snippets.back().s_location.sl_source
+            == this->ec_source.back().s_location.sl_source)
+    {
+        source.with_snippets(um.um_snippets);
+    } else {
+        source.with_snippets(this->ec_source);
+    }
+    source.remove_internal_snippets();
+    this->ec_failed_source = std::move(source.um_snippets);
+    lnav::foreground_progress::instance().note_failure();
 }
 
 bool

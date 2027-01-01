@@ -365,7 +365,7 @@ mod ffi {
 
     /// Something that runs inside the `loading` task, or inside the subtask
     /// before it: a script that reported its progress with `:progress`, or
-    /// lnav's own work.
+    /// lnav's own work.  Also a script's step in an `ExecError`.
     #[derive(Serialize, Default)]
     struct LoadingSubtask {
         /// What it's doing.
@@ -432,6 +432,19 @@ mod ffi {
         pub loading: LoadingState,
     }
 
+    /// A command that was running when a script failed or was stopped.
+    #[derive(Serialize)]
+    struct ExecSnippet {
+        /// Where the command is from: the script's file, or the client's
+        /// address for the script it sent.
+        pub source: String,
+        /// The line the command starts on, from one.
+        pub line: i32,
+        /// The command's text.  For SQL that could not be compiled, a line
+        /// pointing at the problem is added.
+        pub content: String,
+    }
+
     #[derive(Serialize)]
     struct ExecError {
         /// The name of the error's type, so a client can tell the errors
@@ -441,6 +454,14 @@ mod ffi {
         pub msg: String,
         pub reason: String,
         pub help: String,
+        /// The steps the script, and the ones it was running, last reported
+        /// with `:progress`, outermost first, for showing to the user.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub steps: Vec<LoadingSubtask>,
+        /// The command that failed or was stopped, for the script's author,
+        /// after the ones that ran it, outermost first.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub snippets: Vec<ExecSnippet>,
     }
 
     struct ExecResult {

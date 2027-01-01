@@ -121,7 +121,8 @@ exec_with_effects() {
         -H "Content-Type: text/x-lnav-script" \
         "${effects_header[@]}" \
         --data-binary "${script}" \
-        "${url}/api/exec" >> ext_access_effects.out
+        "${url}/api/exec" \
+        | sed -E 's/,"snippets":\[.*\]\}$/}/' >> ext_access_effects.out
     echo >> ext_access_effects.out
 }
 
@@ -451,6 +452,66 @@ for lpc in 1 2 3 4 5 6 7 8; do
         -H "X-Lnav-Timeout-Ms: ${lpc}" > /dev/null
 done
 exec_stop $':echo alive\n' >> ext_access_scan.out
+stop_lnav
+
+# An error says what the script last reported with :progress and which command
+# failed or was stopped, after the ones that ran it.
+start_lnav
+rm -f ext_access_context.out
+printf '%s\n' ':echo in the child' ';SELECT 1,' '    nope' \
+    > ${HOME}/.lnav/formats/installed/ext_access_bad_child.lnav
+printf '%s\n' ':progress 1 3 child step' ';SELECT nope' \
+    > ${HOME}/.lnav/formats/installed/ext_access_step_child.lnav
+exec_context() {
+    local label="$1"
+    local script="$2"
+    shift 2
+    echo "--- ${label}" >> ext_access_context.out
+    curl -s \
+        -H "${api_key_header}" \
+        -H "Content-Type: text/x-lnav-script" \
+        "$@" \
+        --data-binary "${script}" \
+        "${url}/api/exec" \
+        | sed -E -e 's/"msg".*"help":"[^"]*"/.../' \
+            -e 's/"127\.0\.0\.1:[0-9]+"/"client"/g' \
+            -e 's#"[^"]*/(ext_access_[a-z_]*\.lnav)"#"\1"#g' \
+        >> ext_access_context.out
+    echo >> ext_access_context.out
+}
+# The write blocks until the FIFO is read, which is after the time limit, so the
+# command finishes and must not be named as the one that was stopped.  Done before
+# the slow SQL, whose progress timer can interrupt opening the FIFO.
+rm -f ext_access_slow.fifo
+mkfifo ext_access_slow.fifo
+slow_write=$':progress 0 1 Writing\n;SELECT 1 AS n\n'":write-csv-to $(pwd)/ext_access_slow.fifo"$'\n'
+(sleep 1; cat ext_access_slow.fifo > /dev/null) &
+exec_context "stopped after a command finished" "${slow_write}:echo done"$'\n' \
+    -H "X-Lnav-Timeout-Ms: 500"
+kill $! 2> /dev/null
+wait $! 2> /dev/null
+(sleep 1; cat ext_access_slow.fifo > /dev/null) &
+exec_context "stopped as the last command finished" "${slow_write}" \
+    -H "X-Lnav-Timeout-Ms: 500"
+kill $! 2> /dev/null
+wait $! 2> /dev/null
+rm -f ext_access_slow.fifo
+exec_context "a bad command" $':echo one\n\n:nope\n'
+exec_context "bad SQL after a step" \
+    $':progress 0 2 Counting\n:progress 1 2 Reading\n;SELECT 1,\n    nope\n'
+exec_context "a bad argument" $':echo one\n:highlight [\n'
+exec_context "a bad command in an eval" $':echo one\n:eval :nope\n'
+exec_context "a cleared step" $':progress 0 2 Counting\n:clear-progress\n:nope\n'
+exec_context "bad SQL in a script it runs" \
+    $':progress 0 1 Running it\n|ext_access_bad_child\n'
+exec_context "only the script it runs has a step" $'|ext_access_step_child\n'
+exec_context "a step inside a step" $':progress 1 2 Outer\n|ext_access_step_child\n'
+exec_context "no step left from the last request" $':nope\n'
+exec_context "SQL that is stopped" \
+    $':progress 0 1 Counting\n'"${slow_sql}" -H "X-Lnav-Timeout-Ms: 100"
+exec_context "SQL in a script it runs that is stopped" \
+    $'|ext_access_progress_child\n' -H "X-Lnav-Timeout-Ms: 100"
+exec_context "a header that is refused" $':echo hi\n' -H "X-Lnav-Timeout-Ms: 0"
 stop_lnav
 
 # SQL that needs the log statements while the source is scanned waits for the
@@ -839,6 +900,39 @@ hi,there,<NULL>
  200
 --- poll with X-Lnav-Foo
 400
+EOF
+
+run_test cat ext_access_context.out
+
+check_output "errors do not say what the script was doing?" <<'EOF'
+--- stopped after a command finished
+{"type":"script-timed-out",...,"steps":[{"step":"Writing","completed":0,"total":1}],"snippets":[{"source":"client","line":4,"content":":echo done"}]}
+--- stopped as the last command finished
+{"type":"script-timed-out",...,"steps":[{"step":"Writing","completed":0,"total":1}]}
+--- a bad command
+{"type":"script-failed",...,"snippets":[{"source":"client","line":3,"content":":nope"}]}
+--- bad SQL after a step
+{"type":"script-failed",...,"steps":[{"step":"Reading","completed":1,"total":2}],"snippets":[{"source":"client","line":3,"content":"SELECT 1,\n    nope\n    ^ no such column: nope"}]}
+--- a bad argument
+{"type":"script-failed",...,"snippets":[{"source":"client","line":2,"content":":highlight ["}]}
+--- a bad command in an eval
+{"type":"script-failed",...,"snippets":[{"source":"client","line":2,"content":":eval :nope"},{"source":":eval","line":1,"content":":nope"}]}
+--- a cleared step
+{"type":"script-failed",...,"snippets":[{"source":"client","line":3,"content":":nope"}]}
+--- bad SQL in a script it runs
+{"type":"script-failed",...,"steps":[{"step":"Running it","completed":0,"total":1}],"snippets":[{"source":"client","line":2,"content":"|ext_access_bad_child"},{"source":"ext_access_bad_child.lnav","line":2,"content":"SELECT 1,\n    nope\n    ^ no such column: nope"}]}
+--- only the script it runs has a step
+{"type":"script-failed",...,"steps":[{"step":"child step","completed":1,"total":3,"source":"ext_access_step_child.lnav"}],"snippets":[{"source":"client","line":1,"content":"|ext_access_step_child"},{"source":"ext_access_step_child.lnav","line":2,"content":"SELECT nope\n       ^ no such column: nope"}]}
+--- a step inside a step
+{"type":"script-failed",...,"steps":[{"step":"Outer","completed":1,"total":2},{"step":"child step","completed":1,"total":3,"source":"ext_access_step_child.lnav"}],"snippets":[{"source":"client","line":2,"content":"|ext_access_step_child"},{"source":"ext_access_step_child.lnav","line":2,"content":"SELECT nope\n       ^ no such column: nope"}]}
+--- no step left from the last request
+{"type":"script-failed",...,"snippets":[{"source":"client","line":1,"content":":nope"}]}
+--- SQL that is stopped
+{"type":"script-timed-out",...,"steps":[{"step":"Counting","completed":0,"total":1}],"snippets":[{"source":"client","line":2,"content":";WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c"}]}
+--- SQL in a script it runs that is stopped
+{"type":"script-timed-out",...,"steps":[{"step":"inner step","completed":0,"total":2,"source":"ext_access_progress_child.lnav"}],"snippets":[{"source":"client","line":1,"content":"|ext_access_progress_child"},{"source":"ext_access_progress_child.lnav","line":2,"content":";WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c"}]}
+--- a header that is refused
+{"help":"the value is a number of milliseconds, from 1 to 4294967295","msg":"invalid value for X-Lnav-Timeout-Ms: 0","reason":"lnav would run the script without a time limit"}
 EOF
 
 run_test cat ext_access_stop.out

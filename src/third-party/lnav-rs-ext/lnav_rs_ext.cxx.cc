@@ -1095,6 +1095,7 @@ namespace lnav_rs_ext {
   struct LoadingSubtask;
   struct LoadingState;
   struct PollResult;
+  struct ExecSnippet;
   struct ExecError;
   struct ExecResult;
   enum class StatementChange : ::std::uint8_t;
@@ -1397,7 +1398,7 @@ struct LogIndexState final {
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
 // Something that runs inside the `loading` task, or inside the subtask
 // before it: a script that reported its progress with `:progress`, or
-// lnav's own work.
+// lnav's own work.  Also a script's step in an `ExecError`.
 struct LoadingSubtask final {
   // What it's doing.
   ::rust::String step;
@@ -1468,6 +1469,23 @@ struct PollResult final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$PollResult
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+// A command that was running when a script failed or was stopped.
+struct ExecSnippet final {
+  // Where the command is from: the script's file, or the client's
+  // address for the script it sent.
+  ::rust::String source;
+  // The line the command starts on, from one.
+  ::std::int32_t line CXX_DEFAULT_VALUE(0);
+  // The command's text.  For SQL that could not be compiled, a line
+  // pointing at the problem is added.
+  ::rust::String content;
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecError
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecError
 struct ExecError final {
@@ -1477,6 +1495,12 @@ struct ExecError final {
   ::rust::String msg;
   ::rust::String reason;
   ::rust::String help;
+  // The steps the script, and the ones it was running, last reported
+  // with `:progress`, outermost first, for showing to the user.
+  ::rust::Vec<::lnav_rs_ext::LoadingSubtask> steps;
+  // The command that failed or was stopped, for the script's author,
+  // after the ones that ran it, outermost first.
+  ::rust::Vec<::lnav_rs_ext::ExecSnippet> snippets;
 
   using IsRelocatable = ::std::true_type;
 };
@@ -2036,6 +2060,16 @@ void cxxbridge1$rust_vec$lnav_rs_ext$OpenRequest$reserve_total(::rust::Vec<::lna
 void cxxbridge1$rust_vec$lnav_rs_ext$OpenRequest$set_len(::rust::Vec<::lnav_rs_ext::OpenRequest> *ptr, ::std::size_t len) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$OpenRequest$truncate(::rust::Vec<::lnav_rs_ext::OpenRequest> *ptr, ::std::size_t len) noexcept;
 
+void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$new(::rust::Vec<::lnav_rs_ext::ExecSnippet> const *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$drop(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$len(::rust::Vec<::lnav_rs_ext::ExecSnippet> const *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$capacity(::rust::Vec<::lnav_rs_ext::ExecSnippet> const *ptr) noexcept;
+::lnav_rs_ext::ExecSnippet const *cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$data_const(::rust::Vec<::lnav_rs_ext::ExecSnippet> const *ptr) noexcept;
+::lnav_rs_ext::ExecSnippet *cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$data_mut(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$reserve_total(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr, ::std::size_t new_cap) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$set_len(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr, ::std::size_t len) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$truncate(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr, ::std::size_t len) noexcept;
+
 void cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$new(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const *ptr) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$drop(::rust::Vec<::lnav_rs_ext::SourceTreeElement> *ptr) noexcept;
 ::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$len(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const *ptr) noexcept;
@@ -2372,6 +2406,42 @@ void Vec<::lnav_rs_ext::OpenRequest>::set_len(::std::size_t len) noexcept {
 template <>
 void Vec<::lnav_rs_ext::OpenRequest>::truncate(::std::size_t len) {
   return cxxbridge1$rust_vec$lnav_rs_ext$OpenRequest$truncate(this, len);
+}
+template <>
+Vec<::lnav_rs_ext::ExecSnippet>::Vec() noexcept {
+  cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$new(this);
+}
+template <>
+void Vec<::lnav_rs_ext::ExecSnippet>::drop() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$drop(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::ExecSnippet>::size() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$len(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::ExecSnippet>::capacity() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$capacity(this);
+}
+template <>
+::lnav_rs_ext::ExecSnippet const *Vec<::lnav_rs_ext::ExecSnippet>::data() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$data_const(this);
+}
+template <>
+::lnav_rs_ext::ExecSnippet *Vec<::lnav_rs_ext::ExecSnippet>::data() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$data_mut(this);
+}
+template <>
+void Vec<::lnav_rs_ext::ExecSnippet>::reserve_total(::std::size_t new_cap) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$reserve_total(this, new_cap);
+}
+template <>
+void Vec<::lnav_rs_ext::ExecSnippet>::set_len(::std::size_t len) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$set_len(this, len);
+}
+template <>
+void Vec<::lnav_rs_ext::ExecSnippet>::truncate(::std::size_t len) {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$truncate(this, len);
 }
 template <>
 Vec<::lnav_rs_ext::SourceTreeElement>::Vec() noexcept {

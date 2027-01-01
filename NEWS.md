@@ -241,6 +241,9 @@ Features:
   when its SQL needs the messages' log statements or stack
   frames while the source is being scanned or the messages are
   still being mapped to them.
+* The errors from `/api/exec` have the last steps the script
+  and the ones it ran reported with `:progress`, as `steps`,
+  and the command that failed or was stopped, as `snippets`.
 * The external-access server's `/api/poll` response has a
   `loading` object with the progress the bottom status bar
   shows (loading files, running SQL, caching, writing), along

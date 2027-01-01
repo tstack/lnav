@@ -325,6 +325,18 @@ foreground_progress::refresh_scripts(bool steps_changed)
     }
 }
 
+void
+foreground_progress::note_failure()
+{
+    this->fp_failed_steps = this->get_scripts().sps_steps;
+}
+
+std::vector<script_progress>
+foreground_progress::failed_steps() const
+{
+    return this->fp_failed_steps;
+}
+
 foreground_progress::script_scope::script_scope(std::string source)
 {
     auto& fp = instance();
@@ -345,6 +357,7 @@ foreground_progress::script_scope::~script_scope()
 foreground_progress::request_scope::request_scope(std::string request_id)
     : rs_prev(std::exchange(instance().fp_request_id, std::move(request_id)))
 {
+    instance().fp_failed_steps.clear();
 }
 
 foreground_progress::request_scope::~request_scope()

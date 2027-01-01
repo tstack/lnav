@@ -298,6 +298,20 @@ public:
     bool clear_script();
 
     /**
+     * Remember the steps that were reported when a command failed or was
+     * stopped, since they go away as the scripts end.  Replaces the ones from
+     * an earlier failure, which the script must have carried on from.  Main
+     * thread only.
+     */
+    void note_failure();
+
+    /**
+     * @return The steps the scripts had reported at the last failure noted in
+     *   the current request, outermost first.
+     */
+    std::vector<script_progress> failed_steps() const;
+
+    /**
      * Marks a script as running for as long as it lives, so the progress it
      * reports is shown inside that of the script that runs it, and goes away
      * when it ends.  Main thread only.
@@ -360,6 +374,8 @@ private:
     safe::Safe<task_progress> fp_state;
     /** The request_scope that is active, main thread only. */
     std::string fp_request_id;
+    /** The steps for failed_steps(), main thread only. */
+    std::vector<script_progress> fp_failed_steps;
     /** The running scripts, outermost first, main thread only. */
     std::vector<script_frame> fp_frames;
     safe::Safe<script_progress_state> fp_scripts;

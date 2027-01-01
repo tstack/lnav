@@ -346,7 +346,6 @@ com_eval(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
     std::string retval;
 
     if (args.size() > 1) {
-        static intern_string_t EVAL_SRC = intern_string::lookup(":eval");
 
         std::string all_args = remaining_args(cmdline, args);
         std::string expanded_cmd;
@@ -381,7 +380,6 @@ com_eval(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
             return Ok(std::string());
         }
 
-        auto src_guard = ec.enter_source(EVAL_SRC, 1, expanded_cmd);
         auto content = string_fragment::from_str(expanded_cmd);
         multiline_executor me(ec, ":eval");
         for (auto line : content.split_lines()) {
@@ -1185,6 +1183,43 @@ set_request_error(ExecResult& res,
     res.error.help = help;
 }
 
+/** Adds the steps the script had reported when it failed or was stopped. */
+static void
+set_request_error_steps(ExecResult& res)
+{
+    // Script files aren't necessarily UTF-8.
+    for (const auto& sp :
+         lnav::foreground_progress::instance().failed_steps())
+    {
+        res.error.steps.push_back(LoadingSubtask{
+            ::rust::String::lossy(sp.sp_step),
+            sp.sp_completed,
+            sp.sp_total,
+            ::rust::String::lossy(sp.sp_source),
+            ::rust::String{},
+        });
+    }
+}
+
+/** Adds what the script was doing when it failed or was stopped with [um]. */
+static void
+set_request_error_context(ExecResult& res,
+                          const exec_context& ec,
+                          const lnav::console::user_message& um)
+{
+    if (!um.um_failure_noted) {
+        return;
+    }
+    set_request_error_steps(res);
+    for (const auto& snip : ec.ec_failed_source) {
+        res.error.snippets.push_back(ExecSnippet{
+            ::rust::String::lossy(snip.s_location.sl_source.to_string()),
+            snip.s_location.sl_line_number,
+            ::rust::String::lossy(snip.s_content.al_string),
+        });
+    }
+}
+
 ExecResult
 execute_external_command(::rust::String rs_src,
                          ::rust::String rs_script,
@@ -1378,6 +1413,7 @@ execute_external_command(::rust::String rs_src,
                                   um.um_message.al_string,
                                   um.um_reason.al_string,
                                   um.um_help.al_string);
+                set_request_error_context(*retval, ec, um);
             };
             // A client running commands on someone's behalf can limit what
             // they may change; commands and SQL that would do more fail.
@@ -1420,29 +1456,35 @@ execute_external_command(::rust::String rs_src,
             }
             auto script_frag = string_fragment::from_str(script);
             for (const auto& line : script_frag.split_lines()) {
-                // Commands other than SQL don't check for a stop, so check
-                // between them.
-                if (log_vtab_stop_requested()) {
-                    set_stopped(true);
-                    ec.ec_local_vars.pop();
-                    return;
-                }
                 auto res = me.push_back(line);
                 if (res.isErr()) {
+                    const auto um = res.unwrapErr();
                     if (log_vtab_stop_requested()) {
                         set_stopped(true);
+                        set_request_error_context(*retval, ec, um);
                     } else {
-                        set_error(res.unwrapErr());
+                        set_error(um);
                     }
                     ec.ec_local_vars.pop();
                     return;
                 }
             }
             auto res = me.final();
-            if (log_vtab_stop_requested()) {
+            if (res.isErr()) {
+                const auto um = res.unwrapErr();
+                if (log_vtab_stop_requested()) {
+                    set_stopped(true);
+                    set_request_error_context(*retval, ec, um);
+                } else {
+                    set_error(um);
+                }
+            } else if (log_vtab_stop_requested()) {
+                // The stop came while the last command was finishing, so
+                // there is no command to name.
                 set_stopped(true);
-            } else if (res.isErr()) {
-                set_error(res.unwrapErr());
+                retval->error.help = "all of the script's commands have run";
+                lnav::foreground_progress::instance().note_failure();
+                set_request_error_steps(*retval);
             } else {
                 fseek(ec_out.first, 0, SEEK_SET);
                 retval->status = me.me_last_result;

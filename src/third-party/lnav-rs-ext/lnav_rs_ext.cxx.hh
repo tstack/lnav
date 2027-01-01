@@ -982,6 +982,7 @@ namespace lnav_rs_ext {
   struct LoadingSubtask;
   struct LoadingState;
   struct PollResult;
+  struct ExecSnippet;
   struct ExecError;
   struct ExecResult;
   enum class StatementChange : ::std::uint8_t;
@@ -1284,7 +1285,7 @@ struct LogIndexState final {
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$LoadingSubtask
 // Something that runs inside the `loading` task, or inside the subtask
 // before it: a script that reported its progress with `:progress`, or
-// lnav's own work.
+// lnav's own work.  Also a script's step in an `ExecError`.
 struct LoadingSubtask final {
   // What it's doing.
   ::rust::String step;
@@ -1355,6 +1356,23 @@ struct PollResult final {
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$PollResult
 
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+// A command that was running when a script failed or was stopped.
+struct ExecSnippet final {
+  // Where the command is from: the script's file, or the client's
+  // address for the script it sent.
+  ::rust::String source;
+  // The line the command starts on, from one.
+  ::std::int32_t line CXX_DEFAULT_VALUE(0);
+  // The command's text.  For SQL that could not be compiled, a line
+  // pointing at the problem is added.
+  ::rust::String content;
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecSnippet
+
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecError
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$ExecError
 struct ExecError final {
@@ -1364,6 +1382,12 @@ struct ExecError final {
   ::rust::String msg;
   ::rust::String reason;
   ::rust::String help;
+  // The steps the script, and the ones it was running, last reported
+  // with `:progress`, outermost first, for showing to the user.
+  ::rust::Vec<::lnav_rs_ext::LoadingSubtask> steps;
+  // The command that failed or was stopped, for the script's author,
+  // after the ones that ran it, outermost first.
+  ::rust::Vec<::lnav_rs_ext::ExecSnippet> snippets;
 
   using IsRelocatable = ::std::true_type;
 };

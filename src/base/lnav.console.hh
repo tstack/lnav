@@ -217,6 +217,12 @@ struct user_message {
     attr_line_t um_help;
     /** The kind of error, or nullptr if it was not marked with one. */
     const error_type_t* um_error_type{nullptr};
+    /**
+     * Whether what the script was doing was already noted for this error (see
+     * exec_context::note_failure()), so the commands that ran the one that
+     * failed leave it alone as they pass the error on.
+     */
+    bool um_failure_noted{false};
 };
 
 void print(FILE* file, const user_message& um);

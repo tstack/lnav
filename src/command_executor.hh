@@ -92,6 +92,14 @@ struct exec_context {
 
     void add_error_context(lnav::console::user_message& um) const;
 
+    /**
+     * Remember the command that failed with the given error, and the steps
+     * reported with :progress, for the response to an external request.  Does
+     * nothing if the error is being passed on from a command that this one
+     * ran.
+     */
+    void note_failure(lnav::console::user_message& um);
+
     /** Whether commands with the given effect may run now. */
     bool allows_effect(help_effect_t effect) const;
 
@@ -421,6 +429,8 @@ struct exec_context {
     std::map<std::string, scoped_value_t> ec_global_vars;
     std::vector<std::filesystem::path> ec_path_stack;
     std::vector<lnav::console::snippet> ec_source;
+    /** Where the command in the last note_failure() was, outermost first. */
+    std::vector<lnav::console::snippet> ec_failed_source;
     help_text* ec_current_help{nullptr};
 
     struct output_desc {

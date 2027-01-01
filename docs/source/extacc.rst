@@ -195,7 +195,21 @@ The following routes are available:
 
   An error from a script that has no more specific type is a
   :code:`script-failed`, with a 422.  The commands before the one that failed
-  have already run.  A header that lnav doesn't read, or that is given more
+  have already run.  An error from a script that started also has:
+
+  * :code:`steps` - What the script last said it was doing, with the
+    :ref:`progress` command, for showing to the user, and then the scripts it
+    was running, each inside the one before.  Each has a :code:`step`,
+    :code:`completed`, :code:`total`, and :code:`source`, as in the
+    :code:`loading` of a poll (below).  Left out if none of them said.
+  * :code:`snippets` - The command that failed or was stopped, for the script's
+    author.  It is the last in the list, after the commands that ran it, if it
+    is in another script.  Each has the :code:`source` it is from, which is the
+    client's address for the script that was sent, the :code:`line` it starts
+    on, and its text, as :code:`content`.  Left out if the script was stopped
+    as its last command finished.
+
+  A header that lnav doesn't read, or that is given more
   than once, fails the request with a 400 before anything is run.
 
 * | :code:`POST /api/cancel`
