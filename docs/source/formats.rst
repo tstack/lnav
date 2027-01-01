@@ -553,11 +553,22 @@ object with the following fields:
   line number where the log statement originated.  This field is accessible
   in SQL queries as the :code:`log_src_line` column.
 
-:src-location-field: (v0.14.0+) The name of a field that contains both the
-  source file and line number as a combined value (e.g. :code:`file.c:42`).
-  This is an alternative to using both :code:`src-file-field` and
-  :code:`src-line-field` separately.  The field will be parsed to populate
-  the :code:`log_src_file` and :code:`log_src_line` SQL columns.
+:src-location-field: (v0.14.0+) The name of a field containing both the
+  source file and line number.  **lnav** splits the value into the
+  :code:`log_src_file` and :code:`log_src_line` SQL columns only when
+  the field appears in :code:`line-format`.
+
+  For a JSON-lines message containing :code:`"location": "file.c:42"`,
+  define :code:`location` as a string in :code:`value`.  Set
+  :code:`src-location-field` to :code:`location` and include
+  :code:`{"field": "location"}` in :code:`line-format`.
+
+  For plain-text logs, capture the file name and line number separately,
+  as in the built-in :code:`glog_log` format.  For example, match
+  :code:`file.c:42` with :code:`(?<src_file>[^:]+):(?<src_line>[0-9]+)`.
+  Define :code:`src_file` as a string and :code:`src_line` as an integer
+  in :code:`value`, then set :code:`src-file-field` to :code:`src_file`
+  and :code:`src-line-field` to :code:`src_line`.
 
 :hide-extra: A boolean for JSON logs that, when :code:`true`, hides fields
   not defined in the :code:`value` object.

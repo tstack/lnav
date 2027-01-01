@@ -202,7 +202,7 @@
                 },
                 "src-location-field": {
                     "title": "/<format_name>/src-location-field",
-                    "description": "The name of the field that contains the source file and line number",
+                    "description": "The name of the field in line-format that contains the source file and line number.  For plain-text logs, use src-file-field and src-line-field.",
                     "type": "string"
                 },
                 "duration-field": {
