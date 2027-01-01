@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <random>
+#include <string_view>
 
 #include "ext.access.hh"
 
@@ -59,6 +60,8 @@ struct registration {
 struct registry_state {
     std::optional<registration> rs_registration;
     std::vector<std::string> rs_command_line_paths;
+    std::filesystem::path rs_executable;
+    std::vector<std::string> rs_args;
     log_format_counts rs_log_formats;
 };
 
@@ -103,6 +106,8 @@ write_registration(registry_state& rs)
         reg.r_info.ii_name,
         lnav::paths::current(),
         rs.rs_command_line_paths,
+        rs.rs_executable,
+        rs.rs_args,
         reg.r_info.ii_url,
         reg.r_info.ii_port,
         reg.r_info.ii_api_key,
@@ -177,6 +182,12 @@ const typed_json_path_container<instance_record> instance_record::handlers = typ
     yajlpp::property_handler("paths#")
         .with_description("The paths given on the command-line.  Local paths and glob patterns are absolute; remote paths and URLs are as given.")
         .for_field(&instance_record::ir_paths),
+    yajlpp::property_handler("executable")
+        .with_description("The path to the lnav binary that is running, with symbolic links resolved.  Empty if it could not be determined.  The file may have been removed since, by an upgrade for example.")
+        .for_field(&instance_record::ir_executable),
+    yajlpp::property_handler("args#")
+        .with_description("The command-line arguments as given, without the program name.  Relative paths are relative to the directory lnav was started in.  The values of the -c and -e options are replaced with '<redacted>'.")
+        .for_field(&instance_record::ir_args),
     yajlpp::property_handler("url")
         .with_description("The base URL of the external-access server")
         .for_field(&instance_record::ir_url),
@@ -202,6 +213,71 @@ set_command_line_paths(std::vector<std::string> paths)
     safe::WriteAccess<safe_registry_state> rs(REGISTRY);
 
     rs->rs_command_line_paths = std::move(paths);
+}
+
+const string_fragment REDACTED_COMMAND = "<redacted>"_frag;
+
+std::vector<std::string>
+redact_command_args(const std::vector<std::string>& args)
+{
+    // The short options that take a value, which can be attached (-cVALUE) or
+    // the next argument, even after some flags (-nc VALUE).
+    static constexpr auto COMMAND_OPTS = std::string_view{"ce"};
+    static constexpr auto VALUE_OPTS = std::string_view{"cedfISU"};
+
+    std::vector<std::string> retval;
+    auto redact_next = false;
+    auto value_next = false;
+    auto only_files = false;
+
+    for (const auto& arg : args) {
+        if (redact_next) {
+            retval.emplace_back(REDACTED_COMMAND.to_string());
+            redact_next = false;
+            continue;
+        }
+        if (value_next || only_files || arg.size() < 2 || arg[0] != '-') {
+            retval.emplace_back(arg);
+            value_next = false;
+            continue;
+        }
+        if (arg[1] == '-') {
+            only_files = arg == "--";
+            value_next = arg == "--since" || arg == "--until";
+            retval.emplace_back(arg);
+            continue;
+        }
+
+        auto opt_index = arg.find_first_of(VALUE_OPTS, 1);
+        if (opt_index == std::string::npos) {
+            retval.emplace_back(arg);
+            continue;
+        }
+
+        const auto is_command
+            = COMMAND_OPTS.find(arg[opt_index]) != std::string_view::npos;
+        const auto has_value = opt_index + 1 < arg.size();
+        if (is_command && has_value) {
+            retval.emplace_back(arg.substr(0, opt_index + 1)
+                                + REDACTED_COMMAND.to_string());
+        } else {
+            retval.emplace_back(arg);
+        }
+        redact_next = is_command && !has_value;
+        value_next = !is_command && !has_value;
+    }
+
+    return retval;
+}
+
+void
+set_command_line(std::optional<std::filesystem::path> executable,
+                 const std::vector<std::string>& args)
+{
+    safe::WriteAccess<safe_registry_state> rs(REGISTRY);
+
+    rs->rs_executable = std::move(executable).value_or("");
+    rs->rs_args = redact_command_args(args);
 }
 
 std::filesystem::path

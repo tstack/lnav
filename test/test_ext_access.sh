@@ -94,6 +94,13 @@ curl -s -H "${api_key_header}" "${url}/api/version" \
 grep -oE '"(pid|started)": ?[0-9]+' "${HOME}/.lnav/external-access/${lnav_pid}.json" \
     | tr -d ' ' > ext_access_discovery.out
 
+# The discovery file says how lnav was run, without the text of its commands.
+cp "${HOME}/.lnav/external-access/${lnav_pid}.json" ext_access_discovery.json
+grep -oE '"executable": ?"/[^"]+"' ext_access_discovery.json \
+    | grep -c 'lnav' > ext_access_executable.out
+tr -d ' \n' < ext_access_discovery.json \
+    | grep -oE '"-c","[^"]*"' > ext_access_args.out
+
 curl -s -o ext_access_page.html \
     -H "${api_key_header}" \
     "${url}/apps/lnav/api-test/"
@@ -584,6 +591,13 @@ run_test grep -c -E '"(pid|started)":[1-9]' ext_access_version.out
 
 check_output "/api/version does not have the PID and start time?" <<EOF
 2
+EOF
+
+run_test cat ext_access_executable.out ext_access_args.out
+
+check_output "the discovery file does not say how lnav was run?" <<EOF
+1
+"-c","<redacted>"
 EOF
 
 run_test cat ext_access_theme.status

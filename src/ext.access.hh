@@ -51,6 +51,8 @@ struct instance_record {
     std::string ir_name;
     std::filesystem::path ir_cwd;
     std::vector<std::string> ir_paths;
+    std::filesystem::path ir_executable;
+    std::vector<std::string> ir_args;
     std::string ir_url;
     int64_t ir_port{0};
     std::string ir_api_key;
@@ -84,6 +86,28 @@ struct instance_info {
  * show users which lnav is which.  Local paths should already be absolute.
  */
 void set_command_line_paths(std::vector<std::string> paths);
+
+/**
+ * Remember how lnav was run so the discovery file can tell clients how to run
+ * it again.
+ *
+ * @param executable The path to this lnav's binary, if known.
+ * @param args The command-line arguments, without the program name.  The
+ *   values of the options that carry commands are left out, see
+ *   redact_command_args().
+ */
+void set_command_line(std::optional<std::filesystem::path> executable,
+                      const std::vector<std::string>& args);
+
+/** What replaces the text of a command in redact_command_args(). */
+extern const string_fragment REDACTED_COMMAND;
+
+/**
+ * Replace the values of the "-c" and "-e" options with REDACTED_COMMAND since
+ * the text of a command can contain secrets that should not be stored.
+ */
+std::vector<std::string> redact_command_args(
+    const std::vector<std::string>& args);
 
 /** The directory that holds a discovery file for each running instance. */
 std::filesystem::path instance_dir();

@@ -610,8 +610,10 @@ Interface Changes:
   instance name.  So that clients, like editor plugins,
   can find a running instance, each one writes a discovery
   file to `~/.lnav/external-access/<pid>.json` that
-  contains its URL, API key, name, current directory, and
-  the paths given on the command-line.  The `pid` and
+  contains its URL, API key, name, current directory, the
+  paths given on the command-line, and the lnav binary and
+  arguments that were used (without the text of any `-c` or
+  `-e` commands).  The `pid` and
   `started` values in the file are also in the
   `/api/version` response, so a client can tell when a
   different lnav is answering on a port.  The

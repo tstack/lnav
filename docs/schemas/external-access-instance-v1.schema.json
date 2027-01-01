@@ -40,6 +40,19 @@
                 "type": "string"
             }
         },
+        "executable": {
+            "title": "/executable",
+            "description": "The path to the lnav binary that is running, with symbolic links resolved.  Empty if it could not be determined.  The file may have been removed since, by an upgrade for example.",
+            "type": "string"
+        },
+        "args": {
+            "title": "/args",
+            "description": "The command-line arguments as given, without the program name.  Relative paths are relative to the directory lnav was started in.  The values of the -c and -e options are replaced with '<redacted>'.",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
         "url": {
             "title": "/url",
             "description": "The base URL of the external-access server",

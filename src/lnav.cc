@@ -4839,6 +4839,9 @@ SELECT tbl_name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL TABLE%'
             }
         }
         lnav::ext::set_command_line_paths(std::move(cmdline_paths));
+        lnav::ext::set_command_line(
+            lnav::filesystem::self_path(),
+            std::vector<std::string>(argv + 1, argv + argc));
     }
 
     if (!isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)

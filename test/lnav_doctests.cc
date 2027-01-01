@@ -56,6 +56,7 @@
 #include "pcrepp/pcre2pp.hh"
 #include "digestible/digestible.h"
 #include "doctest/doctest.h"
+#include "ext.access.hh"
 #include "file_split.hh"
 #include "hasher.hh"
 #include "line_buffer.hh"
@@ -1943,4 +1944,25 @@ TEST_CASE("line_buffer::gz_indexed resume from syncpoint")
         REQUIRE(gi.syncpoints.front().out <= (off_t) off);
         check_to_eof(off);
     }
+}
+
+TEST_CASE("redact_command_args")
+{
+    using args_t = std::vector<std::string>;
+    const auto redact = lnav::ext::redact_command_args;
+
+    CHECK(redact({}).empty());
+    CHECK(redact({"-t", "-I", "conf", "a.log"})
+          == args_t{"-t", "-I", "conf", "a.log"});
+    CHECK(redact({"-c", ":goto 1", "-e", "make", "a.log"})
+          == args_t{"-c", "<redacted>", "-e", "<redacted>", "a.log"});
+    // The command can be attached to the option and follow other flags.
+    CHECK(redact({"-c:goto 1", "-nc", ";SELECT 1", "-nr"})
+          == args_t{"-c<redacted>", "-nc", "<redacted>", "-nr"});
+    // The values of other options are kept, even if they look like options.
+    CHECK(redact({"-f", "-c", "-dcode.log", "a.log"})
+          == args_t{"-f", "-c", "-dcode.log", "a.log"});
+    CHECK(redact({"--since", "-ce", "b.log"})
+          == args_t{"--since", "-ce", "b.log"});
+    CHECK(redact({"--", "-c", "x"}) == args_t{"--", "-c", "x"});
 }

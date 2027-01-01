@@ -38,7 +38,11 @@ is only accessible by the user and the file is removed when lnav exits.  Files
 left behind by instances that did not exit cleanly are removed the next time
 an instance starts.  The file contains the paths given on lnav's
 command-line, along with its name and current directory, to make it easier to
-tell instances apart.  The contents are described by the following schema:
+tell instances apart.  The path to the lnav binary and the arguments it was
+given are included as well, so a client can run the same lnav itself, to read
+a file without opening it in the user's session, for example.  The text of
+commands given with :code:`-c` or :code:`-e` is replaced with
+:code:`<redacted>`, since it might contain secrets.  The contents are described by the following schema:
 
 .. jsonschema:: ../schemas/external-access-instance-v1.schema.json#
 
