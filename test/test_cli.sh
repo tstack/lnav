@@ -98,6 +98,19 @@ if ! cmp piper-bin.in piper-bin.out; then
     exit 1
 fi
 
+# The environment is stored with a capture, without the values that look secret.
+PIPER_PATH=$(echo hi | env TEST_API_KEY=hide-1 TEST_SECRET=hide-2 TEST_CREDENTIALS=hide-3 \
+    TEST_TOKEN=hide-4 TEST_PASSWORD=hide-5 TEST_PLAIN=show-6 \
+    TEST_PWD=hide-7 TEST_DB=postgres://user:hide-8@localhost/db \
+    TEST_URL=http://localhost:8080/show-9 \
+    ${lnav_test} -n -c ";SELECT details ->> '\$.\"actual-path\"' FROM lnav_file" -c ':write-raw-to -')
+grep -aoE '(hide|show)-[0-9]' "${PIPER_PATH}" | sort > piper-env.txt
+if test x"$(cat piper-env.txt)" != x"$(printf 'show-6\nshow-9')"; then
+    echo "a piper capture has the wrong environment variables"
+    cat piper-env.txt
+    exit 1
+fi
+
 run_cap_test ${lnav_test} -n $PIPER_URL \
     -c ";SELECT filepath, descriptor, mimetype, jget(content, '/ctime') as ctime, jget(content, '/cwd') as cwd FROM lnav_file_metadata" \
     -c ':write-json-to -'

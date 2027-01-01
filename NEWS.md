@@ -285,6 +285,10 @@ Features:
 * Added the `lnav -m piper cat <path>` management command to
   print the original contents of a file that stores data that
   was piped into lnav.
+* More environment variables are masked in the metadata stored
+  with data that is piped into lnav.  Variables with `key`,
+  `secret`, `credential`, or `_pwd` in their name are now
+  masked, as well as those with a URL that contains a password.
 
 Metrics Support:
 

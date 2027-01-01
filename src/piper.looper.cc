@@ -142,7 +142,11 @@ static std::map<std::string, std::string>
 environ_to_map()
 {
     static const auto SENSITIVE_VARS
-        = lnav::pcre2pp::code::from_const(R"((?i)token|pass)");
+        = lnav::pcre2pp::code::from_const(
+            R"((?i)token|pass|_pwd|key|secret|credential)");
+    // A URL with a password, like "postgres://user:password@host/db".
+    static const auto SENSITIVE_VALUES
+        = lnav::pcre2pp::code::from_const(R"(://[^/\s:@]*:[^/\s@]+@)");
 
     std::map<std::string, std::string> retval;
 
@@ -153,7 +157,9 @@ environ_to_map()
         if (!pair_opt) {
             continue;
         }
-        if (SENSITIVE_VARS.find_in(pair_opt->first).ignore_error()) {
+        if (SENSITIVE_VARS.find_in(pair_opt->first).ignore_error()
+            || SENSITIVE_VALUES.find_in(pair_opt->second).ignore_error())
+        {
             retval[pair_opt->first.to_string()] = "******";
         } else {
             retval[pair_opt->first.to_string()] = pair_opt->second.to_string();
