@@ -177,7 +177,8 @@ The following routes are available:
   been mapped.  The poll's :code:`background_tasks` say when the work is done.
 
   SQL is stopped while it runs, within a few milliseconds; other commands
-  are stopped before the next one starts.  A single SQL function that takes
+  are stopped before the next one starts, or while they wait for a reader
+  to open the FIFO they write to.  A single SQL function that takes
   a long time on its own is stopped when it returns.  As with any failed
   request, the commands before the one that was stopped have already run,
   and the output of a stopped script is not returned.

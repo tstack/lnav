@@ -475,27 +475,35 @@ exec_context() {
         "${url}/api/exec" \
         | sed -E -e 's/"msg".*"help":"[^"]*"/.../' \
             -e 's/"127\.0\.0\.1:[0-9]+"/"client"/g' \
+            -e 's#[^" ]*/ext_access_slow\.fifo#FIFO#g' \
             -e 's#"[^"]*/(ext_access_[a-z_]*\.lnav)"#"\1"#g' \
         >> ext_access_context.out
     echo >> ext_access_context.out
 }
-# The write blocks until the FIFO is read, which is after the time limit, so the
-# command finishes and must not be named as the one that was stopped.  Done before
-# the slow SQL, whose progress timer can interrupt opening the FIFO.
+# The write is larger than a pipe holds, so it blocks until the FIFO is read,
+# which is after the time limit.  The command finishes and must not be named as
+# the one that was stopped.  The slow SQL starts the periodic timer, whose signal
+# must not fail the write.
+exec_stop "${slow_sql}" -H "X-Lnav-Timeout-Ms: 100" > /dev/null
 rm -f ext_access_slow.fifo
 mkfifo ext_access_slow.fifo
-slow_write=$':progress 0 1 Writing\n;SELECT 1 AS n\n'":write-csv-to $(pwd)/ext_access_slow.fifo"$'\n'
-(sleep 1; cat ext_access_slow.fifo > /dev/null) &
+slow_write=$':progress 0 1 Writing\n;SELECT hex(zeroblob(200000)) AS n\n'":write-csv-to $(pwd)/ext_access_slow.fifo"$'\n'
+(exec < ext_access_slow.fifo; sleep 1; wc -c | tr -d ' ' > ext_access_slow.size) &
 exec_context "stopped after a command finished" "${slow_write}:echo done"$'\n' \
     -H "X-Lnav-Timeout-Ms: 500"
-kill $! 2> /dev/null
-wait $! 2> /dev/null
-(sleep 1; cat ext_access_slow.fifo > /dev/null) &
+wait $!
+(exec < ext_access_slow.fifo; sleep 1; cat > /dev/null) &
 exec_context "stopped as the last command finished" "${slow_write}" \
     -H "X-Lnav-Timeout-Ms: 500"
-kill $! 2> /dev/null
-wait $! 2> /dev/null
+wait $!
+# Nothing reads the FIFO, so the command is stopped while it waits for that.
+exec_context "stopped waiting for a reader" "${slow_write}" \
+    -H "X-Lnav-Timeout-Ms: 300" -m 20
 rm -f ext_access_slow.fifo
+# In tests, lnav aborts a few seconds after the periodic timer starts, so use a
+# new instance for the rest.
+stop_lnav
+start_lnav
 exec_context "a bad command" $':echo one\n\n:nope\n'
 exec_context "bad SQL after a step" \
     $':progress 0 2 Counting\n:progress 1 2 Reading\n;SELECT 1,\n    nope\n'
@@ -902,6 +910,12 @@ hi,there,<NULL>
 400
 EOF
 
+run_test cat ext_access_slow.size
+
+check_output "a slow reader does not get the whole file?" <<EOF
+400003
+EOF
+
 run_test cat ext_access_context.out
 
 check_output "errors do not say what the script was doing?" <<'EOF'
@@ -909,6 +923,8 @@ check_output "errors do not say what the script was doing?" <<'EOF'
 {"type":"script-timed-out",...,"steps":[{"step":"Writing","completed":0,"total":1}],"snippets":[{"source":"client","line":4,"content":":echo done"}]}
 --- stopped as the last command finished
 {"type":"script-timed-out",...,"steps":[{"step":"Writing","completed":0,"total":1}]}
+--- stopped waiting for a reader
+{"type":"script-timed-out",...,"steps":[{"step":"Writing","completed":0,"total":1}],"snippets":[{"source":"client","line":3,"content":":write-csv-to FIFO"}]}
 --- a bad command
 {"type":"script-failed",...,"snippets":[{"source":"client","line":3,"content":":nope"}]}
 --- bad SQL after a step

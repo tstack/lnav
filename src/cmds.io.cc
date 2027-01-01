@@ -27,10 +27,18 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <chrono>
+#include <thread>
+
+#include "cmds.hh"
+
+#include <fcntl.h>
 #include <glob.h>
+#include <sys/stat.h>
 
 #include "attr_line.html.hh"
 #include "base/attr_line.builder.hh"
+#include "base/auto_fd.hh"
 #include "base/cell_container.hh"
 #include "base/fs_util.hh"
 #include "base/humanize.hh"
@@ -49,8 +57,8 @@
 #include "fmt/printf.h"
 #include "fmt/ranges.h"
 #include "lnav.hh"
-#include "cmds.hh"
 #include "lnav_util.hh"
+#include "log_vtab_impl.hh"
 #include "logline_window.hh"
 #include "scn/scan.h"
 #include "service_tags.hh"
@@ -64,12 +72,65 @@
 #include "vtab_module.hh"
 #include "yajlpp/json_op.hh"
 
+using namespace std::chrono_literals;
+
 #if !CURL_AT_LEAST_VERSION(7, 80, 0)
 extern "C"
 {
 const char* curl_url_strerror(CURLUcode error);
 }
 #endif
+
+/**
+ * Opens a file for a command to write to.  A blocking open of a FIFO waits in
+ * the kernel for a reader, where a request's time limit or a cancel would not
+ * be noticed, so poll for the reader instead.
+ *
+ * @return The file, or nullptr with errno set.
+ */
+static FILE*
+open_output_file(const std::string& path, bool append)
+{
+    static constexpr auto READER_POLL_INTERVAL = 50ms;
+
+    const auto sigint_count = lnav_data.ld_sigint_count.load();
+    const auto flags = O_WRONLY | O_CREAT | O_CLOEXEC | O_NONBLOCK
+        | (append ? O_APPEND : O_TRUNC);
+
+    while (true) {
+        auto fd = auto_fd(open(path.c_str(), flags, 0666));
+        if (fd != -1) {
+            // Only the open should not block, not the writes.
+            const auto fl = fcntl(fd.get(), F_GETFL);
+            if (fl == -1 || fcntl(fd.get(), F_SETFL, fl & ~O_NONBLOCK) == -1) {
+                return nullptr;
+            }
+            auto* retval = fdopen(fd.get(), append ? "a" : "w");
+            if (retval != nullptr) {
+                fd.release();
+            }
+            return retval;
+        }
+
+        const auto open_errno = errno;
+        struct stat st;
+        const auto no_reader = open_errno == ENXIO
+            && stat(path.c_str(), &st) == 0 && S_ISFIFO(st.st_mode);
+        if (!no_reader && open_errno != EINTR) {
+            errno = open_errno;
+            return nullptr;
+        }
+        if (log_vtab_stop_requested() || !lnav_data.ld_looping
+            || lnav_data.ld_sigint_count.load() != sigint_count)
+        {
+            errno = EINTR;
+            return nullptr;
+        }
+        if (no_reader) {
+            std::this_thread::sleep_for(READER_POLL_INTERVAL);
+        }
+    }
+}
 
 static bool
 csv_needs_quoting(const std::string& str)
@@ -119,7 +180,8 @@ write_progress(size_t row, size_t total)
     if (!ui_timer.time_to_update(write_counter)) {
         return lnav::progress_result_t::ok;
     }
-    lnav::foreground_progress::instance().update("write", "Writing", row, total);
+    lnav::foreground_progress::instance().update(
+        "write", "Writing", row, total);
     lnav_data.ld_status[LNS_BOTTOM].set_needs_update();
     return lnav_data.ld_status_refresher(lnav::func::op_type::blocking);
 }
@@ -340,7 +402,6 @@ com_save_to(exec_context& ec,
     static const intern_string_t SRC = intern_string::lookup("path");
 
     FILE *outfile = nullptr, *toclose = nullptr;
-    const char* mode = "";
     std::string fn, retval;
     bool to_term = false;
     // True if the output to the terminal did not end with a newline.
@@ -404,11 +465,7 @@ com_save_to(exec_context& ec,
         return ec.make_error("more than one file name was matched");
     }
 
-    if (args[0] == "append-to") {
-        mode = "ae";
-    } else {
-        mode = "we";
-    }
+    const auto append = args[0] == "append-to";
 
     auto& dls = *ec.ec_label_source_stack.back();
     bookmark_vector<vis_line_t> all_user_marks;
@@ -457,10 +514,9 @@ com_save_to(exec_context& ec,
     if (!ec.ec_dry_run && split_args[0] != "-"
         && split_args[0] != "/dev/stdout")
     {
-        TRY(ec.check_effect(help_effect_t::external,
-                            fmt::format(FMT_STRING(":{} {}"),
-                                        args[0],
-                                        split_args[0])));
+        TRY(ec.check_effect(
+            help_effect_t::external,
+            fmt::format(FMT_STRING(":{} {}"), args[0], split_args[0])));
     }
 
     if (ec.ec_dry_run) {
@@ -500,7 +556,7 @@ com_save_to(exec_context& ec,
         closer = holder.get_free_func<int (*)(FILE*)>();
     } else if (lnav_data.ld_flags.is_set<lnav_flags::secure_mode>()) {
         return ec.make_error("{} -- unavailable in secure mode", args[0]);
-    } else if ((outfile = fopen(split_args[0].c_str(), mode)) == nullptr) {
+    } else if ((outfile = open_output_file(split_args[0], append)) == nullptr) {
         return ec.make_error("unable to open file -- {}", split_args[0]);
     } else {
         toclose = outfile;
@@ -951,12 +1007,12 @@ com_save_to(exec_context& ec,
         // The lo-fi display should put each line on the same row as the
         // TUI, so it starts with the same static lines, like the header
         // line in the LOG view, and those take rows from the view.
-        const auto lofi = to_term
-            && !lnav_data.ld_flags.is_set<lnav_flags::headless>();
+        const auto lofi
+            = to_term && !lnav_data.ld_flags.is_set<lnav_flags::headless>();
         const auto ov_media = lofi ? list_overlay_source::media_t::display
                                    : list_overlay_source::media_t::file;
-        const auto ov_bottom
-            = lofi ? (int) dim.first : (int) tc->get_inner_height();
+        const auto ov_bottom = lofi ? (int) dim.first
+                                    : (int) tc->get_inner_height();
 
         auto* los = tc->get_overlay_source();
         while (los != nullptr
@@ -1119,8 +1175,7 @@ com_save_to(exec_context& ec,
                                            tc->get_inner_height(),
                                            ov_al))
         {
-            fmt::print(
-                outfile, FMT_STRING("{}\n"), lnav::html::to_html(ov_al));
+            fmt::print(outfile, FMT_STRING("{}\n"), lnav::html::to_html(ov_al));
             ov_al.clear();
             ++y;
         }
@@ -1134,9 +1189,8 @@ com_save_to(exec_context& ec,
                 rows[0].al_attrs.clear();
                 rows[0].al_string = ta.next(rows[0].al_string);
             }
-            fmt::print(outfile,
-                       FMT_STRING("{}\n"),
-                       lnav::html::to_html(rows[0]));
+            fmt::print(
+                outfile, FMT_STRING("{}\n"), lnav::html::to_html(rows[0]));
 
             if (line_count > 0 && line_count % 1000 == 0) {
                 if (write_progress(line_count, tc->get_inner_height())
@@ -1710,8 +1764,8 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
 
                     if (lnav::filesystem::is_recursive_glob(fn_str)) {
                         lnav::filesystem::recursive_glob rg(fn_str);
-                        auto deadline
-                            = std::chrono::steady_clock::now() + MAX_PREVIEW_TIME;
+                        auto deadline = std::chrono::steady_clock::now()
+                            + MAX_PREVIEW_TIME;
                         auto it = rg.begin(PREVIEW_DIR_CHUNK);
 
                         while (true) {
@@ -1750,8 +1804,7 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
                             return ec.make_error(
                                 "failed to evaluate glob -- {}", fn_str);
                         }
-                        paths.assign(gl->gl_pathv,
-                                     gl->gl_pathv + gl->gl_pathc);
+                        paths.assign(gl->gl_pathv, gl->gl_pathv + gl->gl_pathc);
                     }
 
                     attr_line_t al;
@@ -1764,10 +1817,10 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
                     }
                     if (paths.size() > MAX_PREVIEW_LINES) {
                         al.append(" ... ")
-                            .append(lnav::roles::number(fmt::format(
-                                FMT_STRING("{}{}"),
-                                paths.size() - MAX_PREVIEW_LINES,
-                                truncated ? "+" : "")))
+                            .append(lnav::roles::number(
+                                fmt::format(FMT_STRING("{}{}"),
+                                            paths.size() - MAX_PREVIEW_LINES,
+                                            truncated ? "+" : "")))
                             .append(" files not shown ...");
                     } else if (truncated) {
                         al.append(" ... ")
@@ -1783,12 +1836,14 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
                         al.append("\n")
                             .append(" ... ")
                             .append(lnav::roles::ok("Note"))
-                            .append(": the search continues in the background "
-                                    "when the command is executed\n")
+                            .append(
+                                ": the search continues in the background "
+                                "when the command is executed\n")
                             .append(" ... ")
                             .append(lnav::roles::suggestion("Hint"))
-                            .append(": narrow the search by putting more "
-                                    "directories before the ")
+                            .append(
+                                ": narrow the search by putting more "
+                                "directories before the ")
                             .append(lnav::roles::symbol("**"))
                             .append(", like ")
                             .append(lnav::roles::file("/var/log/**/*.log"));
@@ -1797,7 +1852,8 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
                         .get_description()
                         .set_value(
                             paths.empty()
-                                ? "No files found yet, the search will continue "
+                                ? "No files found yet, the search will "
+                                  "continue "
                                   "when the command is executed"_frag
                                 : "The following files will be loaded:"_frag);
                     lnav_data.ld_status[LNS_PREVIEW0].set_needs_update();
@@ -1954,7 +2010,8 @@ com_open(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
 
             for (auto iter = closed.begin(); iter != closed.end();) {
                 if (lnav::filesystem::matches_file_pattern(pat, *iter)
-                    || lnav::filesystem::matches_file_pattern(resolved_pat, *iter))
+                    || lnav::filesystem::matches_file_pattern(resolved_pat,
+                                                              *iter))
                 {
                     iter = closed.erase(iter);
                 } else {
@@ -2058,7 +2115,8 @@ com_close(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
 
             auto find_iter
                 = find_if(args.begin(), args.end(), [&lf](const auto& arg) {
-                      return lnav::filesystem::matches_file_pattern(arg, lf->get_filename());
+                      return lnav::filesystem::matches_file_pattern(
+                          arg, lf->get_filename());
                   });
 
             if (find_iter == args.end()) {
@@ -2386,7 +2444,7 @@ com_redirect_to(exec_context& ec,
     } else if (lnav_data.ld_flags.is_set<lnav_flags::secure_mode>()) {
         return ec.make_error("{} -- unavailable in secure mode", args[0]);
     } else {
-        FILE* file = fopen(split_args[0].c_str(), "w");
+        FILE* file = open_output_file(split_args[0], false);
         if (file == nullptr) {
             return ec.make_error("unable to open file -- {}", split_args[0]);
         }
@@ -2588,8 +2646,8 @@ static lnav::commands::command_t IO_COMMANDS[] = {
                 help_text("path", "The path to the file to write")
                     .with_format(help_parameter_format_t::HPF_LOCAL_FILENAME))
             .with_tags({"io", "scripting"})
-            .with_example({"To write the top view to /tmp/view.html",
-                           "/tmp/view.html"}),
+            .with_example(
+                {"To write the top view to /tmp/view.html", "/tmp/view.html"}),
     },
     {
         "write-screen-to",
