@@ -610,10 +610,9 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
         std::set<std::string> touched_tables;
         {
             sql_table_capture_guard capture_guard(touched_tables);
-            // Forget a refusal or an error type from SQL run elsewhere, e.g.
-            // by :filter-expr, so it isn't reported for this statement.
+            // Forget a refusal from SQL run elsewhere, e.g. by :filter-expr,
+            // so it isn't reported for this statement.
             lnav::sql::take_external_denial();
-            lnav::take_pending_error_type();
             retcode = sqlite3_prepare_v2(
                 lnav_data.ld_db.in(), curr_stmt, -1, stmt.out(), &tail);
         }
@@ -624,13 +623,12 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
                     help_effect_t::external, denial->ed_what, denial->ed_why));
             }
 
-            const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
-
             alt_msg = "";
 
             auto um = lnav::console::user_message::error(
                           "failed to compile SQL statement")
-                          .with_reason(errmsg)
+                          .with_reason(
+                              sqlite3_errmsg_to_attr_line(lnav_data.ld_db.in()))
                           .with_snippets(ec.ec_source)
                           .move();
 
@@ -648,10 +646,6 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
             }
 
             um.with_snippet(lnav::console::snippet::from(loc, annotated_sql));
-            const auto* pending_type = lnav::take_pending_error_type();
-            if (pending_type != nullptr) {
-                um.with_error_type(*pending_type);
-            }
 
             return Err(um);
         }
@@ -757,12 +751,6 @@ execute_sql(exec_context& ec, const std::string& sql, std::string& alt_msg)
                     auto um = sqlite3_error_to_user_message(lnav_data.ld_db,
                                                             bound_note)
                                   .move();
-                    // An SQL function or table that failed in a way a client
-                    // can act on, like being busy, said so here.
-                    const auto* pending_type = lnav::take_pending_error_type();
-                    if (pending_type != nullptr) {
-                        um.with_error_type(*pending_type);
-                    }
 
                     if (ec.get_provenance<exec_context::keyboard_input>()
                         || ec.get_provenance<exec_context::mouse_input>())

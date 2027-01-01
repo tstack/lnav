@@ -181,7 +181,8 @@ for hdr in "X-Lnav-Allow-Effect: read" "X-Lnav-Dry-Run: 1" "X-Lnav-Db-View: shar
     "x-lnav-allow-effects: read, output" "X-LNAV-DB-VIEW: SHARED" "X-Lnav-Var-n: MQ==" \
     "X-Lnav-Timeout-Ms: 0" "X-Lnav-Timeout-Ms: 1.5s" "X-Lnav-Timeout-Ms: 5000" \
     "X-Lnav-Request-Id: req-1" "X-Lnav-Request-Id: test id with spaces" \
-    "X-Lnav-Request-Id: test-req-00000001"; do
+    "X-Lnav-Request-Id: test-req-00000001" \
+    "X-Lnav-When-Busy: wait" "X-Lnav-When-Busy: fail"; do
     echo "--- ${hdr}" >> ext_access_headers.out
     curl -s -w ' %{http_code}\n' \
         -H "${api_key_header}" \
@@ -452,6 +453,54 @@ done
 exec_stop $':echo alive\n' >> ext_access_scan.out
 stop_lnav
 
+# SQL that needs the log statements while the source is scanned waits for the
+# scan, or fails when the request asks for that.  :add-source-path starts the
+# scan, so the query after it in the same script runs during it.
+start_lnav
+rm -f ext_access_busy.out
+src_dir="$(cd "${test_dir}/../src" && pwd)"
+exec_busy() {
+    local label="$1"
+    local script="$2"
+    shift 2
+    echo "--- ${label}" >> ext_access_busy.out
+    exec_stop "${script}" "$@" >> ext_access_busy.out
+}
+add_path=":add-source-path ${src_dir}/base"
+by_schema=$';SELECT count(*) AS n FROM all_logs WHERE log_stmt_schema = \'none\'\n:write-csv-to -\n'
+exec_busy "a column during a scan" \
+    "${add_path}"$'\n;SELECT log_stmt_src FROM all_logs LIMIT 1\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "a fingerprint during a scan" \
+    "${add_path}"$'\n;SELECT stmt_fingerprint FROM all_thread_ids LIMIT 1\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "the fingerprints' table during a scan" \
+    "${add_path}"$'\n;SELECT * FROM log_stmt_fingerprints\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "the statements' stats during a scan" \
+    "${add_path}"$'\n;SELECT * FROM log_stmt_stats\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "the stack frames during a scan" \
+    "${add_path}"$'\n;SELECT * FROM log_stack_frames\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "a file's stack frames during a scan" \
+    "${add_path}"$'\n;SELECT * FROM log_stack_frame_rows(\'foo.cc\')\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "other columns during a scan" \
+    "${add_path}"$'\n;SELECT log_line AS n FROM all_logs LIMIT 1\n:write-csv-to -\n' \
+    -H "X-Lnav-When-Busy: fail"
+exec_busy "without the header" "${add_path}"$'\n'"${by_schema}"
+for lpc in $(seq 1 100); do
+    exec_stop "${by_schema}" -H "X-Lnav-When-Busy: fail" > ext_access_busy_last.out
+    if ! grep -q '^busy' ext_access_busy_last.out; then
+        break
+    fi
+    sleep 0.02
+done
+echo "--- once the scan is done" >> ext_access_busy.out
+cat ext_access_busy_last.out >> ext_access_busy.out
+stop_lnav
+
 # A named search on a log that grows: the table has to give the same rows
 # before the search has gotten to the new lines and after.
 cat > ext_access_live.log <<'EOF'
@@ -572,6 +621,35 @@ first_line,last_line,messages
  200
 first_line,last_line
 <NULL>,<NULL>
+ 200
+EOF
+
+run_test cat ext_access_busy.out
+
+check_output "SQL that needs the log statements does not fail when asked to?" <<EOF
+--- a column during a scan
+busy 503
+--- a fingerprint during a scan
+busy 503
+--- the fingerprints' table during a scan
+busy 503
+--- the statements' stats during a scan
+busy 503
+--- the stack frames during a scan
+busy 503
+--- a file's stack frames during a scan
+busy 503
+--- other columns during a scan
+n
+0
+ 200
+--- without the header
+n
+0
+ 200
+--- once the scan is done
+n
+0
  200
 EOF
 
@@ -714,9 +792,9 @@ run_test cat ext_access_headers.out
 
 check_output "unknown X-Lnav- headers are not refused?" <<EOF
 --- X-Lnav-Allow-Effect: read
-{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Allow-Effect","reason":"lnav would ignore it"} 400
+{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, X-Lnav-When-Busy, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Allow-Effect","reason":"lnav would ignore it"} 400
 --- X-Lnav-Dry-Run: 1
-{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Dry-Run","reason":"lnav would ignore it"} 400
+{"help":"this lnav reads these X-Lnav- headers: X-Lnav-Db-View, X-Lnav-Allow-Effects, X-Lnav-Request-Id, X-Lnav-Timeout-Ms, X-Lnav-When-Busy, and X-Lnav-Var-<name>","msg":"unknown header: X-Lnav-Dry-Run","reason":"lnav would ignore it"} 400
 --- X-Lnav-Db-View: sharde
 {"help":"the only value is \"shared\"","msg":"invalid value for X-Lnav-Db-View: sharde","reason":"lnav would ignore the header"} 400
 --- x-lnav-allow-effects: read, output
@@ -740,6 +818,11 @@ hi
 --- X-Lnav-Request-Id: test id with spaces
 {"help":"use 16 to 128 printable ASCII characters, like a UUID","msg":"invalid value for X-Lnav-Request-Id: test id with spaces","reason":"the ID has characters other than printable ASCII"} 400
 --- X-Lnav-Request-Id: test-req-00000001
+hi
+ 200
+--- X-Lnav-When-Busy: wait
+{"help":"the only value is \"fail\"","msg":"invalid value for X-Lnav-When-Busy: wait","reason":"lnav would ignore the header"} 400
+--- X-Lnav-When-Busy: fail
 hi
  200
 --- X-Lnav-Allow-Effects: read|X-Lnav-Allow-Effects: read, output, view, config

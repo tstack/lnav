@@ -3394,7 +3394,7 @@ check_filter_expr_is_pure(sqlite3_stmt* stmt)
     return Err(
         lnav::console::user_message::error(
             "filter expression must depend only on the log message")
-            .with_reason(sqlite3_errmsg(db))
+            .with_reason(sqlite3_errmsg_to_attr_line(db))
             .with_help(
                 "The expression is evaluated as each message is indexed and "
                 "the result is remembered, so a function that reads anything "
@@ -4301,7 +4301,7 @@ sql_filter::stmt_for_this_thread()
             != SQLITE_OK)
         {
             log_error("unable to prepare filter for this thread -- %s",
-                      sqlite3_errmsg(db));
+                      sqlite3_errmsg_to_string(db).c_str());
             stmt.reset();
         }
     }

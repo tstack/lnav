@@ -846,9 +846,7 @@ load_time_bookmarks()
                 }
 
                 default: {
-                    const char* errmsg;
-
-                    errmsg = sqlite3_errmsg(lnav_data.ld_db);
+                    const auto* errmsg = sqlite3_errmsg(db.in());
                     log_error(
                         "bookmark select error: code %d -- %s", rc, errmsg);
                     done = true;
@@ -978,7 +976,7 @@ load_time_bookmarks()
                 }
 
                 default: {
-                    const auto* errmsg = sqlite3_errmsg(lnav_data.ld_db);
+                    const auto* errmsg = sqlite3_errmsg(db.in());
                     log_error(
                         "bookmark select error: code %d -- %s", rc, errmsg);
                     done = true;

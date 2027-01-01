@@ -143,8 +143,8 @@ struct prepared_stmt {
     {
         auto rc = sqlite3_reset(this->ps_stmt.in());
         if (rc != SQLITE_OK) {
-            return Err(std::string(
-                sqlite3_errmsg(sqlite3_db_handle(this->ps_stmt.in()))));
+            return Err(sqlite3_errmsg_to_string(
+                sqlite3_db_handle(this->ps_stmt.in())));
         }
 
         rc = sqlite3_step(this->ps_stmt.in());
@@ -152,9 +152,8 @@ struct prepared_stmt {
             return Ok();
         }
 
-        auto msg = std::string(
-            sqlite3_errmsg(sqlite3_db_handle(this->ps_stmt.in())));
-        return Err(msg);
+        return Err(sqlite3_errmsg_to_string(
+            sqlite3_db_handle(this->ps_stmt.in())));
     }
 
     struct end_of_rows {};
@@ -180,7 +179,7 @@ struct prepared_stmt {
         }
 
         return fetch_error{
-            sqlite3_errmsg(sqlite3_db_handle(this->ps_stmt.in())),
+            sqlite3_errmsg_to_string(sqlite3_db_handle(this->ps_stmt.in())),
         };
     }
 
@@ -219,14 +218,14 @@ prepare_stmt(sqlite3* db, const char* sql, Args... args)
     if (sqlite3_prepare_v2(db, sql, -1, retval.out(), nullptr) != SQLITE_OK) {
         return Err(
             fmt::format(FMT_STRING("unable to prepare SQL statement: {}"),
-                        sqlite3_errmsg(db)));
+                        sqlite3_errmsg_to_string(db)));
     }
 
     if (sizeof...(args) > 0) {
         if (bind_values(retval.in(), args...) != SQLITE_OK) {
             return Err(
                 fmt::format(FMT_STRING("unable to prepare SQL statement: {}"),
-                            sqlite3_errmsg(db)));
+                            sqlite3_errmsg_to_string(db)));
         }
     }
 

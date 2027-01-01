@@ -39,6 +39,7 @@
 
 #include "all_logs_vtab.hh"
 #include "base/ansi_scrubber.hh"
+#include "base/error_type.hh"
 #include "base/intern_string.hh"
 #include "base/itertools.hh"
 #include "base/lnav_log.hh"
@@ -3672,6 +3673,34 @@ vt_filter(sqlite3_vtab_cursor* p_vtc,
     p_cur->read_ahead_positions.clear();
     p_cur->log_cursor.reset(vis_line_t(vt->lss->text_line_count()));
 
+    if (lnav::fail_when_busy()) {
+        auto by_value = false;
+        auto by_line = false;
+        for (int lpc = 0; index != nullptr && lpc < index->nConstraint; lpc++) {
+            const auto& cons = index->aConstraint[lpc];
+            if (cons.op != SQLITE_INDEX_CONSTRAINT_EQ
+                && cons.op != LNAV_INDEX_CONSTRAINT_IN)
+            {
+                continue;
+            }
+            if (cons.iColumn == VT_COL_LINE_NUMBER) {
+                // The value is only checked on these rows, not looked up.
+                by_line = true;
+            } else if (vt->vi->knows_lines_for(cons.iColumn)) {
+                by_value = true;
+            }
+        }
+        const auto busy_um = vt->vi->busy_error(
+            p_cur->log_cursor.lc_extract_context, by_value && !by_line);
+        if (busy_um) {
+            log_info("vt_filter(%s): busy: %s",
+                     vt->vi->get_name().get(),
+                     busy_um->um_reason.al_string.c_str());
+            set_vtable_errmsg(&vt->base, busy_um.value());
+            return SQLITE_ERROR;
+        }
+    }
+
     vt_filter_constraints constraints{vt, p_cur->log_cursor};
     for (int lpc = 0; index != nullptr && lpc < index->nConstraint; lpc++) {
         constraints.add(index->aConstraint[lpc], argc, argv, lpc);
@@ -4639,6 +4668,13 @@ bool
 log_format_vtab_impl::knows_lines_for(int col) const
 {
     return this->lfvi_stmt_columns->knows_lines_for(col);
+}
+
+std::optional<lnav::console::user_message>
+log_format_vtab_impl::busy_error(const log_cursor::extract_context& ec,
+                                 bool by_value) const
+{
+    return this->lfvi_stmt_columns->busy_error(ec, by_value);
 }
 
 bool

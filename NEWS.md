@@ -235,6 +235,12 @@ Features:
   connection with `POST /api/cancel`, whether it is running or
   still waiting for another script, and fails with a
   `script-cancelled` error (409).
+* A script sent to the external-access server's `/api/exec`
+  with an `X-Lnav-When-Busy: fail` header fails with a `busy`
+  error (503), instead of waiting or giving a partial answer,
+  when its SQL needs the messages' log statements or stack
+  frames while the source is being scanned or the messages are
+  still being mapped to them.
 * The external-access server's `/api/poll` response has a
   `loading` object with the progress the bottom status bar
   shows (loading files, running SQL, caching, writing), along

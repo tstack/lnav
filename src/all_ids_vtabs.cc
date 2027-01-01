@@ -559,6 +559,9 @@ CREATE TABLE lnav_db.all_opids (
                 break;
             }
             case 12:
+                if (vc.c_fingerprints.is_busy(ctx)) {
+                    return SQLITE_ERROR;
+                }
                 to_sqlite(ctx, vc.c_fingerprints.for_opid(vc.c_iter->otp_opid));
                 break;
         }
@@ -970,6 +973,9 @@ CREATE TABLE lnav_db.all_thread_ids (
                 break;
             }
             case 10:
+                if (vc.c_fingerprints.is_busy(ctx)) {
+                    return SQLITE_ERROR;
+                }
                 to_sqlite(ctx,
                           vc.c_fingerprints.for_thread(row.titp_thread_id));
                 break;
@@ -1407,6 +1413,9 @@ CREATE TABLE lnav_db.all_thread_opids (
                 to_sqlite(ctx, (int64_t) r.r_time.tr_end.count());
                 break;
             case 11:
+                if (vc.c_fingerprints.is_busy(ctx)) {
+                    return SQLITE_ERROR;
+                }
                 to_sqlite(
                     ctx, vc.c_fingerprints.for_thread_opid(r.r_thread, r.r_opid));
                 break;

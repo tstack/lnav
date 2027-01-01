@@ -36,6 +36,7 @@
 #include "base/intern_string.hh"
 
 struct sqlite3;
+struct sqlite3_context;
 
 namespace lnav::stmt_stats {
 
@@ -82,6 +83,13 @@ struct fingerprints;
  */
 class fingerprint_lookup {
 public:
+    /**
+     * Whether the column can't be read without leaving messages out and the
+     * request would rather fail (lnav::fail_when_busy()), which is then the
+     * column's result.
+     */
+    bool is_busy(sqlite3_context* ctx) const;
+
     string_fragment for_opid(const string_key& opid);
     string_fragment for_thread(const string_key& thread);
     string_fragment for_thread_opid(const string_key& thread,

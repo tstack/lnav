@@ -175,6 +175,28 @@ static std::shared_ptr<const fingerprints> get_fingerprints(
 
 }  // namespace lnav::stmt_stats
 
+static std::optional<lnav::console::user_message> statements_busy(
+    bool whole_map);
+
+/**
+ * For the start of a scan of a table that needs every message mapped: fails
+ * it when they aren't and the request would rather not wait or get a part of
+ * the rows (see lnav::fail_when_busy()).
+ */
+static int
+fail_if_busy(sqlite3_vtab* vt)
+{
+    if (!lnav::fail_when_busy()) {
+        return SQLITE_OK;
+    }
+    const auto busy_um = statements_busy(true);
+    if (!busy_um) {
+        return SQLITE_OK;
+    }
+    set_vtable_errmsg(vt, busy_um.value());
+    return SQLITE_ERROR;
+}
+
 namespace {
 
 #ifdef HAVE_RUST_DEPS
@@ -2102,6 +2124,21 @@ struct log_stmt_stats_vtab : public tvt_iterator_cursor<log_stmt_stats_vtab> {
 
     using iterator = std::vector<row>::iterator;
 
+    struct cursor : tvt_iterator_cursor<log_stmt_stats_vtab>::cursor {
+        using base_cursor = tvt_iterator_cursor<log_stmt_stats_vtab>::cursor;
+
+        explicit cursor(sqlite3_vtab* vt) : base_cursor(vt) {}
+
+        int reset()
+        {
+            const auto rc = fail_if_busy(this->base.pVtab);
+            if (rc != SQLITE_OK) {
+                return rc;
+            }
+            return base_cursor::reset();
+        }
+    };
+
     static constexpr const char* NAME = "log_stmt_stats";
     static constexpr const char* CREATE_STMT = R"(
 -- The log statements found by log2src (see :add-source-path) with the number
@@ -2165,6 +2202,11 @@ CREATE TABLE lnav_db.log_stmt_stats (
         auto& sm = get_map();
         auto& lss = lnav_data.ld_log_source;
 
+        if (lnav::fail_when_busy() && statements_busy(true)) {
+            // Opening a cursor asks for the rows too, but can't fail, so
+            // don't wait here; the cursor's reset() fails.
+            return;
+        }
         log_debug("BEGIN: refreshing log_stmt_stats");
         start_map();
         if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
@@ -2402,6 +2444,21 @@ struct log_stack_frames_vtab
     /** By location id, which is the rowid. */
     using iterator = std::map<location_id, row>::iterator;
 
+    struct cursor : tvt_iterator_cursor<log_stack_frames_vtab>::cursor {
+        using base_cursor = tvt_iterator_cursor<log_stack_frames_vtab>::cursor;
+
+        explicit cursor(sqlite3_vtab* vt) : base_cursor(vt) {}
+
+        int reset()
+        {
+            const auto rc = fail_if_busy(this->base.pVtab);
+            if (rc != SQLITE_OK) {
+                return rc;
+            }
+            return base_cursor::reset();
+        }
+    };
+
     static constexpr const char* NAME = "log_stack_frames";
     static constexpr const char* CREATE_STMT = R"(
 -- The locations in the stack traces of multi-line messages in the LOG view,
@@ -2484,6 +2541,11 @@ CREATE TABLE lnav_db.log_stack_frames (
         auto& sm = get_map();
         auto& lss = lnav_data.ld_log_source;
 
+        if (lnav::fail_when_busy() && statements_busy(true)) {
+            // Opening a cursor asks for the rows too, but can't fail, so
+            // don't wait here; the cursor's reset() fails.
+            return;
+        }
         log_debug("refreshing log_stack_frames");
         start_map();
         if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
@@ -2784,14 +2846,19 @@ CREATE TABLE lnav_db.log_stmt_fingerprints (
         size_t c_stmt{0};
         sqlite3_int64 c_rowid{0};
 
-        explicit cursor(sqlite3_vtab* vt)
-            : base({vt}), c_fps(lnav::stmt_stats::get_fingerprints(
-                              lnav::stmt_stats::fingerprint_group::all))
-        {
-        }
+        explicit cursor(sqlite3_vtab* vt) : base({vt}) {}
 
         int reset()
         {
+            if (!this->c_fps) {
+                // Not in the constructor, which can't fail.
+                const auto rc = fail_if_busy(this->base.pVtab);
+                if (rc != SQLITE_OK) {
+                    return rc;
+                }
+                this->c_fps = lnav::stmt_stats::get_fingerprints(
+                    lnav::stmt_stats::fingerprint_group::all);
+            }
             this->c_fingerprint = this->c_stmt = 0;
             this->c_rowid = 0;
             return SQLITE_OK;
@@ -2889,15 +2956,13 @@ rows_changed_from(logfile_sub_source& lss,
 }
 
 /**
- * Brings the map's rows of each statement (sm_rows) up to the LOG view's
- * rows, for schema_lines() and log_stmt_schema_rows().
+ * Maps the messages that came in since the last slice, if there are any.
  *
- * @return False if the map can't say which rows a statement's messages are
- *   on: not started, only the files without levels mapped, statements being
- *   found, or behind the logs.
+ * @return False if the map doesn't have every message: not started, only the
+ *   files without levels mapped, statements being found, or behind the logs.
  */
 static bool
-catch_up_schema_rows(logfile_sub_source& lss)
+catch_up_map(logfile_sub_source& lss)
 {
     auto& sm = get_map();
     // While only the files without levels are mapped, the rest would all
@@ -2922,11 +2987,64 @@ catch_up_schema_rows(logfile_sub_source& lss)
         lnav::stmt_stats::step(std::chrono::steady_clock::now()
                                + std::chrono::milliseconds(100));
         if (stmt_map::is_behind(lss)) {
-            log_debug("schema_lines: the statement map is behind");
+            log_debug("the statement map is behind");
             return false;
         }
     }
+    return true;
+}
 
+/**
+ * The error when the messages' statements can't be read without waiting, for
+ * a request that would rather fail (see lnav::fail_when_busy()): log2src is
+ * scanning the source, whose lock each message's lookup would wait for; or,
+ * with [whole_map], some messages aren't mapped yet, so finding a statement's
+ * would check every one, and a fingerprint would leave some out.  Needing the
+ * whole map starts it, or asking again would never help.
+ */
+static std::optional<lnav::console::user_message>
+statements_busy(bool whole_map)
+{
+#ifdef HAVE_RUST_DEPS
+    if (lnav_rs_ext::get_status().status == lnav_rs_ext::Status::working) {
+        return lnav::console::user_message::error("lnav is busy")
+            .with_reason(
+                "the source is being scanned (:add-source-path); the "
+                "messages' log statements are available once that's done")
+            .with_error_type(lnav::ERR_BUSY);
+    }
+#endif
+    if (!whole_map) {
+        return std::nullopt;
+    }
+    start_map();
+    if (lnav_data.ld_flags.is_set<lnav_flags::headless>()) {
+        // No main loop to map in slices, so asking again wouldn't help.
+        lnav::stmt_stats::step(std::chrono::steady_clock::time_point::max());
+    }
+    if (!catch_up_map(lnav_data.ld_log_source)) {
+        return lnav::console::user_message::error("lnav is busy")
+            .with_reason("the messages are still being mapped to log statements")
+            .with_error_type(lnav::ERR_BUSY);
+    }
+    return std::nullopt;
+}
+
+/**
+ * Brings the map's rows of each statement (sm_rows) up to the LOG view's
+ * rows, for schema_lines() and log_stmt_schema_rows().
+ *
+ * @return False if the map can't say which rows a statement's messages are
+ *   on; see catch_up_map().
+ */
+static bool
+catch_up_schema_rows(logfile_sub_source& lss)
+{
+    if (!catch_up_map(lss)) {
+        return false;
+    }
+
+    auto& sm = get_map();
     auto& sr = sm.sm_rows;
     const auto row_count = lss.text_line_count();
     const auto read_rows = vis_line_t(sr.sr_row_count);
@@ -3370,6 +3488,11 @@ CREATE TABLE lnav_db.log_stack_frame_rows (
                     return SQLITE_ERROR;
             }
 
+            const auto rc = fail_if_busy(this->base.pVtab);
+            if (rc != SQLITE_OK) {
+                return rc;
+            }
+
             auto snapshot = frame_rows(lnav_data.ld_log_source, this->c_query);
             const auto& rows = *snapshot;
 
@@ -3766,12 +3889,14 @@ CREATE TABLE lnav_db.log_stmt_schema_rows (
             // A part of a statement's rows would number them wrongly, so
             // say so instead, as all_logs scans for them then.
             if (!catch_up_schema_rows(lss)) {
-                lnav::set_pending_error_type(lnav::ERR_BUSY);
-                this->base.pVtab->zErrMsg = sqlite3_mprintf(
-                    "%s: the messages are still being mapped to log "
-                    "statements; find them in all_logs with log_stmt_schema "
-                    "until that's done",
-                    NAME);
+                set_vtable_errmsg(
+                    this->base.pVtab,
+                    lnav::console::user_message::error("lnav is busy")
+                        .with_reason("the messages are still being mapped to "
+                                     "log statements")
+                        .with_help("find them in all_logs with "
+                                   "log_stmt_schema until that's done")
+                        .with_error_type(lnav::ERR_BUSY));
                 return SQLITE_ERROR;
             }
 
@@ -4119,6 +4244,7 @@ static const auto REGISTER_SCHEMA_LINES = []() {
     all_logs_vtab::alv_schema_lines = schema_lines;
     all_logs_vtab::alv_line_stmt = line_stmt;
     all_logs_vtab::alv_scan_started = check_statements;
+    all_logs_vtab::alv_statements_busy = statements_busy;
     log_data_table::ldt_check_schema = check_schema;
     log_data_table::ldt_start_map = start_map;
     return true;
@@ -5006,6 +5132,20 @@ get_fingerprints(fingerprint_group group)
     }
     build_fingerprints(*cached, group);
     return cached;
+}
+
+bool
+fingerprint_lookup::is_busy(sqlite3_context* ctx) const
+{
+    if (this->fl_snapshot || !lnav::fail_when_busy()) {
+        return false;
+    }
+    const auto busy_um = statements_busy(true);
+    if (!busy_um) {
+        return false;
+    }
+    to_sqlite(ctx, busy_um.value());
+    return true;
 }
 
 string_fragment

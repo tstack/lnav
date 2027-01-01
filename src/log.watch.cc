@@ -106,7 +106,7 @@ struct expressions : public lnav_config_listener {
 
                 auto um = lnav::console::user_message::error(
                               "SQL expression is invalid")
-                              .with_reason(sqlite3_errmsg(lnav_db))
+                              .with_reason(sqlite3_errmsg_to_attr_line(lnav_db))
                               .with_snippet(snippet)
                               .move();
 
@@ -555,7 +555,7 @@ eval_impl(logfile& lf,
                 }
                 log_error("failed to execute watch expression: %s -- %s",
                           watch_pair.first.c_str(),
-                          sqlite3_errmsg(lnav_db));
+                          sqlite3_errmsg_to_string(lnav_db).c_str());
                 watch_pair.second.cwe_enabled = false;
                 continue;
             }

@@ -167,11 +167,12 @@ fn script_var_name(header: &str) -> Option<String> {
 }
 
 /// The `X-Lnav-` headers the server reads; `X-Lnav-Var-<name>` is matched by its prefix.
-const KNOWN_LNAV_HEADERS: [&str; 4] = [
+const KNOWN_LNAV_HEADERS: [&str; 5] = [
     "X-Lnav-Db-View",
     "X-Lnav-Allow-Effects",
     "X-Lnav-Request-Id",
     "X-Lnav-Timeout-Ms",
+    "X-Lnav-When-Busy",
 ];
 
 /// The shortest `X-Lnav-Request-Id`: an ID only has to be unique, but a short one, like `1`, is
@@ -258,6 +259,14 @@ fn check_lnav_headers(request: &Request) -> Option<Response> {
                 format!("invalid value for X-Lnav-Db-View: {}", value),
                 "lnav would ignore the header",
                 "the only value is \"shared\"".to_string(),
+            ))
+        } else if name.eq_ignore_ascii_case("X-Lnav-When-Busy")
+            && !value.eq_ignore_ascii_case("fail")
+        {
+            Some((
+                format!("invalid value for X-Lnav-When-Busy: {}", value),
+                "lnav would ignore the header",
+                "the only value is \"fail\"".to_string(),
             ))
         } else if name.eq_ignore_ascii_case("X-Lnav-Timeout-Ms")
             && !value.parse::<u32>().is_ok_and(|ms| ms > 0)

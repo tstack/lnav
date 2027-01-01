@@ -175,7 +175,15 @@ sqlite3_value_fragment(sqlite3_value* val)
     return string_fragment::from_bytes(ptr, len);
 }
 
+/**
+ * The connection's last error, for showing as the reason for a failure.  An
+ * error that an lnav function or table raised as a user_message, which
+ * sqlite3_errmsg() has as JSON, is rendered as its text.
+ */
 attr_line_t sqlite3_errmsg_to_attr_line(sqlite3* db);
+
+/** Like sqlite3_errmsg_to_attr_line(), on one line, for a log or status. */
+std::string sqlite3_errmsg_to_string(sqlite3* db);
 
 attr_line_t annotate_sql_with_error(sqlite3* db,
                                     const char* sql,

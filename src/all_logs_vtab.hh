@@ -82,6 +82,9 @@ public:
 
     bool knows_lines_for(int col) const override;
 
+    std::optional<lnav::console::user_message> busy_error(
+        const log_cursor::extract_context& ec, bool by_value) const override;
+
     /** Has the statement map check its statements for the scan (alv_scan_started). */
     void filter(log_cursor& lc, logfile_sub_source& lss) override;
 
@@ -109,6 +112,15 @@ public:
      */
     using scan_started_t = void (*)();
     static scan_started_t alv_scan_started;
+
+    /**
+     * The error for reading the messages' statements when that would wait for
+     * a source scan or, with [whole_map], for every message to be mapped;
+     * nullopt when it wouldn't.  Set by the lnav binary.
+     */
+    using statements_busy_t
+        = std::optional<lnav::console::user_message> (*)(bool whole_map);
+    static statements_busy_t alv_statements_busy;
 
     /**
      * What the statement map found for a message: a log_stmt_schema, from a
@@ -380,6 +392,10 @@ public:
                           logfile_sub_source& lss,
                           std::vector<vis_line_t>& lines_out,
                           std::vector<std::string>& unknown_out) const;
+
+    /** Like log_vtab_impl::busy_error(), for the log_stmt_* columns. */
+    std::optional<lnav::console::user_message> busy_error(
+        const log_cursor::extract_context& ec, bool by_value) const;
 
     /** For a table's filter(): see all_logs_vtab::alv_scan_started. */
     static void scan_started();

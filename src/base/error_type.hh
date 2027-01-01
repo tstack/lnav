@@ -101,14 +101,25 @@ extern const error_type_t ERR_FILE_NOT_FOUND;
 extern const error_type_t ERR_BUSY;
 
 /**
- * Errors raised inside of SQLite, like by an SQL function, only reach the
- * statement as text.  The code raising one marks it here, and the code that
- * turns the statement's failure into a user_message takes it.
+ * While alive, SQL on this thread that would wait for lnav's work in the
+ * background, or give a partial or slow answer until it's done, fails with
+ * ERR_BUSY instead: for an external-access request with an
+ * "X-Lnav-When-Busy: fail" header, whose client would rather ask again.
  */
-void set_pending_error_type(const error_type_t& et);
+class fail_when_busy_guard {
+public:
+    explicit fail_when_busy_guard(bool fail);
+    ~fail_when_busy_guard();
 
-/** The error type marked since the last call, if any, which is cleared. */
-const error_type_t* take_pending_error_type();
+    fail_when_busy_guard(const fail_when_busy_guard&) = delete;
+    fail_when_busy_guard& operator=(const fail_when_busy_guard&) = delete;
+
+private:
+    bool fwbg_prev;
+};
+
+/** Whether a fail_when_busy_guard is in effect on this thread. */
+bool fail_when_busy();
 
 }  // namespace lnav
 

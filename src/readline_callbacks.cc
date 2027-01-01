@@ -53,6 +53,7 @@
 #include "scn/scan.h"
 #include "service_tags.hh"
 #include "sql_help.hh"
+#include "sql_util.hh"
 #include "tailer/tailer.looper.hh"
 #include "view_helpers.examples.hh"
 #include "vtab_module.hh"
@@ -1390,7 +1391,8 @@ rl_search_internal(textinput_curses& rc, ln_mode_t mode, bool complete = false)
                                              stmt.out(),
                                              nullptr);
                 if (retcode != SQLITE_OK) {
-                    const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
+                    const auto errmsg
+                        = sqlite3_errmsg_to_string(lnav_data.ld_db.in());
 
                     lnav_data.ld_bottom_source.grep_error(
                         fmt::format(FMT_STRING("SQL error: {}"), errmsg));

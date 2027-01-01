@@ -29,7 +29,9 @@
  * @file sql_util.cc
  */
 
+#include <algorithm>
 #include <array>
+#include <optional>
 #include <regex>
 #include <vector>
 
@@ -1231,7 +1233,7 @@ sql_safe_ident(const string_fragment& ident)
 attr_line_t
 annotate_sql_with_error(sqlite3* db, const char* sql, const char* tail)
 {
-    const auto* errmsg = sqlite3_errmsg(db);
+    const auto errmsg = sqlite3_errmsg_to_string(db);
     attr_line_t retval;
     int erroff = -1;
 
@@ -1373,7 +1375,7 @@ sql_compile_script(sqlite3* db,
             auto sql_content = annotate_sql_with_error(db, script, tail);
             auto um = lnav::console::user_message::error(
                           "failed to compile SQL statement")
-                          .with_reason(errmsg.to_string())
+                          .with_reason(sqlite3_errmsg_to_attr_line(db))
                           .with_snippet(
                               lnav::console::snippet::from(
                                   intern_string::lookup(src_name), sql_content)
@@ -1698,22 +1700,53 @@ lnav::prql::compile(const std::string& src)
 #endif
 }
 
+/** The user_message in the connection's last error, if it has one. */
+static std::optional<lnav::console::user_message>
+sqlite3_errmsg_to_user_message(sqlite3* db)
+{
+    const auto* errmsg = sqlite3_errmsg(db);
+    if (!startswith(errmsg, sqlitepp::ERROR_PREFIX)) {
+        return std::nullopt;
+    }
+
+    auto from_res = lnav::from_json<lnav::console::user_message>(
+        &errmsg[strlen(sqlitepp::ERROR_PREFIX)]);
+    if (from_res.isErr()) {
+        log_error("unable to parse error message: %s", errmsg);
+        return from_res.unwrapErr()[0];
+    }
+
+    return from_res.unwrap();
+}
+
 attr_line_t
 sqlite3_errmsg_to_attr_line(sqlite3* db)
 {
-    const auto* errmsg = sqlite3_errmsg(db);
-    if (startswith(errmsg, sqlitepp::ERROR_PREFIX)) {
-        auto from_res = lnav::from_json<lnav::console::user_message>(
-            &errmsg[strlen(sqlitepp::ERROR_PREFIX)]);
-
-        if (from_res.isOk()) {
-            return from_res.unwrap().to_attr_line();
-        }
-
-        return from_res.unwrapErr()[0].um_message.get_string();
+    const auto um = sqlite3_errmsg_to_user_message(db);
+    if (!um) {
+        return attr_line_t(sqlite3_errmsg(db));
     }
 
-    return attr_line_t(errmsg);
+    return um->to_attr_line(lnav::console::user_message::render_flags::none)
+        .rtrim()
+        .move();
+}
+
+std::string
+sqlite3_errmsg_to_string(sqlite3* db)
+{
+    const auto um = sqlite3_errmsg_to_user_message(db);
+    if (!um) {
+        return sqlite3_errmsg(db);
+    }
+
+    auto retval = um->um_message.al_string;
+    if (!um->um_reason.empty()) {
+        retval.append(" -- ").append(um->um_reason.al_string);
+    }
+    std::replace(retval.begin(), retval.end(), '\n', ' ');
+
+    return retval;
 }
 
 static void

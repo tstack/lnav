@@ -1183,7 +1183,6 @@ com_mark_expr(exec_context& ec,
                                       nullptr);
 #endif
     if (retcode != SQLITE_OK) {
-        const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
         auto expr_al
             = attr_line_t(expr)
                   .with_attr_for_all(VC_ROLE.value(role_t::VCR_QUOTED_CODE))
@@ -1192,7 +1191,8 @@ com_mark_expr(exec_context& ec,
             expr_al, lnav::sql::dialect::sqlite, std::nullopt);
         auto um = lnav::console::user_message::error(
                       attr_line_t("invalid mark expression: ").append(expr_al))
-                      .with_reason(errmsg)
+                      .with_reason(
+                          sqlite3_errmsg_to_attr_line(lnav_data.ld_db.in()))
                       .with_snippets(ec.ec_source)
                       .move();
 
@@ -1631,7 +1631,6 @@ com_filter_expr(exec_context& ec,
                     help_effect_t::external, denial->ed_what, denial->ed_why));
             }
 
-            const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
             auto expr_al
                 = attr_line_t(expr)
                       .with_attr_for_all(VC_ROLE.value(role_t::VCR_QUOTED_CODE))
@@ -1641,7 +1640,8 @@ com_filter_expr(exec_context& ec,
             auto um = lnav::console::user_message::error(
                           attr_line_t("invalid filter expression: ")
                               .append(expr_al))
-                          .with_reason(errmsg)
+                          .with_reason(
+                              sqlite3_errmsg_to_attr_line(lnav_data.ld_db.in()))
                           .with_snippets(ec.ec_source)
                           .move();
 
@@ -2202,9 +2202,10 @@ com_summarize(exec_context& ec,
     retcode = sqlite3_prepare_v2(
         lnav_data.ld_db.in(), query.c_str(), -1, stmt.out(), nullptr);
     if (retcode != SQLITE_OK) {
-        const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
-
-        return ec.make_error("{}", errmsg);
+        return Err(sqlite3_error_to_user_message(lnav_data.ld_db.in(),
+                                                 attr_line_t())
+                       .with_snippets(ec.ec_source)
+                       .move());
     }
 
     switch (sqlite3_step(stmt.in())) {
@@ -2215,10 +2216,10 @@ com_summarize(exec_context& ec,
         case SQLITE_ROW:
             break;
         default: {
-            const char* errmsg;
-
-            errmsg = sqlite3_errmsg(lnav_data.ld_db);
-            return ec.make_error("{}", errmsg);
+            return Err(sqlite3_error_to_user_message(lnav_data.ld_db.in(),
+                                                     attr_line_t())
+                           .with_snippets(ec.ec_source)
+                           .move());
         } break;
     }
 
@@ -2315,9 +2316,10 @@ com_summarize(exec_context& ec,
         lnav_data.ld_db.in(), query.c_str(), -1, stmt.out(), nullptr);
 
     if (retcode != SQLITE_OK) {
-        const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
-
-        return ec.make_error("{}", errmsg);
+        return Err(sqlite3_error_to_user_message(lnav_data.ld_db.in(),
+                                                 attr_line_t())
+                       .with_snippets(ec.ec_source)
+                       .move());
     } else if (stmt == nullptr) {
         retval = "";
     } else {
@@ -2338,10 +2340,10 @@ com_summarize(exec_context& ec,
                     break;
 
                 default: {
-                    const char* errmsg;
-
-                    errmsg = sqlite3_errmsg(lnav_data.ld_db);
-                    return ec.make_error("{}", errmsg);
+                    return Err(sqlite3_error_to_user_message(lnav_data.ld_db.in(),
+                                                             attr_line_t())
+                                   .with_snippets(ec.ec_source)
+                                   .move());
                 }
             }
         }

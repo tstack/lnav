@@ -1201,7 +1201,8 @@ filter_sub_source::text_filter_row::ti_change(textview_curses* top_view,
 #endif
             if (retcode != SQLITE_OK) {
                 lnav_data.ld_filter_help_status_source.fss_error.set_value(
-                    "error: %s", sqlite3_errmsg(lnav_data.ld_db));
+                    "error: %s",
+                    sqlite3_errmsg_to_string(lnav_data.ld_db.in()).c_str());
             } else {
                 auto set_res = lnav_data.ld_log_source.set_preview_sql_filter(
                     stmt.release());
@@ -1435,7 +1436,8 @@ filter_sub_source::text_filter_row::ti_perform(textview_curses* top_view,
                     auto um
                         = lnav::console::user_message::error(
                               "invalid SQL expression")
-                              .with_reason(sqlite3_errmsg(lnav_data.ld_db.in()))
+                              .with_reason(sqlite3_errmsg_to_attr_line(
+                                  lnav_data.ld_db.in()))
                               .with_snippet(lnav::console::snippet::from(
                                   INPUT_SRC, sqlerr));
                     lnav_data.ld_exec_context.ec_msg_callback_stack.back()(um);

@@ -5154,7 +5154,7 @@ detect_mime_type(const std::filesystem::path& filename, string_fragment header)
                         "%s:%s -- %s",
                         elf->get_name().get(),
                         hpair.first.c_str(),
-                        sqlite3_errmsg(in->e_db));
+                        sqlite3_errmsg_to_string(in->e_db.in()).c_str());
                     he.che_enabled = false;
                     continue;
                 }
@@ -6252,7 +6252,8 @@ external_log_format::build(std::vector<lnav::console::user_message>& errors)
 
                 auto um = lnav::console::user_message::error(
                               "SQL expression is invalid")
-                              .with_reason(sqlite3_errmsg(hexprs->e_db.in()))
+                              .with_reason(sqlite3_errmsg_to_attr_line(
+                                  hexprs->e_db.in()))
                               .with_snippet(snippet)
                               .move();
 

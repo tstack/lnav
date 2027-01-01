@@ -35,6 +35,7 @@
 #include "lnav.commands.hh"
 #include "lnav.hh"
 #include "readline_highlighters.hh"
+#include "sql_util.hh"
 #include "timeline_source.hh"
 
 static Result<std::string, lnav::console::user_message>
@@ -391,11 +392,11 @@ com_timeline_metric_sql(exec_context& ec,
                       .move();
     readline_sql_highlighter(sql_al, lnav::sql::dialect::sqlite, std::nullopt);
     if (prep_rc != SQLITE_OK) {
-        const auto* errmsg = sqlite3_errmsg(lnav_data.ld_db.in());
         return Err(
             lnav::console::user_message::error(
                 attr_line_t("invalid timeline metric query: ").append(sql_al))
-                .with_reason(errmsg)
+                .with_reason(
+                    sqlite3_errmsg_to_attr_line(lnav_data.ld_db.in()))
                 .with_snippets(ec.ec_source));
     }
     bool has_log_time = false;

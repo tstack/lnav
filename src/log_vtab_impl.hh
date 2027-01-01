@@ -44,6 +44,7 @@
 #include <sqlite3.h>
 
 #include "ArenaAlloc/arenaalloc.h"
+#include "base/lnav.console.hh"
 #include "base/log_level_enum.hh"
 #include "base/progress.hh"
 #include "base/simple_bloom_set.hh"
@@ -474,6 +475,18 @@ public:
     virtual bool knows_lines_for(int col) const { return false; }
 
     /**
+     * The error for a scan that uses the columns and would have to wait for
+     * lnav's work in the background, or nullopt to go ahead.  Only asked while
+     * lnav::fail_when_busy().  [by_value] is whether the scan looks up the
+     * rows for a value of a column that knows_lines_for() is true for.
+     */
+    virtual std::optional<lnav::console::user_message> busy_error(
+        const log_cursor::extract_context& ec, bool by_value) const
+    {
+        return std::nullopt;
+    }
+
+    /**
      * Sets the column's value for the message at the line, if the table
      * knows it without reading the message, and says whether it did.  Asked
      * only when the message hasn't been read for the row.
@@ -577,6 +590,9 @@ public:
                           std::vector<std::string>& unknown_out) override;
 
     bool knows_lines_for(int col) const override;
+
+    std::optional<lnav::console::user_message> busy_error(
+        const log_cursor::extract_context& ec, bool by_value) const override;
 
     bool cached_column(int col,
                        logfile* lf,

@@ -598,6 +598,12 @@ c_col_0,count_col_0
 /auto/opt,1
 EOF
 
+# An error raised by an lnav function is a user_message that goes through
+# SQLite as JSON, so the commands that run SQL have to turn it back into one.
+run_cap_test ${lnav_test} -n \
+    -c ":summarize raise_error('oops!','because')" \
+    ${test_dir}/logfile_syslog.1
+
 
 run_cap_test ${lnav_test} -n \
     -c ";update access_log set log_mark = 1 where sc_bytes > 60000" \

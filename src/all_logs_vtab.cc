@@ -48,6 +48,7 @@ static auto intern_lifetime = intern_string::get_table_lifetime();
 all_logs_vtab::schema_lines_t all_logs_vtab::alv_schema_lines = nullptr;
 all_logs_vtab::line_stmt_t all_logs_vtab::alv_line_stmt = nullptr;
 all_logs_vtab::scan_started_t all_logs_vtab::alv_scan_started = nullptr;
+all_logs_vtab::statements_busy_t all_logs_vtab::alv_statements_busy = nullptr;
 
 void
 all_logs_vtab::filter(log_cursor& lc, logfile_sub_source& lss)
@@ -70,6 +71,13 @@ bool
 all_logs_vtab::knows_lines_for(int col) const
 {
     return this->alv_stmt_columns->knows_lines_for(col);
+}
+
+std::optional<lnav::console::user_message>
+all_logs_vtab::busy_error(const log_cursor::extract_context& ec,
+                          bool by_value) const
+{
+    return this->alv_stmt_columns->busy_error(ec, by_value);
 }
 
 bool
@@ -658,6 +666,21 @@ log_stmt_columns::knows_lines_for(int col) const
 {
     return all_logs_vtab::alv_schema_lines != nullptr
         && col == this->table_col(this->lsc_stmt_schema_meta);
+}
+
+std::optional<lnav::console::user_message>
+log_stmt_columns::busy_error(const log_cursor::extract_context& ec,
+                             bool by_value) const
+{
+    if (all_logs_vtab::alv_statements_busy == nullptr
+        || !ec.are_columns_used(this->lsc_stmt_format_meta,
+                                this->lsc_stmt_schema_meta,
+                                this->lsc_stmt_values_meta,
+                                this->lsc_stmt_src_meta))
+    {
+        return std::nullopt;
+    }
+    return all_logs_vtab::alv_statements_busy(by_value);
 }
 
 void

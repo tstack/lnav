@@ -1407,9 +1407,9 @@ CREATE TABLE lnav_db.lnav_view_filters (
                                                   nullptr);
 #endif
                 if (retcode != SQLITE_OK) {
-                    const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
-
-                    throw sqlite_func_error("Invalid SQL: {}", errmsg);
+                    throw sqlite_func_error(
+                        "Invalid SQL: {}",
+                        sqlite3_errmsg_to_string(lnav_data.ld_db.in()));
                 }
                 auto set_res = lnav_data.ld_log_source.set_sql_filter(
                     clause, stmt.release());
@@ -1554,9 +1554,9 @@ CREATE TABLE lnav_db.lnav_view_filters (
                                               nullptr);
 #endif
             if (retcode != SQLITE_OK) {
-                const char* errmsg = sqlite3_errmsg(lnav_data.ld_db);
-
-                throw sqlite_func_error("Invalid SQL: {}", errmsg);
+                throw sqlite_func_error(
+                    "Invalid SQL: {}",
+                    sqlite3_errmsg_to_string(lnav_data.ld_db.in()));
             }
             auto set_res = lnav_data.ld_log_source.set_sql_filter(
                 clause, stmt.release());

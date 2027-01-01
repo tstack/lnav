@@ -388,9 +388,10 @@ sql_cmd_read(exec_context& ec,
                 lnav_db.in(), start, -1, stmt.out(), &tail);
 
             if (rc != SQLITE_OK) {
-                const char* errmsg = sqlite3_errmsg(lnav_db.in());
-
-                return ec.make_error("{}", errmsg);
+                return Err(
+                    sqlite3_error_to_user_message(lnav_db.in(), attr_line_t())
+                        .with_snippets(ec.ec_source)
+                        .move());
             }
 
             if (stmt.in() != nullptr) {

@@ -65,18 +65,22 @@ error_type_t::find_type(const string_fragment& name)
     return std::nullopt;
 }
 
-static thread_local const error_type_t* tl_pending_error_type = nullptr;
+static thread_local bool tl_fail_when_busy = false;
 
-void
-set_pending_error_type(const error_type_t& et)
+fail_when_busy_guard::fail_when_busy_guard(bool fail)
+    : fwbg_prev(std::exchange(tl_fail_when_busy, fail))
 {
-    tl_pending_error_type = &et;
 }
 
-const error_type_t*
-take_pending_error_type()
+fail_when_busy_guard::~fail_when_busy_guard()
 {
-    return std::exchange(tl_pending_error_type, nullptr);
+    tl_fail_when_busy = this->fwbg_prev;
+}
+
+bool
+fail_when_busy()
+{
+    return tl_fail_when_busy;
 }
 
 }  // namespace lnav

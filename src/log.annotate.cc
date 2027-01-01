@@ -42,6 +42,7 @@
 #include "log_data_helper.hh"
 #include "md4cpp.hh"
 #include "readline_highlighters.hh"
+#include "sql_util.hh"
 #include "yajlpp/yajlpp.hh"
 
 namespace lnav::log::annotate {
@@ -104,7 +105,7 @@ struct expressions : lnav_config_listener {
 
                 auto um = lnav::console::user_message::error(
                               "SQL expression is invalid")
-                              .with_reason(sqlite3_errmsg(lnav_db))
+                              .with_reason(sqlite3_errmsg_to_attr_line(lnav_db))
                               .with_snippet(snippet)
                               .move();
 

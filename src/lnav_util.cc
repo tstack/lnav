@@ -37,6 +37,7 @@
 #include <sys/stat.h>
 
 #include "base/ansi_scrubber.hh"
+#include "base/error_type.hh"
 #include "base/injector.bind.hh"
 #include "base/isc.hh"
 #include "base/itertools.hh"
@@ -233,6 +234,10 @@ to_json(const lnav::console::user_message& um)
         }
         root_map.gen("help");
         to_json(gen, um.um_help);
+        if (um.um_error_type != nullptr) {
+            root_map.gen("error_type");
+            root_map.gen(um.um_error_type->get_name());
+        }
     }
 
     return gen.to_string_fragment().to_string();
@@ -321,6 +326,24 @@ static constexpr json_path_handler_base::enum_value_t LEVEL_ENUM[] = {
     json_path_handler_base::ENUM_TERMINATOR,
 };
 
+static int
+read_error_type(yajlpp_parse_context* ypc,
+                const unsigned char* str,
+                size_t len,
+                yajl_string_props_t*)
+{
+    auto* um = (console::user_message*) ypc->ypc_obj_stack.top();
+    const auto name = string_fragment::from_bytes(str, len);
+    const auto et = error_type_t::find_type(name);
+
+    if (et) {
+        um->with_error_type(*et.value());
+    } else {
+        log_error("unknown error type: %.*s", name.length(), name.data());
+    }
+    return 1;
+}
+
 static const typed_json_path_container<console::user_message>
     user_message_handlers = {
         yajlpp::property_handler("level")
@@ -341,6 +364,7 @@ static const typed_json_path_container<console::user_message>
         yajlpp::property_handler("help")
             .for_child(&console::user_message::um_help)
             .with_children(attr_line_handlers),
+        yajlpp::property_handler("error_type").add_cb(read_error_type),
 };
 
 template<>

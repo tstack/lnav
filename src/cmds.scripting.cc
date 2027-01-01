@@ -45,6 +45,7 @@
 #include "apps.cfg.hh"
 #include "apps.hh"
 #include "attr_line.html.hh"
+#include "base/error_type.hh"
 #include "base/itertools.hh"
 #include "base/itertools.similar.hh"
 #include "base/lnav.console.hh"
@@ -969,6 +970,8 @@ struct external_request_headers {
     std::optional<std::string> erh_db_view;
     /** A comma- or space-separated list of the effects the script may have. */
     std::optional<std::string> erh_allow_effects;
+    /** "fail" to fail with ERR_BUSY instead of waiting for background work. */
+    std::optional<std::string> erh_when_busy;
     /** The client's name for the request, for POST /api/cancel. */
     std::optional<std::string> erh_request_id;
     /**
@@ -995,6 +998,12 @@ struct external_request_headers {
     {
         return this->erh_db_view
             && strcasecmp(this->erh_db_view->c_str(), "shared") == 0;
+    }
+
+    bool wants_busy_failure() const
+    {
+        return this->erh_when_busy
+            && strcasecmp(this->erh_when_busy->c_str(), "fail") == 0;
     }
 
     /**
@@ -1033,6 +1042,8 @@ const typed_json_path_container<external_request_headers>
             .for_field(&external_request_headers::erh_db_view),
         yajlpp::property_handler("x-lnav-allow-effects")
             .for_field(&external_request_headers::erh_allow_effects),
+        yajlpp::property_handler("x-lnav-when-busy")
+            .for_field(&external_request_headers::erh_when_busy),
         yajlpp::property_handler("x-lnav-request-id")
             .for_field(&external_request_headers::erh_request_id),
         yajlpp::property_handler("x-lnav-timeout-ms")
@@ -1199,6 +1210,7 @@ execute_external_command(::rust::String rs_src,
     }
     auto req_hdrs = hdrs_res.unwrap();
     auto shared_db = req_hdrs.wants_shared_db_view();
+    auto fail_when_busy = req_hdrs.wants_busy_failure();
     auto effects_res = req_hdrs.allowed_effects();
     if (effects_res.isErr()) {
         set_request_error(*retval,
@@ -1275,6 +1287,7 @@ execute_external_command(::rust::String rs_src,
          hdrs,
          vars,
          shared_db,
+         fail_when_busy,
          allowed_effects,
          &retval,
          req,
@@ -1374,6 +1387,7 @@ execute_external_command(::rust::String rs_src,
                           (unsigned long long) allowed_effects->bs_data);
                 aeg.emplace(ec, allowed_effects.value());
             }
+            auto fwbg = lnav::fail_when_busy_guard{fail_when_busy};
             // A command's SQL results go to a DB source of its own, so a
             // client's queries don't replace what the user has in the DB
             // view.  A request can ask for the regular DB view instead, for

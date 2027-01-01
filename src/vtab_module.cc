@@ -82,6 +82,7 @@ to_sqlite(sqlite3_context* ctx, const lnav::console::user_message& um)
 void
 set_vtable_errmsg(sqlite3_vtab* vtab, const lnav::console::user_message& um)
 {
+    sqlite3_free(vtab->zErrMsg);
     vtab->zErrMsg = sqlite3_mprintf(
         "%s%s", sqlitepp::ERROR_PREFIX, lnav::to_json(um).c_str());
 }

@@ -154,6 +154,28 @@ The following routes are available:
   :code:`script-cancelled` error and a 409.  A request whose ID is the same
   as one that is still waiting or running fails with a 400.
 
+  Some queries need work that lnav does in the background: the
+  :code:`log_stmt_*` columns wait for a scan of the source paths to finish,
+  and keep the scripts after them waiting too.  A client that would rather ask
+  again later can send an :code:`X-Lnav-When-Busy: fail` header.  The request
+  then fails with a :code:`busy` error and a 503, whose reason says what lnav
+  is doing, when its SQL:
+
+  * reads a :code:`log_stmt_*` column while the source is being scanned; or
+  * finds messages by their :code:`log_stmt_schema`, or reads a
+    :code:`stmt_fingerprint` or the :code:`log_stmt_fingerprints`,
+    :code:`log_stmt_stats`, :code:`log_stack_frames`, or
+    :code:`log_stack_frame_rows()` tables, before every message has been
+    mapped to its log statement and stack frames.  Without the
+    header, the first checks every message, and the others leave out the
+    messages that aren't mapped yet.
+
+  The commands before the one that failed have already run.  Looking up the
+  source itself, with :code:`source_log_stmt()` or
+  :code:`source_find_file()`, fails this way during a scan with or without the
+  header, and so does :code:`log_stmt_schema_rows()` before every message has
+  been mapped.  The poll's :code:`background_tasks` say when the work is done.
+
   SQL is stopped while it runs, within a few milliseconds; other commands
   are stopped before the next one starts.  A single SQL function that takes
   a long time on its own is stopped when it returns.  As with any failed
@@ -368,8 +390,9 @@ The following routes are available:
   values; list all of the effects in a single :code:`X-Lnav-Allow-Effects`
   header instead.  The headers lnav reads are
   :code:`X-Lnav-Var-<name>`, :code:`X-Lnav-Db-View`,
-  :code:`X-Lnav-Allow-Effects`, :code:`X-Lnav-Request-Id`, and
-  :code:`X-Lnav-Timeout-Ms`, matched without regard to case.
+  :code:`X-Lnav-Allow-Effects`, :code:`X-Lnav-Request-Id`,
+  :code:`X-Lnav-Timeout-Ms`, and :code:`X-Lnav-When-Busy`, matched without
+  regard to case.
 
 Apps
 ----
