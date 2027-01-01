@@ -63,6 +63,41 @@ PIPER_URL=$(env NO_COLOR=1 ${lnav_test} -m -q piper list | tail -1 | sed -r -e '
 
 run_cap_test ${lnav_test} -n $PIPER_URL
 
+# The original lines are printed, even ones the log format would change or skip.
+printf 'junk\n{"time":"2026-12-31T10:00:02Z","msg":"two"}\n\n  \033[31mred\033[0m; x\r\nend\n' > piper-in.txt
+PIPER_PATH=$(cat piper-in.txt | ${lnav_test} -n -c ";SELECT details ->> '\$.\"actual-path\"' FROM lnav_file" -c ':write-raw-to -')
+${lnav_test} -m piper cat "${PIPER_PATH}" > piper-out.txt
+if ! cmp piper-in.txt piper-out.txt; then
+    echo "piper cat does not print what was piped in"
+    exit 1
+fi
+
+run_cap_test ${lnav_test} -m piper cat ${test_dir}/logfile_syslog.0
+
+if ${lnav_test} -m piper cat "${PIPER_PATH}" >&- 2> /dev/null; then
+    echo "piper cat does not report a failure to write"
+    exit 1
+fi
+
+# It is not an error for the reader to stop early.
+awk 'BEGIN { for (i = 0; i < 50000; i++) print "line", i }' > piper-many.txt
+PIPER_PATH=$(cat piper-many.txt | ${lnav_test} -n -c ";SELECT details ->> '\$.\"actual-path\"' FROM lnav_file" -c ':write-raw-to -')
+${lnav_test} -m piper cat "${PIPER_PATH}" 2> piper-head.err | head -1 > /dev/null
+if test -s piper-head.err; then
+    echo "piper cat complains when the reader stops early"
+    cat piper-head.err
+    exit 1
+fi
+
+# Binary data is stored without a header or line times.
+printf 'a\377\376\200b\nhello\n' > piper-bin.in
+PIPER_PATH=$(cat piper-bin.in | ${lnav_test} -n -c ";SELECT details ->> '\$.\"actual-path\"' FROM lnav_file" -c ':write-raw-to -')
+${lnav_test} -m piper cat "${PIPER_PATH}" > piper-bin.out
+if ! cmp piper-bin.in piper-bin.out; then
+    echo "piper cat does not print the binary data that was piped in"
+    exit 1
+fi
+
 run_cap_test ${lnav_test} -n $PIPER_URL \
     -c ";SELECT filepath, descriptor, mimetype, jget(content, '/ctime') as ctime, jget(content, '/cwd') as cwd FROM lnav_file_metadata" \
     -c ':write-json-to -'

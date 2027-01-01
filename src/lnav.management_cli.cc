@@ -50,6 +50,7 @@
 #include "file_split.hh"
 #include "fmt/chrono.h"
 #include "fmt/format.h"
+#include "line_buffer.hh"
 #include "lnav.hh"
 #include "lnav_config.hh"
 #include "log_format.hh"
@@ -1326,6 +1327,7 @@ struct subcmd_piper_t {
 
     CLI::App* sp_app{nullptr};
     action_t sp_action;
+    std::string sp_path;
 
     subcmd_piper_t& set_action(action_t act)
     {
@@ -1347,6 +1349,115 @@ struct subcmd_piper_t {
                   .move();
 
         return {std::move(um)};
+    }
+
+    /**
+     * @return True if the path is for a capture of binary data, which is
+     *   stored as-is with the header in a separate file.
+     */
+    static bool is_binary_capture(const std::filesystem::path& path)
+    {
+        std::error_code ec;
+
+        return path.filename() == "out.0"
+            && std::filesystem::is_regular_file(path.parent_path() / ".header",
+                                                ec);
+    }
+
+    /**
+     * Print the lines of a capture file as they were read from the pipe,
+     * without the header and the time of each line that are stored with them.
+     * Captures of binary data are copied as-is.
+     */
+    static perform_result_t cat_action(const subcmd_piper_t& sp)
+    {
+        auto make_error = [&sp](const std::string& reason) {
+            return perform_result_t{
+                console::user_message::error(
+                    attr_line_t("unable to read piper capture: ")
+                        .append(lnav::roles::file(sp.sp_path)))
+                    .with_reason(reason)
+                    .move(),
+            };
+        };
+
+        auto make_write_error = [&make_error]() {
+            // The reader has seen enough, when piped to head for example.
+            if (errno == EPIPE) {
+                return perform_result_t{};
+            }
+            return make_error(fmt::format(FMT_STRING("unable to write: {}"),
+                                          lnav::from_errno().message()));
+        };
+
+        auto open_res = lnav::filesystem::open_file(sp.sp_path, O_RDONLY);
+        if (open_res.isErr()) {
+            return make_error(open_res.unwrapErr());
+        }
+
+        auto fd = open_res.unwrap();
+        if (is_binary_capture(sp.sp_path)) {
+            char buffer[32 * 1024];
+
+            while (true) {
+                auto rc = read(fd, buffer, sizeof(buffer));
+                if (rc < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    return make_error(lnav::from_errno().message());
+                }
+                if (rc == 0) {
+                    break;
+                }
+                if (fwrite(buffer, 1, rc, stdout) != (size_t) rc) {
+                    return make_write_error();
+                }
+            }
+            if (fflush(stdout) != 0) {
+                return make_write_error();
+            }
+            return {};
+        }
+
+        try {
+            line_buffer lb;
+            lb.set_fd(fd);
+            if (!lb.is_piper()) {
+                return make_error("the file is not a piper capture");
+            }
+
+            file_range last_range;
+            while (true) {
+                auto load_res = lb.load_next_line(last_range);
+                if (load_res.isErr()) {
+                    return make_error(load_res.unwrapErr());
+                }
+                auto li = load_res.unwrap();
+                if (li.li_file_range.empty()) {
+                    break;
+                }
+                auto read_res = lb.read_range(li.li_file_range);
+                if (read_res.isErr()) {
+                    return make_error(read_res.unwrapErr());
+                }
+                auto sbr = read_res.unwrap();
+                if (fwrite(sbr.get_data(), 1, sbr.length(), stdout)
+                    != sbr.length())
+                {
+                    return make_write_error();
+                }
+                last_range = li.li_file_range;
+            }
+        } catch (const line_buffer::error& e) {
+            return make_error(strerror(e.e_err));
+        }
+
+        if (fflush(stdout) != 0) {
+            return make_write_error();
+        }
+
+        return {};
     }
 
     static perform_result_t list_action(const subcmd_piper_t&)
@@ -2214,6 +2325,15 @@ describe_cli(CLI::App& app, int argc, char* argv[])
             ->add_subcommand("list", "print the available piper captures")
             ->callback(
                 [&]() { piper_args.set_action(subcmd_piper_t::list_action); });
+
+        auto* subcmd_piper_cat = subcmd_piper->add_subcommand(
+            "cat", "print the original lines in a capture file");
+        subcmd_piper_cat
+            ->add_option(
+                "path", piper_args.sp_path, "the path to the capture file")
+            ->required();
+        subcmd_piper_cat->callback(
+            [&]() { piper_args.set_action(subcmd_piper_t::cat_action); });
 
         subcmd_piper->add_subcommand("clean", "remove all piper captures")
             ->callback(

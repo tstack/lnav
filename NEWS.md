@@ -282,6 +282,9 @@ Features:
 * Added a `format_type` column to the `lnav_file` table with
   the type of file the log format is for: `text`, `json`, or
   `tabular`.
+* Added the `lnav -m piper cat <path>` management command to
+  print the original contents of a file that stores data that
+  was piped into lnav.
 
 Metrics Support:
 

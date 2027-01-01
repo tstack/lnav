@@ -202,6 +202,13 @@ Subcommands
    (the default), the contents of each discovery file as a line of JSON, or
    just the URL.  The exit status is non-zero if no instances matched.
 
+.. option:: piper cat <path>
+
+   Print the original lines in a file that stores data that was piped into
+   **lnav**.  The paths of these files are in the :code:`actual-path` property
+   of the :code:`details` column in the :code:`lnav_file` table.  Binary data
+   is printed as it was stored.
+
 .. option:: piper clean
 
    Remove all of the files that stored data that was piped into **lnav**
