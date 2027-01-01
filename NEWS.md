@@ -734,6 +734,8 @@ Bug Fixes:
   and stopped the other files from being processed.  These
   files are now skipped with a note on stderr, which can be
   suppressed with `-q`.
+* Fixed a crash when a file was opened with a `--since`
+  cutoff and a filter was already set.
 
 
 ## lnav v0.14.1

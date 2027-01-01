@@ -3364,6 +3364,11 @@ logfile::rebuild_index(std::optional<ui_clock::time_point> deadline)
         {
             switch (this->build_content_map()) {
                 case index_change::reorder:
+                    // The index was dropped, so the state the observer kept
+                    // for those lines doesn't apply to the ones read next.
+                    if (this->lf_logline_observer != nullptr) {
+                        this->lf_logline_observer->logline_clear(*this);
+                    }
                     retval.rr_change = index_change::reorder;
                     break;
                 default:

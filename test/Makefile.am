@@ -769,6 +769,7 @@ DISTCLEANFILES = \
 	exported-format-tags-session.0.lnav \
 	exported-nicknames.0.lnav \
 	breakpoint-src.log \
+	cmds-since.log \
 	fingerprint-java.log \
 	hide-stmt-orig.java \
 	hide-stmt-moved.java \
