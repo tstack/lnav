@@ -72,3 +72,12 @@ run_cap_test ${lnav_test} -nN \
 
 run_cap_test ${lnav_test} -nN \
     -c ":config /tuning/archive-manager/"
+
+# an unset HOME should not write config files to the current directory
+rm -rf no-home-cwd no-home-tmp
+mkdir no-home-cwd no-home-tmp
+lnav_abs=`readlink -f "${lnav_test}"`
+run_test bash -c 'cd no-home-cwd && env -u HOME -u XDG_CONFIG_HOME -u LNAV_HOME_DIR -u LNAV_TEST_FILE_BASE TMPDIR="$1/no-home-tmp" "$2" -n -c ";SELECT 1" -c ":write-csv-to -"' _ "${PWD}" "${lnav_abs}"
+run_test find no-home-cwd -mindepth 1 -print
+check_output "HOME unset should not write config files to the current directory" </dev/null
+rm -rf no-home-cwd no-home-tmp
