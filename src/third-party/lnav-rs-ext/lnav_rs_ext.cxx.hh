@@ -971,6 +971,7 @@ namespace lnav_rs_ext {
   struct FindLogOptions;
   struct StatementSrc;
   struct FindLogResultJson;
+  struct ScriptVar;
   struct VarPair;
   struct SourceDetails;
   struct FindLogResult;
@@ -1144,6 +1145,19 @@ struct FindLogResultJson final {
   using IsRelocatable = ::std::true_type;
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
+
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
+// A variable for a script from outside of lnav.
+struct ScriptVar final {
+  ::rust::String name;
+  ::rust::String value;
+  // The value is in Base64, as headers have it.
+  bool base64 CXX_DEFAULT_VALUE(false);
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
 
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$VarPair
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$VarPair

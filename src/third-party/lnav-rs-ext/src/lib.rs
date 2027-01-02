@@ -257,6 +257,14 @@ mod ffi {
         pub from_reading: bool,
     }
 
+    /// A variable for a script from outside of lnav.
+    struct ScriptVar {
+        pub name: String,
+        pub value: String,
+        /// The value is in Base64, as headers have it.
+        pub base64: bool,
+    }
+
     struct VarPair {
         pub expr: String,
         pub value: String,
@@ -535,7 +543,7 @@ mod ffi {
             src: String,
             cmd: String,
             hdrs: String,
-            vars: Vec<VarPair>,
+            vars: Vec<ScriptVar>,
         ) -> ExecResult;
 
         /// Cancels the request with this `X-Lnav-Request-Id`, and says what it was

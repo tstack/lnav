@@ -72,7 +72,7 @@ to_rust_str(const std::optional<string_fragment>& sf)
 struct ExecResult;
 struct PollInput;
 struct ViewStates;
-struct VarPair;
+struct ScriptVar;
 struct PollResult;
 enum class LnavLogLevel : std::uint8_t;
 
@@ -83,7 +83,7 @@ enum class LnavLogLevel : std::uint8_t;
 ExecResult execute_external_command(::rust::String,
                                     ::rust::String,
                                     ::rust::String hdrs,
-                                    ::rust::Vec<VarPair> vars);
+                                    ::rust::Vec<ScriptVar> vars);
 
 /**
  * Cancels the external-access request with the given X-Lnav-Request-Id, and

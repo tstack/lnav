@@ -1012,3 +1012,170 @@ n
 alive
  200
 EOF
+
+# A browser's login.  The opener writes down the URL that lnav would open in a browser.
+mkdir -p "${HOME}/.lnav/configs/ext-access-opener"
+cat > ext_access_opener.sh <<EOF
+#! /bin/sh
+printf '%s\n' "\$1" > "${PWD}/ext_access_login.tmp"
+mv "${PWD}/ext_access_login.tmp" "${PWD}/ext_access_login.url"
+EOF
+chmod +x ext_access_opener.sh
+cat > "${HOME}/.lnav/configs/ext-access-opener/config.json" <<EOF
+{
+    "tuning": {
+        "external-opener": {
+            "impls": {
+                "0-test": { "test": "true", "command": "${PWD}/ext_access_opener.sh" }
+            }
+        }
+    }
+}
+EOF
+rm -f ext_access_login.url ext_access_login.out
+start_lnav
+curl -s -o /dev/null \
+    -H "${api_key_header}" \
+    -H "Content-Type: text/x-lnav-script" \
+    --data-binary $':external-access-login\n' \
+    "${url}/api/exec"
+for lpc in $(seq 1 40); do
+    if test -f ext_access_login.url; then
+        break
+    fi
+    sleep 0.05
+done
+login_url=$(cat ext_access_login.url)
+port="${url##*:}"
+port="${port%%/*}"
+curl -s -D ext_access_login.headers -o /dev/null "${login_url}"
+session=$(sed -n -E 's/^Set-Cookie: [^=]*=([^;]*).*$/\1/ip' ext_access_login.headers | tr -d '\r')
+
+# Requests a page with the given cookies and appends the status to ext_access_login.out.
+get_with_cookies() {
+    echo "--- $1" >> ext_access_login.out
+    curl -s -o /dev/null -w '%{http_code}\n' \
+        -H "Cookie: $2" \
+        "${url}/assets/css/theme.css" >> ext_access_login.out
+}
+
+grep -i '^Set-Cookie:' ext_access_login.headers | tr -d '\r' \
+    | sed -e "s/${session}/SESSION/" -e "s/_${port}=/_PORT=/" > ext_access_login.out
+get_with_cookies "the session" "lnav_session_id_${port}=${session}"
+# another lnav's cookie, which the browser sends to this one too
+get_with_cookies "beside another port's" "lnav_session_id_1=other; lnav_session_id_${port}=${session}"
+get_with_cookies "only another port's" "lnav_session_id_1=${session}"
+get_with_cookies "an unknown session" "lnav_session_id_${port}=other"
+echo "--- the login URL again" >> ext_access_login.out
+curl -s -o /dev/null -w '%{http_code}\n' "${login_url}" >> ext_access_login.out
+
+# Sends a form with the given curl arguments and appends the response to ext_access_form.out.
+exec_form() {
+    echo "--- $1" >> ext_access_form.out
+    shift
+    curl -s -w ' %{http_code}\n' "$@" "${url}/api/exec" \
+        | sed -E 's/127\.0\.0\.1:[0-9]+/CLIENT/' >> ext_access_form.out
+}
+
+rm -f ext_access_form.out
+printf '%s\n' ';SELECT $Name AS name, $name AS other, length($big) AS big' ':write-json-to -' \
+    > ext_access_form.lnav
+printf 'two "lines"; \047=\303\251\r\n--dashes\n' > ext_access_form_value.tmp
+head -c 3000000 /dev/zero | tr '\0' 'x' > ext_access_form_big.tmp
+exec_form "a script in a file, and variables as they are" -H "${api_key_header}" \
+    -F 'var-Name=<ext_access_form_value.tmp' -F 'var-big=<ext_access_form_big.tmp' \
+    -F 'script=<ext_access_form.lnav' -F 'var-name=lower'
+exec_form "a variable in a header too" -H "${api_key_header}" \
+    -H "X-Lnav-Var-big: $(printf 'abc' | base64)" -F 'var-name=a' -F 'script=<ext_access_form.lnav'
+exec_form "the same variable in both" -H "${api_key_header}" \
+    -H "X-Lnav-Var-big: $(printf 'abc' | base64)" -F 'var-big=a' -F 'script=<ext_access_form.lnav'
+exec_form "only a login" -H "Cookie: lnav_session_id_${port}=${session}" -F 'script=:echo hi'
+exec_form "no script" -H "${api_key_header}" -F 'var-name=a'
+exec_form "two scripts" -H "${api_key_header}" -F 'script=:echo 1' -F 'script=:echo 2'
+exec_form "a variable twice" -H "${api_key_header}" -F 'script=:echo 1' -F 'var-a=1' -F 'var-a=2'
+exec_form "an unknown part" -H "${api_key_header}" -F 'script=:echo 1' -F 'name=1'
+exec_form "a bad variable name" -H "${api_key_header}" -F 'script=:echo 1' -F 'var-a b=1'
+exec_form "not UTF-8" -H "${api_key_header}" -F 'script=:echo 1' -F $'var-a=\xff'
+exec_form "a script that is too long" -H "${api_key_header}" -F 'script=<ext_access_form_big.tmp'
+exec_form "a variable that is too long for a shell command" -H "${api_key_header}" \
+    -F 'var-big=<ext_access_form_big.tmp' -F 'script=:sh echo hi'
+form_type="Content-Type: multipart/form-data; boundary=b"
+form_head=$'--b\r\nContent-Disposition: form-data; name="script"\r\n\r\n:echo ran\r\n'
+exec_form "a form that ends" -H "${api_key_header}" -H "${form_type}" \
+    --data-binary "${form_head}--b--"
+exec_form "cut off between parts" -H "${api_key_header}" -H "${form_type}" \
+    --data-binary "${form_head}"
+exec_form "cut off in a variable" -H "${api_key_header}" -H "${form_type}" \
+    --data-binary "${form_head}"$'--b\r\nContent-Disposition: form-data; name="var-a"\r\n\r\nval'
+exec_form "no boundary" -H "${api_key_header}" -H "Content-Type: multipart/form-data" \
+    --data-binary "${form_head}--b--"
+stop_lnav
+rm -r "${HOME}/.lnav/configs/ext-access-opener"
+
+run_test cat ext_access_login.out
+
+check_output "a login's cookie is not limited to this lnav and its pages?" <<EOF
+Set-Cookie: lnav_session_id_PORT=SESSION; HttpOnly; SameSite=Strict; Path=/
+--- the session
+200
+--- beside another port's
+200
+--- only another port's
+401
+--- an unknown session
+401
+--- the login URL again
+401
+EOF
+
+run_test cat ext_access_form.out
+
+check_output "scripts sent as forms are not run or refused as expected?" <<'EOF'
+--- a script in a file, and variables as they are
+[
+    {
+        "name": "two \"lines\"; '=é\r\n--dashes\n",
+        "other": "lower",
+        "big": 3000000
+    }
+]
+ 200
+--- a variable in a header too
+[
+    {
+        "name": null,
+        "other": "a",
+        "big": 3
+    }
+]
+ 200
+--- the same variable in both
+{"help":"send each variable once","msg":"variable given more than once: big","reason":"it is in a header and in the form"} 400
+--- only a login
+{"help":"send the X-Api-Key header, or the script as text/x-lnav-script","msg":"a multipart/form-data request needs the API key","reason":"a browser can be made to send one by another site"} 401
+--- no script
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"there is no script","reason":"the form does not have a \"script\" part"} 400
+--- two scripts
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"part given more than once: script","reason":"lnav would use only one of them"} 400
+--- a variable twice
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"part given more than once: var-a","reason":"lnav would use only one of them"} 400
+--- an unknown part
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"unknown part: name","reason":"lnav would ignore it"} 400
+--- a bad variable name
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"unknown part: var-a b","reason":"lnav would ignore it"} 400
+--- not UTF-8
+{"help":"send text as UTF-8","msg":"invalid text in the part: var-a","reason":"it is not UTF-8"} 400
+--- a script that is too long
+{"help":"send long values as variables","msg":"the script is too long","reason":"a script can have up to 1MB of text"} 400
+--- a variable that is too long for a shell command
+{"type":"script-failed","msg":"the script's variables are too long to pass to a shell command","reason":"they are passed in the environment, which the system limits, and the longest, \"big\", is 3000000 bytes","help":"pass long values to the command in a file","snippets":[{"source":"CLIENT","line":1,"content":":sh echo hi"}]} 422
+--- a form that ends
+ran
+ 200
+--- cut off between parts
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"unable to read the form","reason":"the request is not well-formed, was cut off, or is longer than 64MB"} 400
+--- cut off in a variable
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"unable to read the form","reason":"the request is not well-formed, was cut off, or is longer than 64MB"} 400
+--- no boundary
+{"help":"send the script as the part \"script\", and each variable as \"var-<name>\"","msg":"unable to read the form","reason":"the request is not well-formed, was cut off, or is longer than 64MB"} 400
+EOF

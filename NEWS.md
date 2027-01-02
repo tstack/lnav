@@ -279,6 +279,16 @@ Features:
   misspelled), or an `X-Lnav-Db-View` value other than `shared`,
   now fails with a 400 instead of running as if the header
   weren't there.
+* A script sent to the external-access server's `/api/exec`
+  can be sent with its variables as a form, with the values as
+  they are instead of in Base64 headers, like
+  `curl -F 'script=<query.lnav' -F 'var-name=<value.txt'`.
+  A form needs the `X-Api-Key` header.
+* The login cookie of the external-access server is no longer
+  sent with requests made by other sites, can't be read by a
+  page's scripts, and has the server's port in its name
+  (`lnav_session_id_<port>`), so logging in to one lnav
+  doesn't log you out of another.
 * The FILES panel now reports per-file indexing cost: an
   `Index Time` row shows cumulative wall-clock vs.
   thread-CPU spent indexing the file.  In addition,

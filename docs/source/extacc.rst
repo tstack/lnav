@@ -72,13 +72,17 @@ must have one of the following:
 * An :code:`X-Api-Key` header with the Base64-encoded value of the API-key that
   was passed to the :code:`:external-access` command or that was written to
   the discovery file.  This header should be used for automations.
-* An :code:`lnav_session_id` cookie.  This cookie will be set through the
+* An :code:`lnav_session_id_<port>` cookie, named for the server's port since
+  browsers send a host's cookies to all of its ports.  This cookie will be set through the
   flow initiated by the :ref:`external_access_login` command that opens
   the :code:`/login` URL using the configured
   :ref:`external-opener<config_external_opener>`.  The :code:`/login` URL
   accepts a one-time-password query parameter and, if it matches, the session
   cookie will be created.  A single one-time-password is possible at any time
-  and sessions are only valid for the current invocation of lnav.
+  and sessions are only valid for the current invocation of lnav.  The cookie
+  is not sent with requests made by other sites
+  (:code:`SameSite=Strict`), so a link to lnav on another site opens without
+  the login, and a page's scripts cannot read it (:code:`HttpOnly`).
 
 Endpoints
 ---------
@@ -102,6 +106,27 @@ The following routes are available:
   :code:`X-Lnav-Var-userName` sets :code:`$username`, so name the
   variables a script reads in lowercase.  In SQL statements, the variable is a bound
   parameter, and in commands it expands to a single argument.
+
+  The script and its variables can also be sent as a form
+  (:code:`Content-Type: multipart/form-data`), with the script in the part
+  named :code:`script` and each variable in one named :code:`var-<name>`.
+  The values are sent as they are, as UTF-8 text, and the names keep their
+  case, so this suits long values and command-line clients:
+
+  .. code-block:: console
+
+      $ curl -H "X-Api-Key: $(printf %s "$KEY" | base64)" \
+          -F 'script=<query.lnav' -F 'var-pattern=<pattern.txt' \
+          http://localhost:$PORT/api/exec
+
+  A form can be up to 64MB, with up to 1MB for the script.  It needs the
+  :code:`X-Api-Key` header, since a page on any site can make a browser that
+  is logged in send one.  A part that lnav does not read, or one that is given
+  twice, fails the request.
+
+  The :ref:`sh` command passes a script's variables in the environment of the
+  shell command, and it fails if they are longer than the system allows there
+  (about 1MB in total on macOS, and 128KB for each on most Linux systems).
 
   The results of SQL statements in the script go to a DB view of the
   request's own, so a client's queries don't replace what the user has in

@@ -34,6 +34,8 @@ miette = "7.6.0"
 log2src = {git = "https://github.com/tstack/log2src.git", branch = "caching1", default-features = false}
 # log2src = {path = "/Users/tstack/github/log2src", default-features = false}
 rouille = "3.6.2"
+# The version rouille uses; its own wrapper hides errors, like a request that was cut off.
+multipart = { version = "0.18.0", default-features = false, features = ["server"] }
 cookie = "0.18.1"
 serde_json = "1.0.143"
 serde = { version = "1.0.219", features = ["derive"] }

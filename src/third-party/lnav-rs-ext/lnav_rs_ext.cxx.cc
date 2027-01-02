@@ -1084,6 +1084,7 @@ namespace lnav_rs_ext {
   struct FindLogOptions;
   struct StatementSrc;
   struct FindLogResultJson;
+  struct ScriptVar;
   struct VarPair;
   struct SourceDetails;
   struct FindLogResult;
@@ -1257,6 +1258,19 @@ struct FindLogResultJson final {
   using IsRelocatable = ::std::true_type;
 };
 #endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$FindLogResultJson
+
+#ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
+#define CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
+// A variable for a script from outside of lnav.
+struct ScriptVar final {
+  ::rust::String name;
+  ::rust::String value;
+  // The value is in Base64, as headers have it.
+  bool base64 CXX_DEFAULT_VALUE(false);
+
+  using IsRelocatable = ::std::true_type;
+};
+#endif // CXXBRIDGE1_STRUCT_lnav_rs_ext$ScriptVar
 
 #ifndef CXXBRIDGE1_STRUCT_lnav_rs_ext$VarPair
 #define CXXBRIDGE1_STRUCT_lnav_rs_ext$VarPair
@@ -1677,9 +1691,9 @@ void lnav_rs_ext$cxxbridge1$206$notify_completion() noexcept {
   notify_completion$();
 }
 
-void lnav_rs_ext$cxxbridge1$206$execute_external_command(::rust::String const *src, ::rust::String const *cmd, ::rust::String const *hdrs, ::rust::Vec<::lnav_rs_ext::VarPair> const *vars, ::lnav_rs_ext::ExecResult *return$) noexcept {
-  ::lnav_rs_ext::ExecResult (*execute_external_command$)(::rust::String, ::rust::String, ::rust::String, ::rust::Vec<::lnav_rs_ext::VarPair>) = ::lnav_rs_ext::execute_external_command;
-  new (return$) ::lnav_rs_ext::ExecResult(execute_external_command$(::rust::String(::rust::unsafe_bitcopy, *src), ::rust::String(::rust::unsafe_bitcopy, *cmd), ::rust::String(::rust::unsafe_bitcopy, *hdrs), ::rust::Vec<::lnav_rs_ext::VarPair>(::rust::unsafe_bitcopy, *vars)));
+void lnav_rs_ext$cxxbridge1$206$execute_external_command(::rust::String const *src, ::rust::String const *cmd, ::rust::String const *hdrs, ::rust::Vec<::lnav_rs_ext::ScriptVar> const *vars, ::lnav_rs_ext::ExecResult *return$) noexcept {
+  ::lnav_rs_ext::ExecResult (*execute_external_command$)(::rust::String, ::rust::String, ::rust::String, ::rust::Vec<::lnav_rs_ext::ScriptVar>) = ::lnav_rs_ext::execute_external_command;
+  new (return$) ::lnav_rs_ext::ExecResult(execute_external_command$(::rust::String(::rust::unsafe_bitcopy, *src), ::rust::String(::rust::unsafe_bitcopy, *cmd), ::rust::String(::rust::unsafe_bitcopy, *hdrs), ::rust::Vec<::lnav_rs_ext::ScriptVar>(::rust::unsafe_bitcopy, *vars)));
 }
 
 void lnav_rs_ext$cxxbridge1$206$cancel_external_command(::rust::String const *id, ::rust::String *return$) noexcept {
@@ -2070,6 +2084,16 @@ void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$reserve_total(::rust::Vec<::lna
 void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$set_len(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr, ::std::size_t len) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$truncate(::rust::Vec<::lnav_rs_ext::ExecSnippet> *ptr, ::std::size_t len) noexcept;
 
+void cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$new(::rust::Vec<::lnav_rs_ext::ScriptVar> const *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$drop(::rust::Vec<::lnav_rs_ext::ScriptVar> *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$len(::rust::Vec<::lnav_rs_ext::ScriptVar> const *ptr) noexcept;
+::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$capacity(::rust::Vec<::lnav_rs_ext::ScriptVar> const *ptr) noexcept;
+::lnav_rs_ext::ScriptVar const *cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$data_const(::rust::Vec<::lnav_rs_ext::ScriptVar> const *ptr) noexcept;
+::lnav_rs_ext::ScriptVar *cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$data_mut(::rust::Vec<::lnav_rs_ext::ScriptVar> *ptr) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$reserve_total(::rust::Vec<::lnav_rs_ext::ScriptVar> *ptr, ::std::size_t new_cap) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$set_len(::rust::Vec<::lnav_rs_ext::ScriptVar> *ptr, ::std::size_t len) noexcept;
+void cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$truncate(::rust::Vec<::lnav_rs_ext::ScriptVar> *ptr, ::std::size_t len) noexcept;
+
 void cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$new(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const *ptr) noexcept;
 void cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$drop(::rust::Vec<::lnav_rs_ext::SourceTreeElement> *ptr) noexcept;
 ::std::size_t cxxbridge1$rust_vec$lnav_rs_ext$SourceTreeElement$len(::rust::Vec<::lnav_rs_ext::SourceTreeElement> const *ptr) noexcept;
@@ -2442,6 +2466,42 @@ void Vec<::lnav_rs_ext::ExecSnippet>::set_len(::std::size_t len) noexcept {
 template <>
 void Vec<::lnav_rs_ext::ExecSnippet>::truncate(::std::size_t len) {
   return cxxbridge1$rust_vec$lnav_rs_ext$ExecSnippet$truncate(this, len);
+}
+template <>
+Vec<::lnav_rs_ext::ScriptVar>::Vec() noexcept {
+  cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$new(this);
+}
+template <>
+void Vec<::lnav_rs_ext::ScriptVar>::drop() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$drop(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::ScriptVar>::size() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$len(this);
+}
+template <>
+::std::size_t Vec<::lnav_rs_ext::ScriptVar>::capacity() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$capacity(this);
+}
+template <>
+::lnav_rs_ext::ScriptVar const *Vec<::lnav_rs_ext::ScriptVar>::data() const noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$data_const(this);
+}
+template <>
+::lnav_rs_ext::ScriptVar *Vec<::lnav_rs_ext::ScriptVar>::data() noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$data_mut(this);
+}
+template <>
+void Vec<::lnav_rs_ext::ScriptVar>::reserve_total(::std::size_t new_cap) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$reserve_total(this, new_cap);
+}
+template <>
+void Vec<::lnav_rs_ext::ScriptVar>::set_len(::std::size_t len) noexcept {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$set_len(this, len);
+}
+template <>
+void Vec<::lnav_rs_ext::ScriptVar>::truncate(::std::size_t len) {
+  return cxxbridge1$rust_vec$lnav_rs_ext$ScriptVar$truncate(this, len);
 }
 template <>
 Vec<::lnav_rs_ext::SourceTreeElement>::Vec() noexcept {

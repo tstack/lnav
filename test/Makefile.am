@@ -753,6 +753,10 @@ DISTCLEANFILES = \
 	*.failed \
 	capture.btsnoop \
 	ext_access_*.status \
+	ext_access_form.lnav \
+	ext_access_login.headers \
+	ext_access_login.url \
+	ext_access_opener.sh \
 	ext_access_page.html \
 	ext_access_live.log \
 	ext_access_live_a.log \

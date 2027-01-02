@@ -39,6 +39,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "cmds.hh"
 
@@ -78,6 +79,8 @@
 #include "top_status_source.hh"
 #include "yajlpp/yajlpp.hh"
 #include "yajlpp/yajlpp_def.hh"
+
+extern char** environ;
 
 #ifdef HAVE_RUST_DEPS
 #    include "lnav_rs_ext.cxx.hh"
@@ -449,6 +452,95 @@ com_cd(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
     return Ok(std::string());
 }
 
+using env_var_list = std::vector<std::pair<std::string, std::string>>;
+
+/** The script's local variables, as the text a child process is given. */
+static env_var_list
+local_vars_for_env(exec_context& ec)
+{
+    env_var_list retval;
+
+    for (const auto& pair : ec.ec_local_vars.top()) {
+        const auto& name = pair.first;
+        pair.second.match(
+            [&](const std::string& val) { retval.emplace_back(name, val); },
+            [&](const string_fragment& sf) {
+                retval.emplace_back(name, sf.to_string());
+            },
+            [](null_value_t) {},
+            [&](int64_t val) {
+                retval.emplace_back(name, fmt::to_string(val));
+            },
+            [&](double val) { retval.emplace_back(name, fmt::to_string(val)); },
+            [&](bool val) { retval.emplace_back(name, val ? "1" : "0"); });
+    }
+
+    return retval;
+}
+
+/**
+ * Check that exec() will accept the variables along with the command and
+ * lnav's own environment, since it fails if there is too much of them.
+ */
+static Result<void, lnav::console::user_message>
+check_env_size(const env_var_list& vars, const std::string& cmd)
+{
+    // Room for the shell to add to the environment of what it runs.
+    static constexpr size_t HEADROOM = 2048;
+
+    const env_var_list::value_type* largest = nullptr;
+    size_t vars_size = 0;
+    for (const auto& var : vars) {
+        // "name=value", its terminator, and the pointer to it
+        vars_size
+            += var.first.size() + var.second.size() + 2 + sizeof(char*);
+        if (largest == nullptr || var.second.size() > largest->second.size()) {
+            largest = &var;
+        }
+    }
+    if (largest == nullptr) {
+        return Ok();
+    }
+
+    auto too_long = false;
+#ifdef __linux__
+    // Linux also limits each string, to 32 pages.
+    auto max_string = static_cast<size_t>(sysconf(_SC_PAGESIZE)) * 32;
+    for (const auto& var : vars) {
+        if (var.first.size() + var.second.size() + 2 > max_string) {
+            too_long = true;
+        }
+    }
+#endif
+    auto arg_max = sysconf(_SC_ARG_MAX);
+    if (arg_max > 0) {
+        auto base_size = HEADROOM + cmd.size();
+        for (auto** env = environ; env != nullptr && *env != nullptr; ++env) {
+            base_size += strlen(*env) + 1 + sizeof(char*);
+        }
+        auto limit = static_cast<size_t>(arg_max);
+        if (base_size <= limit && vars_size > limit - base_size) {
+            too_long = true;
+        }
+    }
+    if (too_long) {
+        return Err(
+            lnav::console::user_message::error(
+                "the script's variables are too long to pass to a shell "
+                "command")
+                .with_reason(fmt::format(
+                    FMT_STRING("they are passed in the environment, which the "
+                               "system limits, and the longest, \"{}\", is {} "
+                               "bytes"),
+                    largest->first,
+                    largest->second.size()))
+                .with_help("pass long values to the command in a file")
+                .move());
+    }
+
+    return Ok();
+}
+
 static Result<std::string, lnav::console::user_message>
 com_sh(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
 {
@@ -477,6 +569,14 @@ com_sh(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
         }
 
         auto carg = trim(cmdline.substr(cmd_start));
+
+        auto env_vars = local_vars_for_env(ec);
+        auto env_check_res = check_env_size(env_vars, carg);
+        if (env_check_res.isErr()) {
+            auto um = env_check_res.unwrapErr();
+            ec.add_error_context(um);
+            return Err(um);
+        }
 
         log_info("executing: %s", carg.c_str());
 
@@ -516,29 +616,16 @@ com_sh(exec_context& ec, std::string cmdline, std::vector<std::string>& args)
                 nullptr,
             };
 
-            for (const auto& pair : ec.ec_local_vars.top()) {
-                pair.second.match(
-                    [&pair](const std::string& val) {
-                        setenv(pair.first.c_str(), val.c_str(), 1);
-                    },
-                    [&pair](const string_fragment& sf) {
-                        setenv(pair.first.c_str(), sf.to_string().c_str(), 1);
-                    },
-                    [](null_value_t) {},
-                    [&pair](int64_t val) {
-                        setenv(
-                            pair.first.c_str(), fmt::to_string(val).c_str(), 1);
-                    },
-                    [&pair](double val) {
-                        setenv(
-                            pair.first.c_str(), fmt::to_string(val).c_str(), 1);
-                    },
-                    [&pair](bool val) {
-                        setenv(pair.first.c_str(), val ? "1" : "0", 1);
-                    });
+            for (const auto& [name, value] : env_vars) {
+                setenv(name.c_str(), value.c_str(), 1);
             }
 
             execvp(exec_args[0], (char**) exec_args);
+            auto exec_errno = errno;
+            dprintf(STDERR_FILENO,
+                    "error: unable to execute %s -- %s\n",
+                    exec_args[0],
+                    strerror(exec_errno));
             _exit(EXIT_FAILURE);
         }
 
@@ -1224,7 +1311,7 @@ ExecResult
 execute_external_command(::rust::String rs_src,
                          ::rust::String rs_script,
                          ::rust::String hdrs,
-                         ::rust::Vec<VarPair> vars)
+                         ::rust::Vec<ScriptVar> vars)
 {
     static const auto SRC = intern_string::lookup("headers");
 
@@ -1443,16 +1530,19 @@ execute_external_command(::rust::String rs_src,
                 {"headers", scoped_value_t{(std::string) hdrs}}});
             log_trace("var count: %zu", vars.size());
             for (const auto& var : vars) {
-                auto buf = auto_buffer::alloc(var.value.length());
-                auto outlen = buf.capacity();
-                base64_decode(
-                    var.value.data(), var.value.length(), buf.in(), &outlen, 0);
-                buf.resize(outlen);
-                auto key_str = (std::string) var.expr;
-                log_trace(
-                    "  %s=%.*s", key_str.c_str(), (int) buf.size(), buf.data());
+                auto value = (std::string) var.value;
+                if (var.base64) {
+                    auto buf = auto_buffer::alloc(value.length());
+                    auto outlen = buf.capacity();
+                    base64_decode(
+                        value.data(), value.length(), buf.in(), &outlen, 0);
+                    buf.resize(outlen);
+                    value = buf.to_string();
+                }
+                auto key_str = (std::string) var.name;
+                log_trace("  %s=%s", key_str.c_str(), value.c_str());
                 ec.ec_local_vars.top()[key_str]
-                    = scoped_value_t{buf.to_string()};
+                    = scoped_value_t{std::move(value)};
             }
             auto script_frag = string_fragment::from_str(script);
             for (const auto& line : script_frag.split_lines()) {

@@ -1415,6 +1415,7 @@ dependencies = [
  "log",
  "log2src",
  "miette",
+ "multipart",
  "prqlc",
  "rouille",
  "serde",
