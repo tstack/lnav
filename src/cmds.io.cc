@@ -2283,8 +2283,9 @@ com_pipe_to(exec_context& ec,
                                  strerror(errno));
 
         case 0: {
+            const std::string shell = getenv_opt("SHELL").value_or("sh");
             const char* exec_args[] = {
-                "sh",
+                shell.c_str(),
                 "-c",
                 cmd.c_str(),
                 nullptr,

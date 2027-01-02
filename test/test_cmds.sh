@@ -768,6 +768,22 @@ run_cap_test ${lnav_test} -n \
     -c ":pipe-line-to xargs echo \$log_raw_text \$log_level \$user - " \
     ${test_dir}/logfile_json.json
 
+cat > pipe-shell-test.sh <<'EOF'
+#!/bin/sh
+echo used > pipe-shell-test.marker
+exec /bin/sh "$@"
+EOF
+chmod +x pipe-shell-test.sh
+rm -f pipe-shell-test.marker
+run_test env SHELL="$PWD/pipe-shell-test.sh" ${lnav_test} -n \
+    -c ":goto 0" \
+    -c ":pipe-line-to cat" \
+    ${test_dir}/logfile_access_log.0
+run_test cat pipe-shell-test.marker
+check_output "pipe-to did not use SHELL" <<EOF
+used
+EOF
+
 run_cap_test ${lnav_test} -n \
     -c ":switch-to-view pretty" \
     ${test_dir}/textfile_json_one_line.0
