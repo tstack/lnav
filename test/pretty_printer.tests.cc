@@ -36,6 +36,20 @@
 #include "doctest/doctest.h"
 #include "pretty_printer.hh"
 
+TEST_CASE("plain text parentheses")
+{
+    const std::string INPUT = "this is a test (' ',' ') and another test";
+
+    data_scanner ds(INPUT);
+    string_attrs_t sa;
+    attr_line_t al;
+
+    auto pp = pretty_printer(&ds, sa);
+    pp.append_to(al);
+
+    CHECK(al.get_string() == INPUT);
+}
+
 TEST_CASE("grep input")
 {
     const std::string INPUT

@@ -120,7 +120,18 @@ pretty_printer::append_to(attr_line_t& al)
                 continue;
             case DT_LCURLY:
             case DT_LSQUARE:
+                this->flush_values(true);
+                this->pp_values.emplace_back(el);
+                this->descend(to_closer(el.e_token));
+                this->pp_interval_state.back().is_start
+                    = this->pp_stream.tellp();
+                continue;
             case DT_LPAREN:
+                if (this->pp_depth == 0 && !this->pp_values.empty()
+                    && this->pp_values.back().e_token == DT_WHITE)
+                {
+                    break;
+                }
                 this->flush_values(true);
                 this->pp_values.emplace_back(el);
                 this->descend(to_closer(el.e_token));
