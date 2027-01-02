@@ -120,10 +120,24 @@ dotlnav()
         }
     }
 
+    if (xdg_config_home != nullptr) {
+        auto xdg_path = std::filesystem::path(xdg_config_home);
+
+        if (std::filesystem::is_directory(xdg_path)) {
+            return xdg_path / "lnav";
+        }
+    }
+
     std::error_code ec;
+    auto tmp_path = std::filesystem::temp_directory_path(ec);
+    if (!ec) {
+        return tmp_path
+            / fmt::format(FMT_STRING("lnav-user-{}-config"), getuid());
+    }
+
     auto retval = std::filesystem::current_path(ec);
     if (ec) {
-        retval = std::filesystem::temp_directory_path();
+        retval = std::filesystem::path("/tmp");
     }
 
     return retval;
